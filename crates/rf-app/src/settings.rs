@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -892,9 +892,12 @@ pub struct Settings {
     /// The Properties window's size (logical px) as the user last left it; `None`: the default size (`properties_view::DEFAULT_SIZE`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub props_size: Option<[f32; 2]>,
-    /// The icon file of rustyfiles' own shortcuts (Start menu, desktop, taskbar pin); `None`: the program's own (`rf_win::app_icon`).
+    /// The icon file for rustyfiles' windows and shortcuts; `None`: the program's own (`rf_win::app_icon`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_icon: Option<String>,
+    /// A reset survives a quit before the shortcut worker finishes. Older unmanaged shortcuts keep their icon.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app_icon_reset: bool,
     /// The pane's height at the bottom (drag its top edge). Written only once the user has moved it.
     #[serde(skip_serializing_if = "is_default_preview_height")]
     pub preview_height: f32,
@@ -1127,6 +1130,10 @@ pub struct Settings {
     /// The icon of the app that opens a file, small in the corner of its thumbnail in the grid (discussion 1282: a PSD's thumbnail
     /// looks like a JPEG's). Off by default.
     pub thumb_app_badge: bool,
+    /// Show extension labels above matching grid thumbnails.
+    pub show_thumb_extension_badges: bool,
+    /// Extensions to label when enabled, stored as a semicolon-separated list with leading dots.
+    pub thumb_extension_badges: String,
     pub backdrop: BackdropPref,
     /// "ClearType text" with the Solid material: its windows are opaque, and so are solid menus' windows, so that GPUI draws their
     /// text with ClearType (it does only in an opaque window). Off: Mica under the palette's opaque colour, as Solid always had.
@@ -1167,6 +1174,9 @@ pub struct Settings {
     /// Files before folders (ignored while `folders_first` is on).
     pub files_first: bool,
     pub columns: ColumnPrefs,
+    /// The Recycle Bin remembers its own layout, sizes and sort order.
+    #[serde(default)]
+    pub(crate) recycle_view: crate::recycle_view::Preferences,
 
     // ---- Files & folders
     pub show_system_files: bool,
@@ -1846,8 +1856,11 @@ impl Default for Settings {
             video_badge: true,
             video_badge_corner: false,
             thumb_app_badge: false,
+            show_thumb_extension_badges: true,
+            thumb_extension_badges: ".psd;.pdf;.ai".into(),
             props_size: None,
             app_icon: None,
+            app_icon_reset: false,
             backdrop: BackdropPref::Mica,
             solid_cleartype: false,
             tint: None,
@@ -1871,6 +1884,7 @@ impl Default for Settings {
             folders_first: true,
             files_first: false,
             columns: ColumnPrefs::default(),
+            recycle_view: Default::default(),
             show_system_files: false,
             show_dot_files: true,
             show_thumbnails: true,
@@ -2238,6 +2252,13 @@ pub fn tile_size_line() -> bool {
     TILE_SIZE_LINE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether grid rows need room for labels above thumbnails.
+pub fn tile_extension_badges() -> bool {
+    TILE_EXTENSION_BADGES.load(Ordering::Relaxed)
+}
+
+static TILE_EXTENSION_BADGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 static TILE_SIZE_LINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 static TILE_NAME_LINES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
@@ -2317,6 +2338,11 @@ const DEFAULT_SIDEBAR_WIDTH: f32 = 232.;
 const DEFAULT_EXPLORER_SIDEBAR_WIDTH: f32 = 366.;
 
 impl Settings {
+    /// Outer `None` leaves unmanaged shortcuts alone. Inner `None` restores the program's icon.
+    pub(crate) fn shortcut_icon(&self) -> Option<Option<&str>> {
+        self.app_icon.as_deref().map(Some).or_else(|| self.app_icon_reset.then_some(None))
+    }
+
     pub(crate) fn quick_search_file_limit(&self) -> usize {
         self.quick_search_file_limit.clamp(1, crate::quick_search::MAX_FILE_RESULT_LIMIT)
     }
@@ -2383,7 +2409,12 @@ impl Settings {
         };
         // what the file held, as a save would write it: the base of every later save's "what did THIS process change" (settings_merge.rs).
         // Taken before the migration, so a migrated value counts as this process's change and is written.
-        *BASELINE.lock() = toml::Table::try_from(&s).ok();
+        // Later disk reads (e.g. HyperDownload starting) do not replace the live settings or their baseline.
+        if let Some(processed) = SAVE_ORDER.processed.try_lock()
+            && processed.revision == 0 && SAVE_ORDER.submitted.load(Ordering::Relaxed) == 0
+        {
+            *BASELINE.lock() = toml::Table::try_from(&s).ok();
+        }
         s.migrate();
         s.apply_side_effects();
         s
@@ -2413,14 +2444,34 @@ impl Settings {
     /// The process has replaced its settings with a [`Settings::load_followed`]: what the file held then is what it now knows. Without
     /// this its next save would take every value the file got from another writer since start-up for its own change and write it back
     /// over whatever the file has become meanwhile (see `settings_merge::follow`).
-    pub fn follow_file(file: toml::Table) {
+    pub fn follow_file(file: toml::Table, revision: u64) -> bool {
+        let Some(processed) = SAVE_ORDER.processed.try_lock() else { return false };
+        if SAVE_ORDER.reload_revision(&processed) != Some((revision, true)) {
+            return false;
+        }
         crate::settings_merge::follow(&BASELINE, file);
+        true
+    }
+
+    /// Returns the last completed save attempt once no save or live-control debounce is pending.
+    pub(crate) fn reload_save_revision() -> Option<(u64, bool)> {
+        SAVE_ORDER.reload_revision(&*SAVE_ORDER.processed.try_lock()?)
+    }
+
+    /// The dock retries the current snapshot before adopting disk settings, so its unsaved edits
+    /// are merged against the old baseline. Its reload then applies the resulting settings.
+    pub(crate) fn retry_failed_save(&self, revision: u64) {
+        SAVE_ORDER.retry(revision, || self.write_snapshot());
     }
 
     /// The material the windows really have: the chosen one, or "Solid" on a Windows without materials. The setting itself is left
     /// as it is (the same file may be read on a Windows 11 later).
     pub fn backdrop_in_use(&self) -> BackdropPref {
         if materials_available() || main_window_only(self.backdrop) { self.backdrop } else { BackdropPref::Solid }
+    }
+
+    fn thumbnail_extension_badges_visible(&self) -> bool {
+        self.show_thumbnails && self.show_thumb_extension_badges && !self.thumb_extension_badges.is_empty()
     }
 
     /// Brings settings written by older versions up to date.
@@ -2605,6 +2656,7 @@ impl Settings {
         COMPACT_ITEMS.store(self.compact_items, Ordering::Relaxed);
         TILE_NAME_LINES.store(self.tile_name_lines.clamp(2, 4), Ordering::Relaxed);
         TILE_SIZE_LINE.store(self.tile_size_line, Ordering::Relaxed);
+        TILE_EXTENSION_BADGES.store(self.thumbnail_extension_badges_visible(), Ordering::Relaxed);
         crate::places::RECENT_ARRIVALS.store(self.recent_arrivals, Ordering::Relaxed);
         rf_win::dnd::set_plain_drag(match self.plain_drag {
             PlainDrag::Auto => 0,
@@ -2647,24 +2699,95 @@ impl Settings {
     /// another writer made meanwhile survives, a key this build does not know survives, a process that changed nothing writes nothing).
     /// The rule and its tests are in `settings_merge.rs`.
     pub fn save(&self) {
-        // One writer at a time inside this process (saves come from several threads); other processes are kept apart by the file lock.
-        static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-        let _one = LOCK.lock();
-        let Some(p) = path() else { return };
+        self.save_revision(SAVE_ORDER.submit());
+    }
+
+    /// Submit the snapshot before leaving the UI thread, as with a synchronous save.
+    pub(crate) fn save_in_background(self) {
+        self.queue_save(false, false);
+    }
+
+    fn queue_save(self, sync_dock: bool, reload_look: bool) {
+        let revision = SAVE_ORDER.submit();
+        std::thread::spawn(move || {
+            self.save_revision(revision);
+            // Even a superseded request may be the one that asked DirectLook to reload. It reads the saved file.
+            if reload_look {
+                crate::look::ipc::send(crate::look::ipc::Msg::Reload, false);
+            }
+            if sync_dock {
+                crate::dock::control::sync_saved();
+            }
+        });
+    }
+
+    fn save_revision(&self, revision: u64) {
+        SAVE_ORDER.run(revision, || self.write_snapshot());
+    }
+
+    fn write_snapshot(&self) -> bool {
+        use crate::settings_merge::Saved;
+        let Some(p) = path() else { return false };
         let mine = match toml::Table::try_from(self) {
             Ok(t) => t,
             Err(e) => {
                 log::warn!("settings save: {e}");
-                return;
+                return false;
             }
         };
-        // (the baseline moves to what we hold once the save went through or needed no write; a save that did not happen keeps it, so the
-        // next one carries the same changes again)
-        crate::settings_merge::save_tracked(&BASELINE, &p, mine, || toml::Table::try_from(Settings::default()).unwrap_or_default());
+        // If the write fails, keep the baseline so the next current snapshot carries those changes again.
+        let saved = crate::settings_merge::save_tracked(&BASELINE, &p, mine, || toml::Table::try_from(Settings::default()).unwrap_or_default());
+        matches!(saved, Saved::Wrote | Saved::ReplacedBroken | Saved::Nothing)
     }
 }
 
-/// What this process last knew the settings file to hold (see [`Settings::save`]); `None` before the first `load`.
+/// Local snapshots can reach the writer out of order. An older snapshot cannot write after a newer attempt,
+/// even if that attempt failed. Other processes still merge their changes under the file lock.
+struct SaveOrder {
+    submitted: AtomicU64,
+    processed: parking_lot::Mutex<SaveProgress>,
+}
+
+struct SaveProgress {
+    revision: u64,
+    saved: bool,
+}
+
+impl SaveOrder {
+    const fn new() -> Self {
+        Self { submitted: AtomicU64::new(0), processed: parking_lot::Mutex::new(SaveProgress { revision: 0, saved: true }) }
+    }
+
+    fn submit(&self) -> u64 {
+        self.submitted.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    fn run(&self, revision: u64, save: impl FnOnce() -> bool) {
+        let mut processed = self.processed.lock();
+        if revision > processed.revision {
+            *processed = SaveProgress { revision, saved: save() };
+        }
+    }
+
+    fn retry(&self, revision: u64, save: impl FnOnce() -> bool) {
+        let mut processed = self.processed.lock();
+        if processed.revision == revision && !processed.saved && self.submitted.load(Ordering::Relaxed) == revision
+            && !LIVE_SAVE_PENDING.load(Ordering::Relaxed)
+        {
+            processed.saved = save();
+        }
+    }
+
+    fn reload_revision(&self, processed: &SaveProgress) -> Option<(u64, bool)> {
+        (processed.revision == self.submitted.load(Ordering::Relaxed) && !LIVE_SAVE_PENDING.load(Ordering::Relaxed))
+            .then_some((processed.revision, processed.saved))
+    }
+}
+
+static SAVE_ORDER: SaveOrder = SaveOrder::new();
+// Dock reloads must also wait for edits still in the live-control debounce.
+static LIVE_SAVE_PENDING: AtomicBool = AtomicBool::new(false);
+/// The snapshot used to compute this process's edits for the multi-process merge.
 static BASELINE: crate::settings_merge::BaselineCell = parking_lot::Mutex::new(None);
 
 /// Windows switched between light and dark. With the system's theme the toolkit's widgets (the tooltips' card, menus, inputs) must
@@ -2750,15 +2873,7 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     apply_component_theme(cx);
     let icon_pack_changed = s.icon_theme != old.icon_theme || s.icon_theme_pack != old.icon_theme_pack;
     let theme_changed = s.theme != old.theme;
-    std::thread::spawn(move || {
-        s.save();
-        // after the save, or DirectLook reads the old value (two tray icons once background mode was turned on)
-        if directlook_reload {
-            crate::look::ipc::send(crate::look::ipc::Msg::Reload, false);
-        }
-        // after the save: the dock process reads the file when it is told to reload
-        crate::dock::control::sync_process(&s);
-    });
+    s.queue_save(true, directlook_reload);
     // (Ferry follows its settings: started, stopped, started anew, or shown to others differently)
     crate::ferry::apply(cx);
     if icon_pack_changed || theme_changed {
@@ -2776,7 +2891,9 @@ pub fn update(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 /// Like [`update`] for a control that changes on every step of a drag (a slider): the change is applied and drawn at once, the file is
 /// written once the changes have settled (the pane resize does the same), so a drag is not hundreds of writes.
 pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
-    static SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
+    LIVE_SAVE_PENDING.store(true, Ordering::Relaxed);
     let old = cx.global::<Settings>().clone();
     cx.update_global::<Settings, _>(|s, _| f(s));
     cx.global::<Settings>().apply_side_effects();
@@ -2787,18 +2904,14 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
         prewarm_icon_pack(cx);
     }
     cx.refresh_windows();
-    let mine = SERIAL.fetch_add(1, Ordering::Relaxed) + 1;
     cx.spawn(async move |cx| {
         cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
         // a later step has its own timer: only the last one writes
         if SERIAL.load(Ordering::Relaxed) == mine {
             cx.update(|cx| {
-                let snapshot = cx.global::<Settings>().clone();
-                std::thread::spawn(move || {
-                    snapshot.save();
-                    // the running dock takes the look from the file: tell it, or it hears of a slider only at its next look at the file
-                    crate::dock::control::sync_process(&snapshot);
-                });
+                // The running dock takes the look from the file, so tell it once the drag has settled and saved.
+                cx.global::<Settings>().clone().queue_save(true, false);
+                LIVE_SAVE_PENDING.store(false, Ordering::Relaxed);
             });
         }
     })
@@ -2807,6 +2920,86 @@ pub fn update_live(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_late_import_cannot_write_after_the_newer_reset() {
+        let order = super::SaveOrder::new();
+        let import = order.submit();
+        let reset = order.submit();
+        let mut saved = Some("previous.ico");
+        order.run(reset, || {
+            saved = None;
+            true
+        });
+        order.run(import, || {
+            saved = Some("imported.ico");
+            true
+        });
+        assert_eq!(saved, None);
+    }
+
+    #[test]
+    fn a_failed_current_attempt_rejects_stale_snapshots_and_allows_a_retry() {
+        let order = super::SaveOrder::new();
+        let old = order.submit();
+        order.run(order.submit(), || false);
+        assert!(!order.processed.lock().saved);
+        order.run(old, || panic!("a stale snapshot reached the writer"));
+        let retry = order.submit();
+        order.run(retry, || true);
+        let processed = order.processed.lock();
+        assert_eq!(processed.revision, retry);
+        assert!(processed.saved);
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_dock_reload_retries_the_failed_revision_and_merges_external_changes() {
+        use crate::settings_merge::{self, FileState, Plan};
+        let order = super::SaveOrder::new();
+        let revision = order.submit();
+        order.run(revision, || false);
+        assert_eq!(order.reload_revision(&order.processed.lock()), Some((revision, false)));
+
+        let baseline = toml::from_str("dock_size = 100\ndock_labels = true").unwrap();
+        let local = toml::from_str("dock_size = 125\ndock_labels = true").unwrap();
+        let external = toml::from_str("dock_size = 100\ndock_labels = false").unwrap();
+        let merged = toml::from_str("dock_size = 125\ndock_labels = false").unwrap();
+        order.retry(revision, || {
+            assert_eq!(settings_merge::plan(&baseline, &local, FileState::Table(external)), Plan::Write(merged));
+            true
+        });
+        assert_eq!(order.reload_revision(&order.processed.lock()), Some((revision, true)));
+        order.retry(revision, || panic!("a successful revision must not be retried"));
+
+        let failed = order.submit();
+        order.run(failed, || false);
+        let pending = order.submit();
+        order.retry(failed, || panic!("a newer submission must take precedence"));
+        assert_eq!(order.reload_revision(&order.processed.lock()), None);
+        order.run(pending, || true);
+    }
+
+    #[test]
+    fn thumbnail_extension_badges_default_on_and_keep_saved_preferences() {
+        use super::Settings;
+        let defaults = Settings::default();
+        assert!(defaults.thumbnail_extension_badges_visible());
+        assert_eq!(defaults.thumb_extension_badges, ".psd;.pdf;.ai");
+
+        let mut settings = Settings::parse_migrated("show_thumbnails = true\nthumb_extension_badges = \".png;.pdf\"\n").unwrap();
+        assert!(settings.thumbnail_extension_badges_visible());
+        settings.show_thumb_extension_badges = false;
+        let mut restored = Settings::parse_migrated(&toml::to_string(&settings).unwrap()).unwrap();
+        assert!(!restored.thumbnail_extension_badges_visible());
+        assert_eq!(restored.thumb_extension_badges, ".png;.pdf");
+        restored.show_thumb_extension_badges = true;
+        assert!(restored.thumbnail_extension_badges_visible());
+        restored.show_thumbnails = false;
+        assert!(!restored.thumbnail_extension_badges_visible());
+        restored.show_thumbnails = true;
+        restored.thumb_extension_badges.clear();
+        assert!(!restored.thumbnail_extension_badges_visible());
+    }
+
     #[test]
     fn hypersearch_file_result_limit_defaults_and_survives_save_and_load() {
         let mut settings = super::Settings::parse_lenient("quick_search = true\n").unwrap();

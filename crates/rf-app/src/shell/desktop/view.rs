@@ -26,6 +26,7 @@ use rf_core::desktop::store::{LoadOutcome, Store};
 use rf_core::desktop::virtuals::VirtualKind;
 use rf_core::desktop::wallpaper::Wallpaper;
 use rf_core::entry::{Entry, EntryKind};
+use rf_win::desktop::items::CreatedItem;
 
 use super::args::PreviewArgs;
 use super::drop::{self, Accepts, DropAction, Over, Where};use super::geometry::Mapping;
@@ -91,6 +92,7 @@ pub(super) struct Renaming {
     pub old: String,
     pub is_dir: bool,
     pub hidden_ext: Option<String>,
+    pub created: Option<CreatedItem>,
 }
 
 struct WallImage {
@@ -175,9 +177,10 @@ pub struct DesktopView {
     pub(super) drag: Option<Drag>,
     pub(super) ext_hover: Option<(i32, i32)>,
     pub(super) renaming: Option<Renaming>,
-    /// A new folder / file (or a rename the shell menu asked for) whose rename box opens as soon as the model shows the item; given up
-    /// after a few seconds.
-    pub(super) want_rename: Option<(ItemId, Instant)>,
+    /// A rename ready to open on the next render, which has a window.
+    pub(super) want_rename: Option<(ItemId, Option<CreatedItem>)>,
+    /// Identifies the new-item refresh still allowed to open a rename box.
+    pub(super) rename_revision: u64,
     pub(super) reselect: Option<(Vec<ItemId>, Instant)>,
     /// Items that arrived by the user's hand at a point (see [`Near`]).
     pub(super) near: Option<Near>,
@@ -363,6 +366,7 @@ impl DesktopView {
             ext_hover: None,
             renaming: None,
             want_rename: None,
+            rename_revision: 0,
             reselect: None,
             near: None,
             menu_at: super::menupoint::MenuPoint::default(),
@@ -1154,15 +1158,13 @@ impl Render for DesktopView {
         if self.renaming.as_ref().is_some_and(|r| !self.by_id.contains_key(&r.id)) {
             self.cancel_rename(window, cx);
         }
-        // a new folder or file was asked for: its rename box opens as soon as the model shows it (this needs a window)
-        if let Some((id, since)) = self.want_rename.clone() {
-            if since.elapsed() > Duration::from_secs(5) {
-                self.want_rename = None;
-            } else if self.by_id.contains_key(&id) {
-                self.want_rename = None;
-                self.sel.only(&id);
-                self.begin_rename_of(&id, window, cx);
-            }
+        // A ready request is used once, including when the item disappeared before this frame.
+        if let Some((id, created)) = self.want_rename.take()
+            && self.by_id.contains_key(&id)
+            && created.as_ref().is_none_or(CreatedItem::is_at_original_path)
+        {
+            self.sel.only(&id);
+            self.begin_rename_of(&id, created, window, cx);
         }
 
         let vp = window.viewport_size();

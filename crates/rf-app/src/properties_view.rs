@@ -124,6 +124,7 @@ fn open_on_display(paths: Vec<PathBuf>, images: Entity<ImageCache>, locked: bool
         ..TitleBar::window_options()
     };
     match gpui_kit::open_window(options, cx, move |window, cx| {
+        crate::app_icon::apply_to_window(window, cx);
         // it often lies over a main window: with glass behind it, the glass must not bend its picture
         crate::glass::keep_out_of_capture(crate::look::window::hwnd_of(window));
         cx.new(|cx| {

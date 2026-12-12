@@ -18,16 +18,23 @@ struct Cmd {
     keys: &'static str,
     icon: L,
     action: fn() -> Box<dyn Action>,
+    in_recycle_bin: bool,
 }
 
 macro_rules! cmd {
     ($label:expr, $keys:expr, $icon:expr, $act:expr) => {
-        Cmd { label: crate::i18n::t($label), keys: $keys, icon: $icon, action: || Box::new($act) }
+        cmd!($label, $keys, $icon, $act, true)
+    };
+    ($label:expr, $keys:expr, $icon:expr, $act:expr, $in_recycle_bin:expr) => {
+        Cmd { label: crate::i18n::t($label), keys: $keys, icon: $icon, action: || Box::new($act), in_recycle_bin: $in_recycle_bin }
     };
 }
 
-/// The commands the palette offers: the two terminal ones only where a terminal can start (`ctx_menu::can_open_terminal`).
-fn offered(mut cmds: Vec<Cmd>, terminal: bool) -> Vec<Cmd> {
+/// Terminal commands need a working directory. Deletion records have no creation or modification dates.
+fn offered(mut cmds: Vec<Cmd>, terminal: bool, recycle_bin: bool) -> Vec<Cmd> {
+    if recycle_bin {
+        cmds.retain(|c| c.in_recycle_bin);
+    }
     if !terminal {
         let ours = [crate::i18n::t("Terminalde aç"), crate::i18n::t("Terminalde yönetici olarak aç")];
         cmds.retain(|c| !ours.contains(&c.label));
@@ -85,10 +92,10 @@ fn commands() -> Vec<Cmd> {
         cmd!("Simgeleri küçült", "Ctrl+-", L::ZoomOut, ZoomOut),
         cmd!("Ada göre sırala, A'dan Z'ye", "", L::ArrowUpDown, SortNameAToZ),
         cmd!("Ada göre sırala, Z'den A'ya", "", L::ArrowUpDown, SortNameZToA),
-        cmd!("Değiştirme tarihine göre sırala, en yeni önce", "", L::ArrowUpDown, SortModifiedNewestFirst),
-        cmd!("Değiştirme tarihine göre sırala, en eski önce", "", L::ArrowUpDown, SortModifiedOldestFirst),
-        cmd!("Oluşturma tarihine göre sırala, en yeni önce", "", L::ArrowUpDown, SortCreatedNewestFirst),
-        cmd!("Oluşturma tarihine göre sırala, en eski önce", "", L::ArrowUpDown, SortCreatedOldestFirst),
+        cmd!("Değiştirme tarihine göre sırala, en yeni önce", "", L::ArrowUpDown, SortModifiedNewestFirst, false),
+        cmd!("Değiştirme tarihine göre sırala, en eski önce", "", L::ArrowUpDown, SortModifiedOldestFirst, false),
+        cmd!("Oluşturma tarihine göre sırala, en yeni önce", "", L::ArrowUpDown, SortCreatedNewestFirst, false),
+        cmd!("Oluşturma tarihine göre sırala, en eski önce", "", L::ArrowUpDown, SortCreatedOldestFirst, false),
         cmd!("Türe göre sırala, A'dan Z'ye", "", L::ArrowUpDown, SortTypeAToZ),
         cmd!("Türe göre sırala, Z'den A'ya", "", L::ArrowUpDown, SortTypeZToA),
         cmd!("Boyuta göre sırala, en büyük önce", "", L::ArrowUpDown, SortSizeLargestFirst),
@@ -312,7 +319,7 @@ fn filter(mode: PaletteMode, cmds: &[Cmd], folders: &[crate::folder_history::Vis
 
 impl CommandPalette {
     /// `folders`: the remembered folders, most recent first (`folder_history::snapshot`); unused when the mode lists none.
-    pub fn new(mode: PaletteMode, folders: Vec<crate::folder_history::Visit>, tabs: Vec<TabEntry>, terminal: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(mode: PaletteMode, folders: Vec<crate::folder_history::Visit>, tabs: Vec<TabEntry>, terminal: bool, recycle_bin: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hint = match mode {
             PaletteMode::Commands { .. } => crate::t!("Komut ara veya yol yaz…"),
             PaletteMode::Folders => crate::t!("Geçmiş klasörlerde ara…"),
@@ -325,7 +332,7 @@ impl CommandPalette {
             _ => {}
         });
         input.update(cx, |s, cx| s.focus(window, cx));
-        let cmds = if matches!(mode, PaletteMode::Folders | PaletteMode::Tabs) { Vec::new() } else { offered(commands(), terminal) };
+        let cmds = if matches!(mode, PaletteMode::Folders | PaletteMode::Tabs) { Vec::new() } else { offered(commands(), terminal, recycle_bin) };
         let mut this = Self { input, mode, cmds, folders, tabs, filtered: Vec::new(), path: None, selected: 0, scroll: ScrollHandle::new(), _sub: sub };
         this.refilter(cx);
         this
@@ -566,11 +573,27 @@ mod tests {
     #[test]
     fn the_terminal_commands_are_offered_only_where_a_terminal_can_start() {
         let all = commands().len();
-        assert_eq!(offered(commands(), true).len(), all);
-        let without = offered(commands(), false);
+        assert_eq!(offered(commands(), true, false).len(), all);
+        let without = offered(commands(), false, false);
         assert_eq!(without.len(), all - 2);
         for key in ["Terminalde aç", "Terminalde yönetici olarak aç"] {
             assert!(without.iter().all(|c| c.label != crate::i18n::t(key)));
+        }
+    }
+
+    #[test]
+    fn the_recycle_bin_offers_sorting_by_type_and_hides_dates_it_does_not_have() {
+        let cmds = offered(commands(), true, true);
+        assert_eq!(cmds.len(), commands().len() - 4);
+        for (label, present) in [
+            ("Türe göre sırala, A'dan Z'ye", true),
+            ("Türe göre sırala, Z'den A'ya", true),
+            ("Değiştirme tarihine göre sırala, en yeni önce", false),
+            ("Değiştirme tarihine göre sırala, en eski önce", false),
+            ("Oluşturma tarihine göre sırala, en yeni önce", false),
+            ("Oluşturma tarihine göre sırala, en eski önce", false),
+        ] {
+            assert_eq!(cmds.iter().any(|cmd| cmd.label == crate::i18n::t(label)), present);
         }
     }
 

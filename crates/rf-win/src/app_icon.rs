@@ -7,22 +7,83 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::shortcut;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Shell::ExtractIconExW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, EnumThreadWindows, GWL_EXSTYLE, GetWindowLongPtrW, HICON, ICON_BIG, ICON_SMALL, SendMessageW, WM_SETICON, WS_EX_APPWINDOW,
+};
+use windows::core::{BOOL, PCWSTR};
 
-/// The name Velopack gives the shortcuts (the package title).
-const LINK: &str = "rustyfiles.lnk";
+use crate::{shortcut, wide::wide};
+
+/// The two owned handles Windows borrows for the taskbar and window caption.
+pub struct WindowIcons {
+    large: isize,
+    small: isize,
+}
+
+impl WindowIcons {
+    /// Reads the first icon from an ICO, EXE or DLL, as the shortcuts do. Run off the UI thread.
+    pub fn load(path: &str) -> Option<Self> {
+        let path = path.trim();
+        if path.is_empty() || path.contains('\0') {
+            return None;
+        }
+        let path = wide(path);
+        let (mut large, mut small) = (HICON::default(), HICON::default());
+        unsafe { ExtractIconExW(PCWSTR(path.as_ptr()), 0, Some(&mut large), Some(&mut small), 1) };
+        let icons = Self { large: large.0 as isize, small: small.0 as isize };
+        (icons.large != 0 || icons.small != 0).then_some(icons)
+    }
+}
+
+impl Drop for WindowIcons {
+    fn drop(&mut self) {
+        for handle in [self.large, self.small] {
+            if handle != 0 {
+                let _ = unsafe { DestroyIcon(HICON(handle as *mut _)) };
+            }
+        }
+    }
+}
+
+/// The uncombined taskbar reads the window's icon. Clearing it restores the window class's default.
+pub fn set_window_icon(hwnd: isize, icons: Option<&WindowIcons>) {
+    let hwnd = HWND(hwnd as *mut _);
+    if hwnd.0.is_null() || unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_APPWINDOW.0 == 0 {
+        return;
+    }
+    let (large, small) = icons.map_or((0, 0), |i| (i.large, i.small));
+    for (kind, handle) in [(ICON_BIG, large), (ICON_SMALL, small)] {
+        unsafe { SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(handle))) };
+    }
+}
+
+/// Refreshes the taskbar icons of windows on the current UI thread.
+pub fn update_thread_windows(icons: Option<&WindowIcons>) {
+    unsafe extern "system" fn update(hwnd: HWND, data: LPARAM) -> BOOL {
+        let icons = unsafe { (data.0 as *const WindowIcons).as_ref() };
+        set_window_icon(hwnd.0 as isize, icons);
+        BOOL(1)
+    }
+    let data = icons.map_or(0, |icons| icons as *const WindowIcons as isize);
+    let _ = unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(update), LPARAM(data)) };
+}
+
+/// Velopack uses the package title, which differs between the fork and upstream.
+const LINKS: [&str; 2] = ["ZH-RustyFiles.lnk", "rustyfiles.lnk"];
 
 /// The places rustyfiles' shortcuts are kept in: the Start menu's programs, the desktop, the taskbar's pins.
 pub fn candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
-        out.push(appdata.join(r"Microsoft\Windows\Start Menu\Programs").join(LINK));
-        out.push(appdata.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar").join(LINK));
-    }
-    if let Some(desktop) = crate::desktop::items::user_desktop_dir() {
-        out.push(desktop.join(LINK));
-    }
-    out
+    links_in(std::env::var_os("APPDATA").map(PathBuf::from), crate::desktop::items::user_desktop_dir())
+}
+
+fn links_in(appdata: Option<PathBuf>, desktop: Option<PathBuf>) -> Vec<PathBuf> {
+    appdata.into_iter().flat_map(|dir| [
+        dir.join(r"Microsoft\Windows\Start Menu\Programs"),
+        dir.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
+    ]).chain(desktop).flat_map(|dir| LINKS.map(|name| dir.join(name))).collect()
 }
 
 /// Whether a shortcut's target is rustyfiles' program.
@@ -73,6 +134,19 @@ pub fn apply(wanted: Option<&str>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_package_titles_are_candidates_in_all_three_locations() {
+        let links = links_in(Some(PathBuf::from(r"C:\Profile")), Some(PathBuf::from(r"C:\Desktop")));
+        assert_eq!(links, [
+            r"C:\Profile\Microsoft\Windows\Start Menu\Programs\ZH-RustyFiles.lnk",
+            r"C:\Profile\Microsoft\Windows\Start Menu\Programs\rustyfiles.lnk",
+            r"C:\Profile\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\ZH-RustyFiles.lnk",
+            r"C:\Profile\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\rustyfiles.lnk",
+            r"C:\Desktop\ZH-RustyFiles.lnk",
+            r"C:\Desktop\rustyfiles.lnk",
+        ].map(PathBuf::from));
+    }
 
     #[test]
     fn only_our_own_shortcuts_get_the_icon_and_the_default_clears_it() {

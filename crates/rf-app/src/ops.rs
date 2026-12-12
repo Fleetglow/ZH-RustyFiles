@@ -872,8 +872,16 @@ impl FolderView {
             return;
         }
         let Some(dir) = self.current_dir() else { return };
-        // inside an archive: a folder entry, or an empty text file added to it
+        self.create_new_in(dir, folder, cx);
+    }
+
+    fn create_new_in(&mut self, dir: PathBuf, folder: bool, cx: &mut Context<Self>) {
+        let same_dir = self.current_dir().as_deref() == Some(dir.as_path());
+        // Archive names are chosen from the listing of the destination.
         if let Some((archive, inner)) = crate::archive_view::split(&dir) {
+            if !same_dir {
+                return;
+            }
             let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_string()).collect();
             let inner = inner.to_string_lossy().replace('\\', "/").trim_matches('/').to_string();
             if folder {
@@ -894,6 +902,10 @@ impl FolderView {
         let name = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
         // on an FTP server: the server makes the folder, an empty file is uploaded (issue 223); then the rename box, as anywhere
         if rf_win::ftp::is_ftp(&dir) {
+            if !same_dir {
+                return;
+            }
+            let location = self.location().clone();
             let taken: Vec<String> = self.entries.iter().map(|e| e.name.to_lowercase()).collect();
             let ext = if folder { "" } else { ".txt" };
             let mut pick = format!("{name}{ext}");
@@ -921,21 +933,28 @@ impl FolderView {
                     log::warn!("ftp: new item: {e}");
                     return;
                 }
-                let _ = this.update(cx, |v, cx| v.expect_new_item(Some(pick), cx));
+                let _ = this.update(cx, |v, cx| {
+                    if v.location() == &location {
+                        v.expect_new_item(Some(pick), cx);
+                    }
+                });
             })
             .detach();
             return;
         }
+        let location = same_dir.then(|| self.location().clone());
         let task = cx.background_spawn(async move {
             if folder { fileops::new_folder(&dir, &name) } else { fileops::new_text_file(&dir, &name) }
         });
         cx.spawn(async move |this, cx| {
             match task.await {
                 Ok(path) => {
-                    crate::undo::push(crate::undo::UndoOp::Created { path: path.clone() });
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+                    crate::undo::push(crate::undo::UndoOp::Created { path });
                     let _ = this.update(cx, |v, cx| {
-                        v.expect_new_item(name, cx);
+                        if location.as_ref() == Some(v.location()) {
+                            v.expect_new_item(name, cx);
+                        }
                     });
                 }
                 // (issue 1858: a failure said nothing at all, so the click looked dead)
@@ -960,7 +979,9 @@ impl FolderView {
                     let name = folder.file_name().map(|n| n.to_string_lossy().into_owned());
                     let _ = this.update(cx, |v, cx| {
                         crate::status_center::transfer(cx, Transfer::Move, items, folder.clone());
-                        v.expect_new_item(name, cx);
+                        if v.location().path() == folder.parent() {
+                            v.expect_new_item(name, cx);
+                        }
                     });
                 }
                 Err(e) => tell_new_item_failed(e, cx),
@@ -1296,8 +1317,9 @@ impl FolderView {
             extra.retain(|i| i.id != MENU_TERMINAL && i.id != MENU_TERMINAL_ADMIN);
         }
         let tag_items = items.clone();
-        let paste_dir_ui = dir.clone();
-        let (tx, rx) = oneshot::channel::<(MenuOutcome, Option<(Vec<PathBuf>, Transfer)>, Option<rf_core::touched::Touched>)>();
+        let menu_dir = dir.clone();
+        let menu_location = self.location().clone();
+        let (tx, rx) = oneshot::channel();
         let shell_dir = dir.clone();
         // (until the menu is answered: see `native_menu`)
         self.native_menu = true;
@@ -1326,43 +1348,47 @@ impl FolderView {
             };
             // A command of Windows' own (a deletion, a new item) changes the folder behind our back: where no change notice comes (a
             // WSL distribution's folder, many network drives) the panes showing it are read again (asked here, off the UI thread).
-            let touched = matches!(r, MenuOutcome::Invoked(_)).then(|| crate::status_center::within(&[shell_dir]));
-            let _ = tx.send((r, clip, touched));
+            let touched = matches!(r, MenuOutcome::Invoked(_) | MenuOutcome::RenamePath(_)).then(|| crate::status_center::within(&[shell_dir]));
+            let _ = tx.send((r, clip, touched, owner.0 as isize));
         });
         let handle = window.window_handle();
         cx.spawn(async move |this, cx| {
-            let (outcome, clip, touched) = rx.await.unwrap_or((MenuOutcome::Dismissed, None, None));
+            let (outcome, clip, touched, owner) = rx.await.unwrap_or((MenuOutcome::Dismissed, None, None, 0));
             if let Some(t) = &touched {
                 cx.update(|cx| crate::workspace::reread_touched(t, cx));
             }
-            let _ = this.update(cx, |v, cx| {
+            let same_location = this.update(cx, |v, cx| {
                 v.native_menu = false;
                 cx.notify();
-            });
-            // The menu is shown for the shell thread's own window, brought to the front for it, and that window stays in front after
-            // the menu closes. The rename box would then open in an inactive window, with no selection and no caret.
-            if outcome == MenuOutcome::Rename {
+                v.location() == &menu_location
+            }).unwrap_or(false);
+            // Return the keyboard only if Windows still has it on our menu owner.
+            if same_location && matches!(outcome, MenuOutcome::Rename | MenuOutcome::RenamePath(_) | MenuOutcome::Custom(MENU_NEW_FOLDER | MENU_NEW_TEXT)) {
                 let _ = handle.update(cx, |_, window, _| {
-                    if !window.is_window_active() {
-                        window.activate_window();
+                    if owner != 0 && rf_win::window::is_foreground(owner) {
+                        let hwnd = crate::look::window::hwnd_of(window);
+                        if hwnd != 0 {
+                            rf_win::window::bring_to_front_quietly(hwnd);
+                        }
                     }
                 });
             }
             let _ = this.update(cx, |v, cx| match outcome {
                 MenuOutcome::Custom(MENU_PASTE) => {
                     if let Some((paths, kind)) = clip {
-                        crate::status_center::transfer(cx, kind, paths, paste_dir_ui.clone());
+                        crate::status_center::transfer(cx, kind, paths, menu_dir.clone());
                     } else if rf_win::vfiles::clipboard_has() {
-                        crate::status_center::paste_virtual(cx, paste_dir_ui.clone(), |_, _| {});
+                        crate::status_center::paste_virtual(cx, menu_dir.clone(), |_, _| {});
                     }
                 }
-                MenuOutcome::Rename => {
+                MenuOutcome::Rename if same_location => {
                     v.request_rename();
                     cx.notify();
                 }
+                MenuOutcome::RenamePath(path) if same_location => v.rename_shell_item(&menu_dir, &path, cx),
                 MenuOutcome::OpenLocation(target) => v.show_location(&target, cx),
-                MenuOutcome::Custom(MENU_NEW_FOLDER) => v.create_new_here(true, cx),
-                MenuOutcome::Custom(MENU_NEW_TEXT) => v.create_new_here(false, cx),
+                MenuOutcome::Custom(MENU_NEW_FOLDER) => v.create_new_in(menu_dir, true, cx),
+                MenuOutcome::Custom(MENU_NEW_TEXT) => v.create_new_in(menu_dir, false, cx),
                 MenuOutcome::Custom(MENU_COPY_PATH) => v.copy_path(cx),
                 MenuOutcome::Custom(MENU_TERMINAL) => crate::ctx_menu::open_terminal(target_dir.clone()),
                 MenuOutcome::Custom(MENU_TERMINAL_ADMIN) => crate::ctx_menu::open_terminal_admin(target_dir.clone()),
@@ -1515,7 +1541,11 @@ fn paste_as_file(what: Pasted, dir: PathBuf, view: WeakEntity<FolderView>, cx: &
         Ok(path) => {
             crate::undo::push(crate::undo::UndoOp::Created { path: path.clone() });
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-            let _ = view.update(cx, |v, cx| v.expect_new_item(name, cx));
+            let _ = view.update(cx, |v, cx| {
+                if v.location().path() == path.parent() {
+                    v.expect_new_item(name, cx);
+                }
+            });
         }
         Err(e) => log::warn!("paste as a file: {e:#}"),
     })

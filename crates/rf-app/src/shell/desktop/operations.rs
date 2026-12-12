@@ -21,6 +21,7 @@ use gpui_kit::*;
 use rf_core::Location;
 use rf_core::desktop::items::{ItemId, Origin};
 use rf_core::desktop::store::{SortName, SortPref};
+use rf_win::desktop::items::CreatedItem;
 use rf_win::fileops::{self, Transfer};
 
 use super::drop::Accepts;
@@ -352,20 +353,12 @@ impl DesktopView {
         let name = if folder { t!("Yeni klasör") } else { t!("Yeni metin belgesi") }.to_string();
         // (made from the menu: next to where the right click was; from the keyboard: the first free cell)
         let at = self.take_menu_point(via);
-        let task = cx.background_spawn(async move { if folder { fileops::new_folder(&dir, &name) } else { fileops::new_text_file(&dir, &name) } });
+        let task = cx.background_spawn(async move { fileops::new_desktop_item(&dir, &name, folder) });
         cx.spawn(async move |this, cx| {
             match task.await {
-                Ok(path) => {
-                    crate::undo::push(crate::undo::UndoOp::Created { path: path.clone() });
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                    // its rename box opens as soon as the folder watcher has told the model about it
-                    let _ = this.update(cx, |v, cx| {
-                        v.want_rename = name.as_ref().map(|n| (ItemId::user(n), Instant::now()));
-                        if let (Some(n), Some(at)) = (name, at) {
-                            v.near = Some(Near { ids: vec![ItemId::user(&n)], at, since: Instant::now() });
-                        }
-                        cx.notify();
-                    });
+                Ok((path, created)) => {
+                    crate::undo::push(crate::undo::UndoOp::Created { path });
+                    let _ = this.update(cx, |v, cx| v.refresh_created_item(created, at, cx));
                 }
                 Err(e) => {
                     log::warn!("desktop new item: {e:#}");
@@ -385,15 +378,17 @@ impl DesktopView {
         }
         let id = self.sel.cursor.clone().filter(|c| self.sel.is_selected(c)).or_else(|| self.sel.selected.iter().next().cloned());
         if let Some(id) = id {
-            self.begin_rename_of(&id, window, cx);
+            self.begin_rename_of(&id, None, window, cx);
         }
     }
 
-    pub(super) fn begin_rename_of(&mut self, id: &ItemId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn begin_rename_of(&mut self, id: &ItemId, created: Option<CreatedItem>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(it) = self.item(id).cloned() else { return };
         if !self.may_change(std::slice::from_ref(id), cx) {
             return;
         }
+        self.rename_revision += 1;
+        self.want_rename = None;
         let shown = cx.global::<crate::settings::Settings>().show_extensions && !names::extension_never_shown(&it.name);
         let (text, select_to) = rename_check::edit_text(&it.name, it.is_dir, shown);
         let hidden_ext = rename_check::hidden_extension(&it.name, it.is_dir, shown);
@@ -413,7 +408,7 @@ impl DesktopView {
                 r.input.update(cx, |s, cx| s.focus(window, cx));
             }
         });
-        self.renaming = Some(Renaming { id: id.clone(), input, old: it.name, is_dir: it.is_dir, hidden_ext });
+        self.renaming = Some(Renaming { id: id.clone(), input, old: it.name, is_dir: it.is_dir, hidden_ext, created });
         self.rename_sub = Some(sub);
         cx.notify();
     }
@@ -467,11 +462,16 @@ impl DesktopView {
             {
                 return;
             }
-            // the shell's rename engine on a thread of its own, as the file list does it (not on a pool thread that other work shares)
-            let (f2, n2) = (from.clone(), new_name.clone());
+            // Check the new item after the confirmation has closed. Its rename uses the verified
+            // file handle; a regular desktop rename still uses the shell engine.
+            let (f2, t2) = (from.clone(), to.clone());
             let (tx, rx) = oneshot::channel::<anyhow::Result<bool>>();
             let spawned = std::thread::Builder::new().name("rf-op-rename".into()).spawn(move || {
-                let _ = tx.send(fileops::rename(&f2, &n2));
+                let result = match r.created {
+                    Some(created) => created.rename(&f2, &t2),
+                    None => fileops::rename(&f2, &new_name),
+                };
+                let _ = tx.send(result);
             });
             if spawned.is_err() {
                 return;
@@ -487,7 +487,7 @@ impl DesktopView {
                         cx.notify();
                     });
                 }
-                // (false: the shell asked the user something and the answer was no)
+                // The shell declined a rename, or the new item no longer owns its original path.
                 Ok(false) => {}
                 Err(e) => {
                     log::warn!("desktop rename: {e:#}");
@@ -499,9 +499,48 @@ impl DesktopView {
         .detach();
     }
 
+    /// A shell extension supplied the item to edit after creating it.
+    pub(super) fn rename_created_item(&mut self, created: Option<CreatedItem>, cx: &mut Context<Self>) {
+        self.refresh_created_item(created, None, cx);
+    }
+
+    fn refresh_created_item(&mut self, created: Option<CreatedItem>, at: Option<(i32, i32)>, cx: &mut Context<Self>) {
+        use rf_core::navtree::norm;
+        let Some(b) = self.backend.clone() else { return };
+        self.rename_revision += 1;
+        self.want_rename = None;
+        let revision = self.rename_revision;
+        let Some(created) = created.filter(|created| {
+            !self.read_only() && b.target_dir().zip(created.path().parent()).is_some_and(|(dir, parent)| norm(parent) == norm(&dir))
+        }) else {
+            // Without a captured identity, let the desktop watcher show any changes.
+            return;
+        };
+        let refresh = cx.background_spawn(async move {
+            b.items.refresh_created_item(&created).map(|id| (id, created))
+        });
+        cx.spawn(async move |this, cx| {
+            let found = refresh.await;
+            let _ = this.update(cx, |v, cx| {
+                if v.rename_revision != revision {
+                    return;
+                }
+                if let (Some((id, _)), Some(at)) = (&found, at) {
+                    v.near = Some(Near { ids: vec![id.clone()], at, since: Instant::now() });
+                }
+                if v.renaming.is_none() {
+                    v.want_rename = found.map(|(id, created)| (id, Some(created)));
+                }
+                v.recompute(cx);
+            });
+        })
+        .detach();
+    }
+
     /// The shell's own menu asked for a rename.
     pub(super) fn rename_from_menu(&mut self, cx: &mut Context<Self>) {
-        self.want_rename = self.sel.cursor.clone().map(|c| (c, Instant::now()));
+        self.rename_revision += 1;
+        self.want_rename = self.sel.cursor.clone().map(|id| (id, None));
         cx.notify();
     }
 

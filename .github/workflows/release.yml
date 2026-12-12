@@ -19,6 +19,8 @@ jobs:
   # x64 and ARM64 are built side by side on two runners: one after the other on the same runner they took ~16 + ~15 minutes, and
   # neither needs the other. Each hands its program files to the release job below as an artifact.
   build:
+    # The fork uses four-part tags and its own packaging process.
+    if: github.repository == 'gelenmedya/rustyfiles'
     name: build (${{ matrix.arch }})
     runs-on: windows-latest
     strategy:

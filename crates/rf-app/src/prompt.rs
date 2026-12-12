@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{AnyInputState, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -68,7 +68,7 @@ pub struct DialogView {
     title: SharedString,
     message: Option<SharedString>,
     error: Option<SharedString>,
-    input: Option<Entity<InputState>>,
+    input: Option<AnyInputState>,
     /// The text box hides what is typed (a password): it has an eye button that shows it, and while shown it can be copied (issue
     /// 204: "A button to see what is being typed when extracting or creating a password protected compressed file").
     masked: bool,
@@ -129,7 +129,7 @@ pub fn show_with(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, input, false, choices, Vec::new(), buttons, None, None, window, cx)
+    show_inner(title, message, input, InputKind::Line, choices, Vec::new(), buttons, None, None, window, cx)
 }
 
 /// `show_with` plus check boxes under the option rows and a side button left of the buttons (a conversion dialog's "keep these as
@@ -145,7 +145,7 @@ pub fn show_with_checks(
     window: &mut Window,
     cx: &mut App,
 ) {
-    show_inner(title, message, None, false, choices, checks, buttons, None, side, window, cx)
+    show_inner(title, message, None, InputKind::Line, choices, checks, buttons, None, side, window, cx)
 }
 
 /// A plain notice with one button.
@@ -202,13 +202,25 @@ pub fn pick_rich(
             })
         })
         .collect();
-    show_inner(title, Some(message), None, false, Vec::new(), Vec::new(), buttons, rich, None, window, cx);
+    show_inner(title, Some(message), None, InputKind::Line, Vec::new(), Vec::new(), buttons, rich, None, window, cx);
     rx
 }
 
 /// A dialog whose text box hides what is typed (passwords).
 pub fn show_secret(title: impl Into<SharedString>, message: Option<String>, placeholder: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
-    show_inner(title, message, Some((String::new(), placeholder)), true, Vec::new(), Vec::new(), buttons, None, None, window, cx)
+    show_inner(title, message, Some((String::new(), placeholder)), InputKind::Secret, Vec::new(), Vec::new(), buttons, None, None, window, cx)
+}
+
+/// A dialog whose text box inserts a new line when Enter is pressed.
+pub fn show_multiline(title: impl Into<SharedString>, message: String, initial: String, buttons: Vec<Button>, window: &mut Window, cx: &mut App) {
+    show_inner(title, Some(message), Some((initial, String::new())), InputKind::Multiline, Vec::new(), Vec::new(), buttons, None, None, window, cx)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputKind {
+    Line,
+    Secret,
+    Multiline,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -216,7 +228,7 @@ fn show_inner(
     title: impl Into<SharedString>,
     message: Option<String>,
     input: Option<(String, String)>,
-    masked: bool,
+    input_kind: InputKind,
     choices: Vec<Choice>,
     checks: Vec<Check>,
     buttons: Vec<Button>,
@@ -227,7 +239,7 @@ fn show_inner(
 ) {
     crate::hover_tip::dismiss(cx);
     let restore = window.focused(cx);
-    let parts = Parts { title: title.into(), message, input, masked, choices, checks, buttons, rich, side };
+    let parts = Parts { title: title.into(), message, input, input_kind, choices, checks, buttons, rich, side };
     // on HyperGlass the dialog is a window of its own on the same glass: a dialog drawn inside the window can
     // only be a plain card over it. The same when the window could not hold a card above other programs' windows:
     // the desktop's cover window is below every one of them, so a delete asked there would sink under whatever
@@ -251,7 +263,7 @@ struct Parts {
     title: SharedString,
     message: Option<String>,
     input: Option<(String, String)>,
-    masked: bool,
+    input_kind: InputKind,
     choices: Vec<Choice>,
     checks: Vec<Check>,
     buttons: Vec<Button>,
@@ -341,8 +353,9 @@ fn snap_pointer(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
 
 fn focus_view(view: &Entity<DialogView>, window: &mut Window, cx: &mut App) {
     match view.read(cx).input.clone() {
-        Some(i) => i.update(cx, |s, cx| s.focus(window, cx)),
-        None => window.focus(&view.read(cx).focus.clone(), cx),
+        Some(AnyInputState::Input(i)) => i.update(cx, |s, cx| s.focus(window, cx)),
+        Some(AnyInputState::Textarea(i)) => i.update(cx, |s, cx| s.focus(window, cx)),
+        _ => window.focus(&view.read(cx).focus.clone(), cx),
     }
 }
 
@@ -351,16 +364,21 @@ const PLAIN_W: f32 = 440.;
 const RICH_W: f32 = 520.;
 
 fn make_view(parts: Parts, owner: Option<AnyWindowHandle>, window: &mut Window, cx: &mut App) -> Entity<DialogView> {
-    let Parts { title, message, input, masked, choices, checks, buttons, rich, side } = parts;
+    let Parts { title, message, input, input_kind, choices, checks, buttons, rich, side } = parts;
+    let masked = input_kind == InputKind::Secret;
     cx.new(|cx| {
-        let input = input.map(|(initial, placeholder)| {
-            cx.new(|cx| {
-                let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
-                s.set_value(initial, window, cx);
-                s
-            })
+        let input: Option<AnyInputState> = input.map(|(initial, placeholder)| {
+            if input_kind == InputKind::Multiline {
+                cx.new(|cx| TextareaState::new(window, cx).default_value(initial)).into()
+            } else {
+                cx.new(|cx| {
+                    let mut s = InputState::new(window, cx).placeholder(placeholder).masked(masked);
+                    s.set_value(initial, window, cx);
+                    s
+                }).into()
+            }
         });
-        let sub = input.as_ref().map(|i| {
+        let sub = input.as_ref().and_then(AnyInputState::as_input).map(|i| {
             cx.subscribe_in(i, window, |this: &mut DialogView, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.press_primary(window, cx);
@@ -489,7 +507,7 @@ impl DialogView {
     }
 
     fn value(&self, cx: &App) -> Option<String> {
-        self.input.as_ref().map(|i| i.read(cx).value().to_string())
+        self.input.as_ref().map(|i| i.value(cx).to_string())
     }
 
     fn press(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -659,7 +677,7 @@ impl Render for DialogView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 // (the text box keeps its own keys while it has the keyboard)
-                let in_box = this.input.as_ref().is_some_and(|i| i.read(cx).focus_handle(cx).is_focused(window));
+                let in_box = this.input.as_ref().is_some_and(|i| i.focus_handle(cx).is_focused(window));
                 match ev.keystroke.key.as_str() {
                     "escape" => {
                         close(window, cx);
@@ -704,7 +722,15 @@ impl Render for DialogView {
                             .gap_3()
                             .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.title.clone()))
                             .children(self.message.clone().map(|m| div().text_sm().text_color(p.text_secondary).child(m)))
-                            .children(self.input.as_ref().map(|i| {
+                            .children(self.input.as_ref().and_then(AnyInputState::as_textarea).map(|i| {
+                                div()
+                                    .rounded(theme::RADIUS_SM)
+                                    .bg(p.content_bg)
+                                    .border_1()
+                                    .border_color(if self.error.is_some() { p.danger } else { p.accent })
+                                    .child(Textarea::new(i).h(px(120.)).appearance(false).aria_label(self.title.clone()))
+                            }))
+                            .children(self.input.as_ref().and_then(AnyInputState::as_input).map(|i| {
                                 // a password that is not shown cannot be copied or cut out (issue 204: with the eye button it could be,
                                 // dots and all); shown, it can
                                 let hidden = |i: &Entity<InputState>, cx: &App| i.read(cx).presentation().is_masked();

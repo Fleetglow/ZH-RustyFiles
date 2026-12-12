@@ -270,12 +270,26 @@ fn wait_until_running(started: Option<Instant>) -> bool {
 /// wanted, tells it to read the file again when it stays and a setting it acts on changed. Blocks briefly (a pipe write, a process
 /// spawn, at most a few seconds when a dock that was just started has to be stopped again): call it off the UI thread.
 /// Does nothing in a side process (DirectLook, the dock itself) or when `RUSTYFILES_NO_DOCK` is set.
-pub fn sync_process(s: &Settings) {
+pub(crate) fn sync_saved() {
+    sync_process(None);
+}
+
+fn sync_process(settings: Option<&Settings>) {
     // (nor an Open / Save window another program opened: a helper of a few seconds starts and stops no dock, issue 1459)
     if crate::background::side_process() || disabled_by_environment() || std::env::args().nth(1).as_deref() == Some("--pick") {
         return;
     }
     let _one_at_a_time = BUSY.lock().unwrap_or_else(|p| p.into_inner());
+    // A settings worker can arrive after a newer write. Read the file while holding the dock control lock.
+    let saved;
+    let s = match settings {
+        Some(s) => s,
+        None => {
+            let Some(current) = Settings::load_readonly() else { return };
+            saved = current;
+            &saved
+        }
+    };
     let mut running = is_running();
     if !running {
         // A process this rustyfiles started is still coming up and has no pipe yet. Switched off meanwhile: wait for its pipe, then
@@ -425,7 +439,7 @@ pub fn start_if_wanted(s: &Settings) {
         return;
     }
     let s = s.clone();
-    std::thread::spawn(move || sync_process(&s));
+    std::thread::spawn(move || sync_process(Some(&s)));
 }
 
 #[cfg(test)]

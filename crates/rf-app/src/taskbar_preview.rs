@@ -41,6 +41,7 @@ pub fn open(cx: &mut App) {
         ..gpui_kit::component::TitleBar::window_options()
     };
     let r = gpui_kit::open_window(opts, cx, |window, cx| {
+        crate::app_icon::apply_to_window(window, cx);
         window.set_window_title("rustyfiles bar (preview)");
         let own = crate::look::window::hwnd_of(window);
         cx.new(|cx| {

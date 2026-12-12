@@ -344,6 +344,7 @@ pub struct Host {
     clock_width: f32,
     prefs: Prefs,
     settings_stamp: Option<SystemTime>,
+    settings_reloading: bool,
     /// The Dock's switch (`dock_enabled`) as this host last read it: a host that has seen it on stops when it reads it off
     /// ([`switch_stops`]).
     switch_on: bool,
@@ -2131,19 +2132,36 @@ fn look_for_fullscreen(cx: &mut App) -> bool {
 
 // ---------------------------------------------------------------- the settings
 
-/// The settings changed (a `reload` message, or the file's time changed): read them and apply what the dock acts on. The file is
-/// read on a worker thread (a locked file is retried for a moment) and is never touched: this process only follows it.
+/// Read the file off the UI thread, retrying any failed local save before taking the merged file as our baseline.
 fn reload(cx: &mut App) {
+    let Some((revision, saved)) = Settings::reload_save_revision() else { return };
+    let Some(host) = host_mut(cx) else { return };
+    if std::mem::replace(&mut host.settings_reloading, true) {
+        return;
+    }
+    let retry = (!saved).then(|| cx.global::<Settings>().clone());
     cx.spawn(async move |cx| {
-        // the stamp first: a write that lands while the file is being read shows up as a change at the next look
-        let (stamp, fresh) = cx.background_executor().spawn(async { (file_stamp(), Settings::load_followed()) }).await;
+        let (stamp, fresh) = cx.background_executor().spawn(async move {
+            if let Some(snapshot) = retry {
+                snapshot.retry_failed_save(revision);
+            }
+            // Take the stamp first so a write during the read is picked up by the watcher.
+            (file_stamp(), Settings::load_followed())
+        }).await;
         cx.update(|cx| {
-            // this process replaces its settings with what it read: its baseline for saves moves to the same table (a slider's save must
-            // not write back what another process set since)
-            let fresh = fresh.map(|(settings, file)| {
-                Settings::follow_file(file);
-                settings
-            });
+            let Some(host) = host_mut(cx) else { return };
+            host.settings_reloading = false;
+            let fresh = match fresh {
+                Some((settings, file)) => {
+                    // Replace the live settings and their merge baseline together.
+                    if !Settings::follow_file(file, revision) {
+                        return;
+                    }
+                    Some(settings)
+                }
+                None if Settings::reload_save_revision() == Some((revision, true)) => None,
+                None => return,
+            };
             apply_reloaded(fresh, stamp, cx)
         });
     })
@@ -2576,6 +2594,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
         clock_width: plan::clock_width(&lines),
         prefs: prefs.clone(),
         settings_stamp: file_stamp(),
+        settings_reloading: false,
         switch_on: cx.try_global::<Settings>().is_some_and(|s| s.dock_enabled),
         started: Instant::now(),
         live: SizeLive::new(prefs.size.permille()),
@@ -2765,7 +2784,9 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
             cx.background_executor().timer(Duration::from_secs(5)).await;
             let alive = cx.update(|cx| {
                 let Some(host) = cx.try_global::<Host>() else { return false };
-                if file_changed(host.settings_stamp, file_stamp()) {
+                if file_changed(host.settings_stamp, file_stamp())
+                    || Settings::reload_save_revision().is_some_and(|(_, saved)| !saved)
+                {
                     reload(cx);
                 }
                 true

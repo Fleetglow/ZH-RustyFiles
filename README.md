@@ -1,3 +1,17 @@
+# ZH-RustyFiles
+
+基于 [gelenmedya/rustyfiles](https://github.com/gelenmedya/rustyfiles) 的 Windows 定制版。
+
+- 回收站支持普通目录的浏览布局、排序和 Ctrl + 滚轮缩放。
+- 网格缩略图默认显示 PSD、PDF、AI 色条，可在「设置 → 文件 → 显示」中关闭或逐行编辑扩展名。
+- 自定义应用图标同步到窗口、任务栏和快捷方式，支持恢复默认。
+- 第三方右键菜单新建文件或文件夹后，可直接改名。
+- 「设置 → 关于」分别检查定制版和上游更新。定制版使用四段版本号。
+
+[定制版发布](https://github.com/Fleetglow/ZH-RustyFiles/releases) · [旧版下载](https://github.com/Fleetglow/ZH-RustyFiles2/releases)
+
+以下为上游项目说明。
+
 <p align="center">
   <b>English</b> ·
   <a href="README.zh-CN.md">简体中文</a> ·

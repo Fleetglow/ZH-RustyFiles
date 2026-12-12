@@ -689,6 +689,7 @@ pub fn open_window(cx: &mut App) {
         ..gpui_kit::component::TitleBar::window_options()
     };
     match cx.open_window(options, |window, cx| {
+        crate::app_icon::apply_to_window(window, cx);
         window.set_window_title("HyperDownload");
         let view = cx.new(|cx| DownloadsView::new(true, cx));
         cx.new(|_| DownloadsWindow { view })

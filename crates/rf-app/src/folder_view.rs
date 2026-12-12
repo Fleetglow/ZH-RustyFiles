@@ -31,7 +31,7 @@ mod auto_cols;
 /// Columns for any Windows property (the "Diğer sütunlar…" columns).
 pub(crate) mod prop_cols;
 /// The Photos layout: justified rows of pictures under month headers.
-mod photos;
+pub(crate) mod photos;
 /// Combined duration of selected media files for the status bar.
 mod sel_duration;
 pub(crate) use sel_duration::SelectionDuration;
@@ -134,7 +134,17 @@ const TIP_LABEL_W: f32 = 96.;
 
 /// How many items PageUp / PageDown move: Shift+PageUp / Shift+PageDown extend the selection by the same page, so that the two
 /// agree on what a page is.
-const PAGE_STEP: isize = 20;
+pub(crate) const PAGE_STEP: isize = 20;
+
+pub(crate) fn next_linear_index(len: usize, cursor: Option<usize>, delta: isize) -> Option<usize> {
+    let last = len.checked_sub(1)? as isize;
+    Some(match cursor {
+        Some(pos) => (pos as isize + delta).clamp(0, last) as usize,
+        // Home and End carry extreme deltas, including when there is no selection yet.
+        None if delta == isize::MIN / 2 || (delta >= 0 && delta != isize::MAX / 2) => 0,
+        None => last as usize,
+    })
+}
 
 /// How long the pointer rests on an item before its details card comes. The toolkit's own half second showed the card on
 /// every short stop of the pointer while moving through a folder (felt as disturbing, 2026-12-05); a second is about what File Explorer's own tip takes.
@@ -943,6 +953,12 @@ fn filter_enter_target(visible: &[u32], selected: &HashSet<u32>, arrow_used: boo
     Some(if opens_on_single_click(first) { FilterEnter::OpenFirst(first) } else { FilterEnter::SelectFirst })
 }
 
+/// The item to edit on the next render, once a window is available.
+enum PendingRename {
+    Selected,
+    Named(String),
+}
+
 pub struct FolderView {
     pub history: History,
     /// Set by the workspace while this view is one of two panes.
@@ -1103,8 +1119,8 @@ pub struct FolderView {
     /// moment the row had nothing but the entry's old name to show. Taken away when the listing no longer holds the old name
     /// (the rename landed) or the rename did not happen.
     renamed: Option<(Arc<str>, Arc<str>)>,
-    /// Start inline rename on `reselect` once it appears (new folder flow).
-    rename_after_load: bool,
+    /// The new item for this listing to edit, and whether the watcher asked for another read in the meantime.
+    rename_after_load: Option<(String, bool)>,
     /// Show the item menu on `reselect` once it is selected, in this window (a right-click in another column of the columns
     /// layout, issue 183).
     menu_after_load: Option<AnyWindowHandle>,
@@ -1115,7 +1131,7 @@ pub struct FolderView {
     /// there or the deadline passes (the watcher can lag behind the copy).
     reselect_many: Option<(Vec<String>, Instant)>,
     /// Begin inline rename on the next render (needs a Window).
-    pending_rename: bool,
+    pending_rename: Option<PendingRename>,
     /// Shown by the Open/Save dialog: opening a file picks it instead.
     picking: bool,
     /// A recent item of the Home page pressed with the left button, and where: moved far enough, it is dragged out (`drag_paths_out`).
@@ -1275,7 +1291,10 @@ pub struct FolderView {
 impl EventEmitter<FolderEvent> for FolderView {}
 
 impl Focusable for FolderView {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        if matches!(self.location(), Location::RecycleBin) && let Some(view) = &self.recycle {
+            return view.read(cx).list_focus();
+        }
         self.focus.clone()
     }
 }
@@ -1441,9 +1460,9 @@ impl FolderView {
             menu_after_load: None,
             bg_menu_after_load: None,
             renamed: None,
-            rename_after_load: false,
+            rename_after_load: None,
             reselect_many: None,
-            pending_rename: false,
+            pending_rename: None,
             picking: false,
             home_press: None,
             right_press: None,
@@ -1867,7 +1886,7 @@ impl FolderView {
                     .aria_selected(selected)
                     .when(self.cursor == Some(vi), |d| d.aria_active_descendant())
                     .w_full()
-                    .h(px(28.))
+                    .h(COL_ROW_H)
                     .px_2()
                     .gap_2()
                     .items_center()
@@ -2259,11 +2278,12 @@ impl FolderView {
         self.overlays = None;
         self._overlay_task = None;
         self.overlay_soon = None;
+        self.pending_rename = None;
         self.renaming = None;
         self._rename_sub = None;
         self.multi = None;
         self.renamed = None;
-        self.load_inner(false, cx);
+        self.load_inner(false, None, cx);
         self.start_watch(cx);
         self.warm_labels(cx);
     }
@@ -2292,10 +2312,14 @@ impl FolderView {
         if self.loading || self.location().path().is_none() || self.is_search() {
             return;
         }
+        if let Some((_, reread)) = &mut self.rename_after_load {
+            *reread = true;
+            return;
+        }
         if self.git.is_some() {
             self.refresh_git_soon(cx);
         }
-        self.load_inner(true, cx);
+        self.load_inner(true, None, cx);
     }
 
     /// A transfer or a deletion is over. Read again when it changed what is shown here and no notice of that can be relied on: the folder is on a
@@ -2394,7 +2418,7 @@ impl FolderView {
                     return;
                 }
                 v.parents = parents;
-                v.swap_in(entries, None, None, cx);
+                v.swap_in(entries, None, None, None, cx);
             });
         })
         .detach();
@@ -2529,11 +2553,12 @@ impl FolderView {
         self.home_selected.clone()
     }
 
-    fn load_inner(&mut self, soft: bool, cx: &mut Context<Self>) {
+    fn load_inner(&mut self, soft: bool, rename: Option<String>, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::new(AtomicBool::new(false));
         self.generation += 1;
         self._load_task = None;
+        self.rename_after_load = rename.map(|name| (name, false));
         // a soft reload (watcher) keeps sizes and running walks; a real load starts over
         if !soft {
             self.hover_detail_target = None;
@@ -3026,9 +3051,15 @@ impl FolderView {
                 }
                 let alive = this.update(cx, |v, cx| v.apply(generation, msgs, cx)).is_ok();
                 if !alive {
-                    break;
+                    return;
                 }
             }
+            // A listing thread that exits without Done cannot leave its edit request behind.
+            let _ = this.update(cx, |v, _| {
+                if generation == v.generation {
+                    v.rename_after_load = None;
+                }
+            });
         }));
         cx.notify();
     }
@@ -3042,6 +3073,7 @@ impl FolderView {
             return;
         }
         let mut done = false;
+        let mut rename = None;
         let mut view = None;
         for m in msgs {
             match m {
@@ -3077,6 +3109,7 @@ impl FolderView {
                 Msg::Stage(s) => self.search_stage = Some(s),
                 Msg::Done(r) => {
                     done = true;
+                    (rename, _) = finish_listing_rename(&mut self.rename_after_load, r.is_ok());
                     self.loading = false;
                     // (grouped by tag: the new listing's folders' Windows tags, issue 655)
                     self.read_windows_tags(cx);
@@ -3128,14 +3161,14 @@ impl FolderView {
         if done {
             self.resort_for_sizes(cx);
             self.refresh_overlays(cx);
-            self.apply_reselect(cx);
+            self.apply_reselect(rename, cx);
             // a sort by tag or path makes its ranks now that the listing is complete
             self.sortx_ensure(cx);
         }
         cx.notify();
     }
 
-    fn apply_reselect(&mut self, cx: &mut Context<Self>) {
+    fn apply_reselect(&mut self, rename: Option<String>, cx: &mut Context<Self>) {
         if self.bg_menu_after_load.as_ref().is_some_and(|(d, _)| *self.location() == Location::Path(d.clone()))
             && let Some((_, h)) = self.bg_menu_after_load.take()
         {
@@ -3180,7 +3213,9 @@ impl FolderView {
         {
             self.reselect = None;
         }
-        if let Some(name) = self.reselect.take() {
+        let rename = rename.filter(|name| self.visible.iter().any(|&i| self.entries[i as usize].name.as_ref() == name.as_str()));
+        let rename_ready = rename.is_some();
+        if let Some(name) = rename.or_else(|| self.reselect.take()) {
             if let Some(vi) = self.visible.iter().position(|&i| &*self.entries[i as usize].name == name) {
                 self.select_only(vi);
                 let place = self.place_row.take().filter(|(n, _)| *n == name && self.view_mode == ViewMode::Details && !self.grouped());
@@ -3208,8 +3243,9 @@ impl FolderView {
                         self.list_reveal = Some(name.clone());
                     }
                 }
-                if std::mem::take(&mut self.rename_after_load) {
-                    self.pending_rename = true;
+                if rename_ready {
+                    self.reselect = None;
+                    self.pending_rename = Some(PendingRename::Named(name));
                 }
                 if let Some(h) = self.menu_after_load.take() {
                     let me = cx.entity().downgrade();
@@ -3217,9 +3253,6 @@ impl FolderView {
                         let _ = h.update(cx, |_, window, cx| me.update(cx, |v, cx| v.show_context_menu(false, window, cx)));
                     });
                 }
-            } else if self.rename_after_load {
-                // not there yet (watcher lag) — keep waiting for the next refresh
-                self.reselect = Some(name);
             } else {
                 // (the folder one came out of is gone: nothing to bring to the middle, now or at a later selection)
                 self.center_reselect = false;
@@ -3263,6 +3296,8 @@ impl FolderView {
 
     fn apply_soft(&mut self, msgs: Vec<Msg>, cx: &mut Context<Self>) {
         let mut done = false;
+        let mut rename = None;
+        let mut reread = false;
         let mut view = None;
         for m in msgs {
             match m {
@@ -3276,19 +3311,26 @@ impl FolderView {
                 Msg::Done(Err(e)) if e.contains("bulunamadı") => {
                     // The folder we are showing was deleted/renamed away: step up.
                     self.soft_pending = None;
+                    self.rename_after_load = None;
                     if let Some(parent) = self.location().parent() {
                         self.navigate(parent, cx);
                     }
                     return;
                 }
-                Msg::Done(_) => done = true,
+                Msg::Done(result) => {
+                    done = true;
+                    (rename, reread) = finish_listing_rename(&mut self.rename_after_load, result.is_ok());
+                }
             }
         }
         if !done {
             return;
         }
         let Some(new_entries) = self.soft_pending.take() else { return };
-        self.swap_in(new_entries, view, None, cx);
+        self.swap_in(new_entries, view, None, rename, cx);
+        if reread {
+            self.soft_reload(cx);
+        }
     }
 
     /// Changed entries read from the disk (the folder watcher): `found` is each changed name
@@ -3349,12 +3391,12 @@ impl FolderView {
             _ => None,
         };
         self.soft_started = Instant::now();
-        self.swap_in(fresh, None, sorted, cx);
+        self.swap_in(fresh, None, sorted, None, cx);
     }
 
     /// Puts a new listing of the same folder in place, keeping the selection, the cursor and a
     /// rename by name. `sorted`: the new entries' sort order when already known.
-    fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, cx: &mut Context<Self>) {
+    fn swap_in(&mut self, new_entries: Vec<Entry>, view: Option<View>, sorted: Option<Vec<u32>>, rename: Option<String>, cx: &mut Context<Self>) {
         let (was_selected, applying) = (self.selected.len(), Instant::now());
         let selected_names: HashSet<Arc<str>> =
             self.selected.iter().map(|&i| self.entries[i as usize].name.clone()).collect();
@@ -3415,7 +3457,7 @@ impl FolderView {
             }
         }
         self.rebind_multi_after_swap();
-        self.apply_reselect(cx);
+        self.apply_reselect(rename, cx);
         // a sort or grouping by a property column is made again for the new entries
         self.props_entries_changed(cx);
         self.sortx_ensure(cx);
@@ -3957,7 +3999,7 @@ impl FolderView {
 
     /// The row height Photos aims for, from the Size slider: 1.4 times the Grid's tile width at that size (124 px tiles: 174 px rows).
     fn photo_target_h(&self) -> f32 {
-        (GRID_SIZES[self.grid_size as usize].0 * 1.4).round()
+        photos::target_height(GRID_SIZES[self.grid_size as usize].0)
     }
 
     /// The Photos layout for the width the list has now, made again when what it comes from changed (the listing, the width, the size,
@@ -4103,6 +4145,10 @@ impl FolderView {
     /// By `key` in direction `dir`, whatever the list was sorted by (a sort by a property column ends too). Unlike a click on the
     /// column header it never flips: the same command again leaves the order as it is, so a shortcut always lands on it.
     pub fn sort_fixed(&mut self, key: SortKey, dir: SortDir, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.sort_fixed(key, dir, cx));
+            return;
+        }
         let spec = SortSpec { key, dir, ..self.sort };
         self.props_drop_sort();
         self.set_sort_spec(spec, cx);
@@ -4190,6 +4236,10 @@ impl FolderView {
     /// The keyboard came to the list with Tab (issue 38): the item it is on (else the first selected) is brought into view; with
     /// nothing selected the first item is selected, so the move of the keyboard can be seen.
     pub(crate) fn keyboard_entered(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.keyboard_entered(cx));
+            return;
+        }
         if self.visible.is_empty() || self.view_mode == ViewMode::Columns {
             return;
         }
@@ -4261,33 +4311,21 @@ impl FolderView {
 
     /// The visible index a move of `delta` lands on (the grouped Grid's vertical step included).
     fn next_index(&mut self, delta: isize) -> Option<usize> {
-        let last = self.visible.len().checked_sub(1)? as isize;
-        Some(match self.cursor {
-            None => {
-                // (Home / End come as extreme deltas: with nothing focused yet they still go to the first / last item)
-                if delta == isize::MIN / 2 {
-                    0
-                } else if delta == isize::MAX / 2 {
-                    last
-                } else if delta >= 0 {
-                    0
-                } else {
-                    last
-                }
-            }
+        self.visible.len().checked_sub(1)?;
+        match self.cursor {
             // Photos: a step down or up goes to the picture under or over, the others by the order the items are drawn in
             Some(c) if self.photos() && self.photo_layout.is_some() => {
                 let layout = &self.photo_layout.as_ref()?.1;
-                match layout.pos_of.get(c).copied().filter(|&p| p != usize::MAX) {
-                    None => c as isize,
-                    Some(_) if delta.unsigned_abs() == PHOTO_ROW_STEP as usize => layout.vertical(c, delta > 0) as isize,
-                    Some(pos) => layout.order[(pos as isize + delta).clamp(0, layout.order.len() as isize - 1) as usize] as isize,
-                }
+                Some(match layout.pos_of.get(c).copied().filter(|&p| p != usize::MAX) {
+                    None => c,
+                    Some(_) if delta.unsigned_abs() == PHOTO_ROW_STEP as usize => layout.vertical(c, delta > 0),
+                    Some(pos) => layout.order[(pos as isize + delta).clamp(0, layout.order.len() as isize - 1) as usize],
+                })
             }
             // (in the grouped Grid a step of a row's width is a step to the row below or above, across group headers)
-            Some(c) if self.grid_grouped() && self.grid_cols > 1 && delta.unsigned_abs() == self.grid_cols => self.grid_vertical(c, delta > 0) as isize,
-            Some(c) => (c as isize + delta).clamp(0, last),
-        } as usize)
+            Some(c) if self.grid_grouped() && self.grid_cols > 1 && delta.unsigned_abs() == self.grid_cols => Some(self.grid_vertical(c, delta > 0)),
+            cursor => next_linear_index(self.visible.len(), cursor, delta),
+        }
     }
 
     fn move_cursor(&mut self, delta: isize, extend: bool, cx: &mut Context<Self>) {
@@ -4335,12 +4373,22 @@ impl FolderView {
             GridStyle::Photos => px(photos::OTHER_PITCH),
             GridStyle::Tiles => px(GRID_SIZES[self.grid_size as usize].1 - if crate::settings::compact_items() { COMPACT_TILE_SAVE } else { 0. }
                 + extra_name_lines() as f32 * TILE_NAME_LINE
-                + if crate::settings::tile_size_line() { TILE_NAME_LINE } else { 0. }),
+                + if crate::settings::tile_size_line() { TILE_NAME_LINE } else { 0. })
+                + self.tile_extension_space(),
             GridStyle::Cards => px(CARD_ROW_H),
             // (Settings › Compact spacing: lower lines, as Details' rows are; it did not touch the List, a Discord report)
-            GridStyle::List => px(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW }),
+            GridStyle::List => list_row_height(),
         }
     }
+    // Reserve the same space across the row so pictures and names stay aligned.
+    fn tile_extension_space(&self) -> Pixels {
+        if self.grid_style == GridStyle::Tiles {
+            tile_extension_space(px(self.grid_thumb_px() as f32 * TILE_VISUAL))
+        } else {
+            px(0.)
+        }
+    }
+
     fn grid_thumb_px(&self) -> u32 {
         match self.grid_style {
             GridStyle::Tiles => GRID_SIZES[self.grid_size as usize].2,
@@ -4357,14 +4405,21 @@ impl FolderView {
     }
 
     pub fn row_h(&self) -> Pixels {
-        let sizes = if crate::settings::compact_items() {
-            &COMPACT_ROW_SIZES
-        } else if crate::settings::explorer_metrics() {
-            &EXPLORER_ROW_SIZES
-        } else {
-            &ROW_SIZES
-        };
-        px(sizes[(self.row_size as usize).min(sizes.len() - 1)])
+        details_row_height(self.row_size)
+    }
+
+    pub(crate) fn display_layout(&self, cx: &App) -> (ViewMode, GridStyle) {
+        if matches!(self.location(), Location::RecycleBin) {
+            return cx.global::<crate::settings::Settings>().recycle_view.folder_layout();
+        }
+        (self.view_mode, self.grid_style)
+    }
+
+    pub(crate) fn display_layout_size(&self, cx: &App) -> Option<u8> {
+        if matches!(self.location(), Location::RecycleBin) {
+            return cx.global::<crate::settings::Settings>().recycle_view.layout_size();
+        }
+        self.layout_size()
     }
 
     /// How many stops the layout panel's size slider shows for the layout on screen: one per size it has
@@ -4373,6 +4428,7 @@ impl FolderView {
         match (mode, style) {
             (ViewMode::Details, _) => ROW_SIZES.len(),
             (ViewMode::Grid, GridStyle::Tiles | GridStyle::Photos) => GRID_SIZES.len(),
+            (ViewMode::Grid, GridStyle::List) => LIST_WIDTHS.len() + 1,
             _ => 5,
         }
     }
@@ -4399,16 +4455,15 @@ impl FolderView {
         (ViewMode::Columns, GridStyle::Tiles),
     ];
 
-    /// The next (`delta` > 0) or the previous layout of [`Self::WHEEL_LAYOUTS`]; it stops at both ends.
+    /// The next or previous layout of [`Self::WHEEL_LAYOUTS`], stopping at both ends.
+    pub(crate) fn stepped_layout(mode: ViewMode, style: GridStyle, delta: i32) -> Option<(ViewMode, GridStyle)> {
+        let now = Self::WHEEL_LAYOUTS.iter().position(|&(m, s)| m == mode && (m != ViewMode::Grid || s == style)).unwrap_or(3);
+        let next = (now as i32).saturating_add(delta).clamp(0, Self::WHEEL_LAYOUTS.len() as i32 - 1) as usize;
+        (next != now).then(|| Self::WHEEL_LAYOUTS[next])
+    }
+
     fn step_layout(&mut self, delta: i32, cx: &mut Context<Self>) {
-        let now = match self.view_mode {
-            ViewMode::Details => 0,
-            ViewMode::Columns => Self::WHEEL_LAYOUTS.len() - 1,
-            ViewMode::Grid => Self::WHEEL_LAYOUTS.iter().position(|(m, s)| *m == ViewMode::Grid && *s == self.grid_style).unwrap_or(3),
-        };
-        let next = (now as i32 + delta).clamp(0, Self::WHEEL_LAYOUTS.len() as i32 - 1) as usize;
-        if next != now {
-            let (mode, style) = Self::WHEEL_LAYOUTS[next];
+        if let Some((mode, style)) = Self::stepped_layout(self.view_mode, self.grid_style, delta) {
             self.set_layout(mode, style, cx);
         }
     }
@@ -4428,6 +4483,10 @@ impl FolderView {
     }
 
     pub fn set_layout_size(&mut self, n: u8, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.set_layout_size(n, cx));
+            return;
+        }
         match (self.view_mode, self.grid_style) {
             (ViewMode::Details, _) => self.row_size = n.min(ROW_SIZES.len() as u8 - 1),
             (ViewMode::Grid, GridStyle::Tiles | GridStyle::Photos) => self.grid_size = n.min(GRID_SIZES.len() as u8 - 1),
@@ -4449,6 +4508,10 @@ impl FolderView {
     /// size up, and back down the same way. (The List step was missing until 1.0.7: from the smallest grid it went straight to
     /// Details.)
     pub fn zoom(&mut self, delta: i32, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.zoom(delta, cx));
+            return;
+        }
         let list = self.view_mode == ViewMode::Grid && self.grid_style == GridStyle::List;
         if self.photos() {
             // (Photos has the sizes of the Grid's tiles and stays Photos while they change)
@@ -4730,6 +4793,10 @@ impl FolderView {
 
     /// View + grid look (Cards and List are grid styles).
     pub fn set_layout(&mut self, m: ViewMode, style: GridStyle, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.set_folder_layout(m, style, cx));
+            return;
+        }
         let style = if m == ViewMode::Grid { style } else { self.grid_style };
         if self.view_mode != m || self.grid_style != style {
             let was_photos = self.photos();
@@ -4993,9 +5060,7 @@ impl FolderView {
             Some(im) => {
                 // The picture's own proportions, fitted to the square box by hand: a portrait picture (a phone's video) kept the box's
                 // width and took its height from its proportions, out of the tile, whatever `ObjectFit::Contain` was asked for.
-                let size = im.size(0);
-                let (iw, ih) = ((size.width.0 as f32).max(1.0), (size.height.0 as f32).max(1.0));
-                let (fw, fh) = if iw >= ih { (visual_px, visual_px * (ih / iw)) } else { (visual_px * (iw / ih), visual_px) };
+                let (fw, fh) = fitted_thumbnail_size(&im, visual_px);
                 (img(im).w(fw).h(fh).flex_shrink_0().object_fit(ObjectFit::Contain).when(is_thumb, |i| i.rounded(px(4.))).into_any_element(), visual_px, (fw, fh))
             }
             None => (
@@ -5082,6 +5147,19 @@ impl FolderView {
         let overlay = self.overlay_of(ei, visual_px, cx);
         let e = &self.entries[ei as usize];
         let visual = download_marked(link_marked(visual, visual_px, e.link, overlay), self.part_frac(ei));
+        let extension_space = self.tile_extension_space();
+        let extensions = &cx.global::<crate::settings::Settings>().thumb_extension_badges;
+        let strip = (!e.is_dir())
+            .then(|| thumbnail_extension_strip(&e.ext, extensions, visual_px, pic, extension_space))
+            .flatten();
+        let visual = if let Some(strip) = strip {
+            div().relative().size(visual_px).flex_shrink_0().flex().items_center().justify_center()
+                .child(visual)
+                .child(strip.when(dim, |d| d.opacity(0.5)))
+                .into_any_element()
+        } else {
+            visual
+        };
         let rename_input = self.renaming.as_ref().filter(|(i, _)| *i == ei).map(|(_, inp)| inp.clone());
         let label: AnyElement = match rename_input {
             // the text stays where the label was: centered, the label's size
@@ -5224,14 +5302,14 @@ impl FolderView {
             match style {
             // (compact: the 4 px around the picture, the gap under it and half the cell's padding go, see COMPACT_TILE_SAVE)
             GridStyle::Tiles if crate::settings::compact_items() => {
-                v_flex().px_1().py(px(2.)).items_center().child(div().size(visual_px).relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg)))).child(beside_name(label, mark)).children(size_line)
+                v_flex().px_1().py(px(2.)).items_center().child(div().size(visual_px).mt(extension_space).relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg)))).child(beside_name(label, mark)).children(size_line)
             }
             // (Photos has no tile of this kind: its pictures are `photo_cell`s, what is not a picture is drawn as Tiles)
             GridStyle::Tiles | GridStyle::Photos => v_flex()
                 .p_1()
                 .gap_1()
                 .items_center()
-                .child(div().size(visual_px + px(4.)).relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
+                .child(div().size(visual_px + px(4.)).mt(extension_space).relative().flex().items_center().justify_center().child(visual).when_some(tag_dot, |d, c| d.child(crate::tags::corner_dot(c, p.card_bg))))
                 .child(beside_name(label, mark))
                 .children(size_line),
             GridStyle::Cards => h_flex()
@@ -6636,7 +6714,15 @@ impl FolderView {
         self.images.update(cx, |c, cx| c.icon(&d, e, cx))
     }
 
-    /// Item shown in the preview pane.
+    /// The pane can read a stored Recycle Bin copy without giving the tab a filesystem location.
+    pub(crate) fn preview_pane_target(&self, cx: &App) -> Option<(PathBuf, Entry)> {
+        if matches!(self.location(), Location::RecycleBin) {
+            return self.recycle.as_ref()?.read(cx).preview_target();
+        }
+        self.preview_target()
+    }
+
+    /// Item focused in the ordinary list or on Home, also used by Quick Look.
     pub fn preview_target(&self) -> Option<(PathBuf, Entry)> {
         // Home: the recent item a click selected (issue 440)
         if matches!(self.location(), Location::Home) {
@@ -6714,14 +6800,14 @@ impl FolderView {
     pub(crate) fn select_now(&mut self, name: String, cx: &mut Context<Self>) {
         self.reselect = Some(name);
         if !self.loading {
-            self.apply_reselect(cx);
+            self.apply_reselect(None, cx);
         }
         cx.notify();
     }
 
     pub(crate) fn clear_reselect(&mut self) {
         self.reselect = None;
-        self.rename_after_load = false;
+        self.rename_after_load = None;
         self.menu_after_load = None;
     }
 
@@ -6775,16 +6861,33 @@ impl FolderView {
     }
 
     pub(crate) fn request_rename(&mut self) {
-        self.pending_rename = true;
+        self.pending_rename = Some(PendingRename::Selected);
     }
 
-    /// A new item was created; select it and start rename as soon as the watcher lists it.
-    pub(crate) fn expect_new_item(&mut self, name: Option<String>, cx: &mut Context<Self>) {
-        if let Some(n) = name {
-            self.reselect = Some(n);
-            self.rename_after_load = true;
-            self.soft_reload(cx);
+    /// Honor the shell menu's edit request only in the directory that opened it.
+    pub(crate) fn rename_shell_item(&mut self, dir: &Path, path: &Path, cx: &mut Context<Self>) {
+        use rf_core::navtree::norm;
+        if self.location().path() == Some(dir)
+            && !self.is_search()
+            && path.parent().is_some_and(|parent| norm(parent) == norm(dir))
+            && let Some(name) = path.file_name().and_then(|name| name.to_str())
+        {
+            self.expect_new_item(Some(name.to_owned()), cx);
         }
+    }
+
+    /// Select and rename the new item if the listing started after creation finds it.
+    pub(crate) fn expect_new_item(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let Some(name) = name else { return };
+        if self.location().path().is_none() || self.is_search() {
+            return;
+        }
+        if self.git.is_some() {
+            self.refresh_git_soon(cx);
+        }
+        // An in-flight full read may have passed the entry already. Restart it with the request.
+        self.pending_rename = None;
+        self.load_inner(!self.loading, Some(name), cx);
     }
 
     /// A middle click on a folder opens it in a new tab, in every view (issue 245: only Details did).
@@ -9685,7 +9788,7 @@ pub(crate) fn row_name(e: &Entry, ext: ExtDisplay, renamed: Option<&(Arc<str>, A
 
 /// Where a selection box reaches for a pointer at `pos`: the point itself inside the list's `area` (left, top, right, bottom), the
 /// nearest point of the area beyond it; and how far the pointer is past the top (negative) or the bottom (positive) edge.
-fn marquee_reach(pos: (f32, f32), area: (f32, f32, f32, f32)) -> ((f32, f32), f32) {
+pub(crate) fn marquee_reach(pos: (f32, f32), area: (f32, f32, f32, f32)) -> ((f32, f32), f32) {
     let (l, t, r, b) = area;
     let over = if pos.1 < t {
         pos.1 - t
@@ -9699,14 +9802,37 @@ fn marquee_reach(pos: (f32, f32), area: (f32, f32, f32, f32)) -> ((f32, f32), f3
 
 /// How fast the list scrolls under a selection box, in px a second, for a pointer `over` px past the top (negative: up) or the
 /// bottom edge: quicker the further out, between a walk and a run.
-fn marquee_scroll_speed(over: f32) -> f32 {
+pub(crate) fn marquee_scroll_speed(over: f32) -> f32 {
     if over == 0. {
         return 0.;
     }
     (over.abs() * 12.).clamp(240., 3000.) * over.signum()
 }
 
-const COL_W: Pixels = px(250.);
+/// Consumes the new-item request even when this listing failed or did not find the name.
+fn finish_listing_rename(request: &mut Option<(String, bool)>, listed: bool) -> (Option<String>, bool) {
+    match request.take() {
+        Some((name, reread)) => (listed.then_some(name), reread),
+        None => (None, false),
+    }
+}
+
+#[cfg(test)]
+mod new_item_listing_tests {
+    use super::finish_listing_rename;
+
+    #[test]
+    fn a_later_listing_never_inherits_a_new_item_rename() {
+        for listed in [true, false] {
+            let mut request = Some((String::from("New folder"), true));
+            assert_eq!(finish_listing_rename(&mut request, listed), (listed.then(|| String::from("New folder")), true));
+            assert_eq!(finish_listing_rename(&mut request, true), (None, false));
+        }
+    }
+}
+
+pub(crate) const COL_W: Pixels = px(250.);
+pub(crate) const COL_ROW_H: Pixels = px(28.);
 /// The most columns left of the list's own.
 const COL_ANCESTORS_MOST: usize = 6;
 
@@ -9862,13 +9988,13 @@ const LIST_PAD_TOP: f32 = 8.;
 const LIST_PAD_LEFT: f32 = 6.;
 /// The List filled column by column: a column's narrowest and widest, what a cell adds to its name (the icon, the gaps and the
 /// padding), and the most items whose names are measured for the columns' widths.
-const LIST_COL_MIN: f32 = 140.;
-const LIST_COL_MAX: f32 = 460.;
+pub(crate) const LIST_COL_MIN: f32 = 140.;
+pub(crate) const LIST_COL_MAX: f32 = 460.;
 const LIST_CELL_CHROME: f32 = 8. + 20. + 8. + 8. + 12.;
-const LIST_MEASURE_MOST: usize = 4000;
+pub(crate) const LIST_MEASURE_MOST: usize = 4000;
 /// The List's item widths at the Size slider's stops (the second, 240, is the width it always had); the stop after the last is "as
 /// wide as the longest name" (issue 797).
-const LIST_WIDTHS: [f32; 4] = [180., 240., 320., 420.];
+pub(crate) const LIST_WIDTHS: [f32; 4] = [180., 240., 320., 420.];
 /// Grid sizes (Ctrl+= / Ctrl+-): tile width, row height, thumbnail pixels. A row is high enough for the picture and two whole lines
 /// of the name (see `tile_name_room`).
 pub(crate) const GRID_SIZES: [(f32, f32, u32); 8] = [(76., 102., 64), (92., 114., 80), (124., 150., 128), (172., 204., 192), (236., 276., 272), (412., 456., 512), (604., 648., 768), (796., 848., 1024)];
@@ -9907,7 +10033,51 @@ fn card_text_margin() -> f32 {
 }
 
 /// How much of a tile the picture's side is, of the thumbnail's pixels.
-const TILE_VISUAL: f32 = 0.75;
+pub(crate) const TILE_VISUAL: f32 = 0.75;
+
+pub(crate) fn fitted_thumbnail_size(image: &RenderImage, box_size: Pixels) -> (Pixels, Pixels) {
+    let size = image.size(0);
+    let (w, h) = ((size.width.0 as f32).max(1.), (size.height.0 as f32).max(1.));
+    if w >= h { (box_size, box_size * (h / w)) } else { (box_size * (w / h), box_size) }
+}
+
+pub(crate) fn tile_extension_space(visual_size: Pixels) -> Pixels {
+    if crate::settings::tile_extension_badges() {
+        (visual_size * 0.14).clamp(px(13.), px(22.))
+    } else {
+        px(0.)
+    }
+}
+
+pub(crate) fn thumbnail_extension_strip(ext: &str, extensions: &str, visual_size: Pixels, picture: (Pixels, Pixels), space: Pixels) -> Option<Div> {
+    if space <= px(0.) || ext.is_empty() || !extensions.split(';').any(|item| item.strip_prefix('.') == Some(ext)) {
+        return None;
+    }
+    let (background, foreground) = match ext {
+        "pdf" => (0xD00000, 0xFFFFFF),
+        "ai" => (0xFF9300, 0x351900),
+        _ => (0x1E40AF, 0xFFFFFF),
+    };
+    let width = picture.0.max(px(24.)).min(visual_size);
+    // End the strip at the top of the fitted picture so it cannot cover the preview.
+    Some(div()
+        .absolute()
+        .left((visual_size - width) / 2.)
+        .top((visual_size - picture.1) / 2. - space)
+        .w(width)
+        .h(space)
+        .rounded_t(px(2.))
+        .bg(gpui::rgb(background))
+        .text_color(gpui::rgb(foreground))
+        .text_size(space * 0.8)
+        .line_height(space)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_center()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .text_ellipsis()
+        .child(ext.to_uppercase()))
+}
 
 /// The room a tile has for its name, in px, at a grid size: the row without the gap between rows, the cell's outline and padding,
 /// the picture with its frame and the gap under it. The same with "Compact items" on or off: what compact takes off the row
@@ -9919,7 +10089,7 @@ fn tile_name_room(size: usize, compact: bool) -> f32 {
     let (row, padding, frame, gap) = if compact { (row - COMPACT_TILE_SAVE, 4., 0., 0.) } else { (row, 8., 4., 4.) };
     row - f32::from(GRID_GAP) - 2. - padding - (visual + frame) - gap
 }
-const DEFAULT_GRID_SIZE: u8 = 2;
+pub(crate) const DEFAULT_GRID_SIZE: u8 = 2;
 /// Details row heights for the "Size" slider (30 = the classic one; 22 = as tight as File Explorer's compact rows, asked for on Threads).
 pub(crate) const ROW_SIZES: [f32; 5] = [22., 30., 36., 44., 52.];
 /// The same with "Compact items" on (Explorer's compact view: its rows are 22 px at the default size).
@@ -9931,7 +10101,22 @@ const COMPACT_TILE_SAVE: f32 = 12.;
 /// A line of the List layout, and the same with compact spacing (8 px less, as a Details row of the middle size).
 const LIST_ROW: f32 = 32.;
 const LIST_ROW_COMPACT: f32 = 26.;
-const DEFAULT_ROW_SIZE: u8 = 1;
+
+pub(crate) fn list_row_height() -> Pixels {
+    px(if crate::settings::compact_items() { LIST_ROW_COMPACT } else { LIST_ROW })
+}
+
+pub(crate) fn details_row_height(size: u8) -> Pixels {
+    let sizes = if crate::settings::compact_items() {
+        &COMPACT_ROW_SIZES
+    } else if crate::settings::explorer_metrics() {
+        &EXPLORER_ROW_SIZES
+    } else {
+        &ROW_SIZES
+    };
+    px(sizes[(size as usize).min(sizes.len() - 1)])
+}
+pub(crate) const DEFAULT_ROW_SIZE: u8 = 1;
 
 const SLOW_LOAD: std::time::Duration = std::time::Duration::from_millis(400);
 
@@ -10093,7 +10278,12 @@ impl Render for FolderView {
             })
             .detach();
         }
-        if std::mem::take(&mut self.pending_rename) {
+        if let Some(rename) = self.pending_rename.take()
+            && match rename {
+                PendingRename::Selected => true,
+                PendingRename::Named(name) => self.cursor_entry().is_some_and(|i| self.entry(i).name.as_ref() == name.as_str()),
+            }
+        {
             // Create the editor now, but focus it on the next frame: a focus target that is not
             // part of the frame being drawn gets dropped by GPUI.
             self.begin_rename(window, cx);
@@ -11170,6 +11360,10 @@ fn link_marked(icon: AnyElement, size: Pixels, link: bool, overlay: Option<Arc<g
 impl FolderView {
     /// Every shown item selected (the toolbar's "…" menu; Ctrl+A does the same through its action).
     pub(crate) fn select_all_items(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.select_all_items(cx));
+            return;
+        }
         self.selected = self.visible.iter().copied().collect();
         self.focus_walk = false;
         cx.notify();
@@ -11177,6 +11371,10 @@ impl FolderView {
 
     /// Nothing selected; the cursor stays where it is.
     pub(crate) fn select_no_items(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.clear_selection(cx));
+            return;
+        }
         self.selected.clear();
         self.focus_walk = false;
         cx.notify();
@@ -11197,6 +11395,10 @@ impl FolderView {
 
     /// The shown items that were not selected become the selection.
     pub(crate) fn invert_selected_items(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.location(), Location::RecycleBin) {
+            self.bin_view(cx).update(cx, |view, cx| view.invert_selection(cx));
+            return;
+        }
         let next: HashSet<u32> = self.visible.iter().copied().filter(|i| !self.selected.contains(i)).collect();
         self.selected = next;
         self.focus_walk = false;

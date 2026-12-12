@@ -944,14 +944,6 @@ fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort
         }))
         .checked(sort.key == k && !by_prop)
     };
-    let dir_item = |label: &str, d: SortDir| {
-        Item::action(label.to_string(), MenuIcon::None, act(me, move |v, _, cx| {
-            let mut s = v.sort;
-            s.dir = d;
-            v.set_sort_spec(s, cx)
-        }))
-        .checked(sort.dir == d)
-    };
     let mut v = vec![
         by(t!("Ad"), SortKey::Name),
         by(t!("Değiştirme tarihi"), SortKey::Modified),
@@ -971,24 +963,29 @@ fn sort_items(me: &Me, sort: rf_core::SortSpec, offers: crate::folder_view::sort
     }
     // properties (Date taken, the folder's property columns): in every layout, not only from a Details column's header
     v.extend(prop_items);
-    v.push(Item::Separator);
-    v.push(dir_item(t!("Artan"), SortDir::Asc));
-    v.push(dir_item(t!("Azalan"), SortDir::Desc));
+    let me = me.clone();
+    v.extend(sort_direction_items(sort.dir, move |dir, _, cx| {
+        let _ = me.update(cx, |v, cx| v.set_sort_spec(rf_core::SortSpec { dir, ..v.sort }, cx));
+    }));
     v
 }
 
-/// Folders first / files first / mixed (Files' three radio items under Sort and Group).
-fn order_items(me: &Me, sort: rf_core::SortSpec) -> Vec<Item> {
-    let order = |label: &str, dirs: bool, files: bool| {
-        Item::action(label.to_string(), MenuIcon::None, act(me, move |v, _, cx| {
-            let mut s = v.sort;
-            s.dirs_first = dirs;
-            s.files_first = files;
-            v.set_sort_spec(s, cx)
-        }))
-        .checked(sort.dirs_first == dirs && (dirs || sort.files_first == files))
+pub(crate) fn sort_direction_items(current: SortDir, set: impl Fn(SortDir, &mut Window, &mut App) + Clone + 'static) -> [Item; 3] {
+    let direction = |label, dir| {
+        let set = set.clone();
+        Item::action(label, MenuIcon::None, move |window, cx| set(dir, window, cx)).checked(current == dir)
     };
-    vec![
+    [Item::Separator, direction(t!("Artan"), SortDir::Asc), direction(t!("Azalan"), SortDir::Desc)]
+}
+
+/// Folders first / files first / mixed (Files' three radio items under Sort and Group).
+pub(crate) fn order_items(dirs_first: bool, files_first: bool, set: impl Fn(bool, bool, &mut App) + Clone + 'static) -> [Item; 3] {
+    let order = |label, dirs, files| {
+        let set = set.clone();
+        Item::action(label, MenuIcon::None, move |_, cx| set(dirs, files, cx))
+            .checked(dirs_first == dirs && (dirs || files_first == files))
+    };
+    [
         order(t!("Önce klasörleri sırala"), true, false),
         order(t!("Önce dosyaları sırala"), false, true),
         order(t!("Dosyaları ve klasörleri birlikte sırala"), false, false),
@@ -1169,6 +1166,13 @@ impl FolderView {
                 ];
                 crate::fluent_menu::without_stray_separators(keyed.into_iter().filter(|(k, _)| k.is_empty() || !left_out(k)).map(|(_, it)| it).collect())
             }
+            BarMenu::Sort if matches!(self.location(), Location::RecycleBin) => {
+                let bin = self.bin_view(cx);
+                let (sort, order) = bin.update(cx, |view, cx| (view.sort_items(cx), view.order_items(cx)));
+                let mut items = vec![Item::sub(t!("Sırala"), icon(L::ArrowUpDown), sort), Item::Separator];
+                items.extend(order);
+                items
+            }
             BarMenu::Sort => {
                 // Files' layout: Sort ▸ / Group ▸, then the folder/file order; these apply to
                 // this folder only (each folder remembers its own) unless "sync" is on
@@ -1182,7 +1186,10 @@ impl FolderView {
                     }),
                     Item::Separator,
                 ];
-                v.extend(order_items(&me, self.sort));
+                let folder = me.clone();
+                v.extend(order_items(self.sort.dirs_first, self.sort.files_first, move |dirs_first, files_first, cx| {
+                    let _ = folder.update(cx, |v, cx| v.set_sort_spec(rf_core::SortSpec { dirs_first, files_first, ..v.sort }, cx));
+                }));
                 // the "Recent changes heatmap": every item's box tinted by how lately it changed (as One Commander has it); for
                 // every folder, as the alternating rows are
                 v.push(Item::Separator);
@@ -1203,13 +1210,20 @@ impl FolderView {
                 return;
             }
             BarMenu::View { dual, shelf } => {
-                let mut v = layout_items(&me, self.view_mode, self.grid_style, cx);
+                let recycle = matches!(self.location(), Location::RecycleBin);
+                let mut v = if recycle {
+                    self.bin_view(cx).update(cx, |view, cx| view.view_items(cx))
+                } else {
+                    layout_items(&me, self.view_mode, self.grid_style, cx)
+                };
                 v.push(Item::Separator);
-                v.push(
-                    Item::action(t!("Gizli öğeleri göster"), icon(L::Eye), act(&me, |v, _, cx| v.toggle_hidden(cx)))
-                        .checked(self.filter.show_hidden)
-                        .hint(crate::keymap_editor::menu_keys("Ctrl+H", cx)),
-                );
+                if !recycle {
+                    v.push(
+                        Item::action(t!("Gizli öğeleri göster"), icon(L::Eye), act(&me, |v, _, cx| v.toggle_hidden(cx)))
+                            .checked(self.filter.show_hidden)
+                            .hint(crate::keymap_editor::menu_keys("Ctrl+H", cx)),
+                    );
+                }
                 v.push(
                     Item::action(t!("Çift panel"), icon(L::Columns2), |w, cx| w.dispatch_action(Box::new(crate::actions::ToggleDualPane), cx))
                         .checked(dual)
@@ -2812,14 +2826,21 @@ fn to_items(me: &Me, session: u64, items: &[ShellItem], cx: &mut App) -> Vec<Ite
 
 fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
-    let dir = me.upgrade().and_then(|v| v.read(cx).current_dir());
+    let Some(view) = me.upgrade() else { return };
+    let location = view.read(cx).location().clone();
+    let dir = view.read(cx).current_dir();
+    let shell_dir = dir.clone();
     rf_win::sta::run(move |owner| {
         let r = rf_win::ctxmenu::invoke(owner, session, id, cursor());
         if let Err(e) = &r {
             log::warn!("shell command: {e:#}");
         }
         // (a command of Windows' own changes the folder behind our back: as in `show_native_menu`)
-        let touched = matches!(r, Ok(MenuOutcome::Invoked(_))).then(|| dir.map(|d| crate::status_center::within(&[d]))).flatten();
+        let touched = if matches!(r, Ok(MenuOutcome::Invoked(_) | MenuOutcome::RenamePath(_))) {
+            shell_dir.map(|dir| crate::status_center::within(&[dir]))
+        } else {
+            None
+        };
         let _ = tx.send((r.ok(), touched));
     });
     let me = me.clone();
@@ -2832,6 +2853,9 @@ fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
             cx.update(|cx| crate::workspace::reread_touched(t, cx));
         }
         let _ = me.update(cx, |v, cx| {
+            if v.location() != &location {
+                return;
+            }
             let shell_folder = matches!(v.location(), Location::Shell { .. });
             match outcome {
                 // a phone's folder has no inline rename here
@@ -2840,7 +2864,12 @@ fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
                     cx.notify();
                 }
                 // what the shell did on a device (a deletion, a new folder) isn't watched: list again
-                Ok(Some(MenuOutcome::Invoked(_) | MenuOutcome::Rename)) if shell_folder => v.refresh(cx),
+                Ok(Some(MenuOutcome::Invoked(_) | MenuOutcome::Rename | MenuOutcome::RenamePath(_))) if shell_folder => v.refresh(cx),
+                Ok(Some(MenuOutcome::RenamePath(path))) => {
+                    if let Some(dir) = &dir {
+                        v.rename_shell_item(dir, &path, cx);
+                    }
+                }
                 Ok(Some(MenuOutcome::OpenLocation(target))) => v.show_location(&target, cx),
                 _ => {}
             }

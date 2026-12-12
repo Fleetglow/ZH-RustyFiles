@@ -1,6 +1,6 @@
 //! The "Layout" flyout of the command bar, shaped like Files': five layout tiles, a size
 //! slider, and switches for hidden items, file extensions and adaptive layout (plus our dual
-//! pane and shelf). Everything applies to the current folder (remembered per folder).
+//! pane and shelf). The Recycle Bin remembers its own layout and size.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -38,9 +38,10 @@ fn divider(p: &Palette) -> Div {
 }
 
 fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, shelf: Rc<Cell<bool>>, p: &Palette, _window: &mut Window, cx: &mut App) -> AnyElement {
-    let (mode, style, size, hidden, compared) = {
+    let (mode, style, size, hidden, compared, recycle) = {
         let r = v.read(cx);
-        (r.view_mode, r.grid_style, r.layout_size(), r.filter.show_hidden, r.is_compared())
+        let (mode, style) = r.display_layout(cx);
+        (mode, style, r.display_layout_size(cx), r.filter.show_hidden, r.is_compared(), matches!(r.location(), rf_core::Location::RecycleBin))
     };
     let s = cx.global::<crate::settings::Settings>().clone();
     let weak = v.downgrade();
@@ -172,13 +173,13 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
         .child(slider)
         .child(size_icons)
         .child(divider(p))
-        .child(row(
+        .when(!recycle, |d| d.child(row(
             t!("Gizli öğeler"),
             crate::settings_view::switch("lt-hidden", p, hidden, move |window, cx| {
                 let _ = w_hidden.update(cx, |v, cx| v.toggle_hidden(cx));
                 window.refresh();
             }),
-        ))
+        )))
         .child(row(
             t!("Dosya uzantıları"),
             crate::settings_view::switch("lt-ext", p, ext, move |window, cx| {
@@ -203,7 +204,7 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
                 }),
             ))
         })
-        .child(row(
+        .when(!recycle, |d| d.child(row(
             t!("Uyarlanabilir düzen"),
             crate::settings_view::switch("lt-adaptive", p, adaptive, move |window, cx| {
                 crate::settings::update(cx, |s| {
@@ -211,7 +212,7 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
                 });
                 window.refresh();
             }),
-        ))
+        )))
         .child(row(
             t!("Çift panel"),
             crate::settings_view::switch("lt-dual", p, d, move |window, cx| {

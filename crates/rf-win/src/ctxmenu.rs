@@ -1,22 +1,27 @@
 //! Native Explorer context menu (IContextMenu), shown from the shell STA thread.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use windows::Win32::Foundation::{E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::Com::{CoTaskMemFree, IServiceProvider, IServiceProvider_Impl};
-use windows::Win32::System::Ole::IObjectWithSite;
+use windows::Win32::Foundation::{E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, LPARAM, LRESULT, POINT, RECT, S_FALSE, WPARAM};
+use windows::Win32::System::Com::{CoTaskMemFree, IServiceProvider, IServiceProvider_Impl, IStream};
+use windows::Win32::System::Ole::{IOleWindow_Impl, IObjectWithSite, OLEMENUGROUPWIDTHS};
+use windows::Win32::UI::Controls::{LPFNSVADDPROPSHEETPAGE, TBBUTTON};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     CMF_ASYNCVERBSTATE, CMF_CANRENAME, CMF_EXPLORE, CMF_EXTENDEDVERBS, CMF_NORMAL, CMIC_MASK_PTINVOKE,
-    CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, IFolderView, IFolderView_Impl, ILFindLastID,
-    IShellFolder, IShellItem, IShellItemArray, SHBindToObject, SHCreateItemFromIDList, SHCreateShellItemArrayFromShellItem, SHParseDisplayName, SVGIO_SELECTION, SVGIO_TYPE_MASK, _SVGIO,
+    CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, FOLDERSETTINGS, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, IFolderView, IFolderView_Impl, ILFindLastID,
+    IShellBrowser, IShellBrowser_Impl, IShellFolder, IShellItem, IShellItemArray, IShellView, IShellView_Impl, SHBindToObject, SHCreateItemFromIDList,
+    SHCreateItemWithParent, SHCreateShellItemArrayFromShellItem, SHParseDisplayName, SIGDN_FILESYSPATH, SVGIO_SELECTION, SVGIO_TYPE_MASK, SVSI_EDIT, _SVGIO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, DestroyMenu, InsertMenuW, MF_BYPOSITION, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
+    CreatePopupMenu, DestroyMenu, HMENU, InsertMenuW, MF_BYPOSITION, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, SW_SHOWNORMAL, SetForegroundWindow,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NULL,
 };
-use windows::core::{GUID, IUnknown, IUnknownImpl, Interface, PCSTR, PCWSTR, PSTR, implement};
+use windows::core::{BOOL, GUID, HRESULT, IUnknown, IUnknownImpl, Interface, PCSTR, PCWSTR, PSTR, Ref, implement};
 
+use crate::desktop::items::CreatedItem;
 use crate::sta::MENU_HOOK;
 
 const CMIC_MASK_UNICODE: u32 = 0x4000;
@@ -27,6 +32,8 @@ pub enum MenuOutcome {
     Dismissed,
     /// User chose "Rename": the app should start inline rename.
     Rename,
+    /// A background shell command asked the view to edit a specific item (for example, Bandizip's New Folder).
+    RenamePath(PathBuf),
     /// A shell verb ran (e.g. "delete", "copy", "properties", or a handler without a verb).
     Invoked(String),
     /// One of the app's own items (see `ExtraItem`) was chosen.
@@ -167,11 +174,15 @@ fn menu_for_one(owner: HWND, item: &Path) -> anyhow::Result<IContextMenu> {
 /// `CRegistryVerbsContextMenu` asks its site for `IFolderView` and reads `Items(SVGIO_SELECTION,
 /// IID_IShellItemArray)` to get the folder the command applies to. Without a site, `WM_INITMENUPOPUP`
 /// leaves the submenu empty — the Fluent menu drops the parent entry and Shift+right-click cannot
-/// expand it.
-#[implement(IServiceProvider, IFolderView, Agile = false)]
+/// expand it. Some extensions (such as Bandizip's New Folder) ask for `IShellBrowser`, then
+/// `IShellView::SelectItem(SVSI_EDIT)`, to begin renaming the item they created.
+#[implement(IServiceProvider, IFolderView, IShellBrowser, IShellView, Agile = false)]
 struct BackgroundSite {
+    owner: HWND,
+    pidl: Pidl,
     folder: IShellFolder,
     item: IShellItem,
+    rename: Rc<EditLabelState>,
 }
 
 impl IServiceProvider_Impl for BackgroundSite_Impl {
@@ -181,6 +192,10 @@ impl IServiceProvider_Impl for BackgroundSite_Impl {
         }
         unsafe {
             *ppvobject = std::ptr::null_mut();
+            if *guidservice == IShellBrowser::IID {
+                let browser: IShellBrowser = self.to_interface();
+                return browser.query(riid, ppvobject).ok();
+            }
             if *guidservice == IFolderView::IID {
                 if *riid == IFolderView::IID {
                     let fv: IFolderView = self.to_interface();
@@ -238,11 +253,104 @@ impl IFolderView_Impl for BackgroundSite_Impl {
     fn SelectAndPositionItems(&self, _: u32, _: *const *const ITEMIDLIST, _: *const POINT, _: u32) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
 }
 
+impl IOleWindow_Impl for BackgroundSite_Impl {
+    fn GetWindow(&self) -> windows::core::Result<HWND> { Ok(self.owner) }
+    fn ContextSensitiveHelp(&self, _: BOOL) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+}
+
+impl IShellBrowser_Impl for BackgroundSite_Impl {
+    fn InsertMenusSB(&self, _: HMENU, _: *mut OLEMENUGROUPWIDTHS) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn SetMenuSB(&self, _: HMENU, _: isize, _: HWND) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn RemoveMenusSB(&self, _: HMENU) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn SetStatusTextSB(&self, _: &PCWSTR) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn EnableModelessSB(&self, _: BOOL) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn TranslateAcceleratorSB(&self, _: *const MSG, _: u16) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn BrowseObject(&self, _: *const ITEMIDLIST, _: u32) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn GetViewStateStream(&self, _: u32) -> windows::core::Result<IStream> { Err(E_NOTIMPL.into()) }
+    fn GetControlWindow(&self, _: u32) -> windows::core::Result<HWND> { Err(E_NOTIMPL.into()) }
+    fn SendControlMsg(&self, _: u32, _: u32, _: WPARAM, _: LPARAM, _: *mut LRESULT) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn QueryActiveShellView(&self) -> windows::core::Result<IShellView> { Ok(self.to_interface()) }
+    fn OnViewWindowActive(&self, _: Ref<IShellView>) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn SetToolbarItems(&self, _: *const TBBUTTON, _: u32, _: u32) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+}
+
+impl IShellView_Impl for BackgroundSite_Impl {
+    fn TranslateAccelerator(&self, _: *const MSG) -> HRESULT { S_FALSE }
+    fn EnableModeless(&self, _: BOOL) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn UIActivate(&self, _: u32) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn Refresh(&self) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn CreateViewWindow(&self, _: Ref<IShellView>, _: *const FOLDERSETTINGS, _: Ref<IShellBrowser>, _: *const RECT) -> windows::core::Result<HWND> { Err(E_NOTIMPL.into()) }
+    fn DestroyViewWindow(&self) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn GetCurrentInfo(&self) -> windows::core::Result<FOLDERSETTINGS> { Err(E_NOTIMPL.into()) }
+    fn AddPropertySheetPages(&self, _: u32, _: LPFNSVADDPROPSHEETPAGE, _: LPARAM) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn SaveViewState(&self) -> windows::core::Result<()> { Err(E_NOTIMPL.into()) }
+    fn SelectItem(&self, child: *const ITEMIDLIST, flags: u32) -> windows::core::Result<()> {
+        // SVSI_EDIT includes SVSI_SELECT. A selection by itself is not a request to edit.
+        let edit = SVSI_EDIT.0 as u32;
+        if flags & edit != edit {
+            return Err(E_NOTIMPL.into());
+        }
+        // This view only displays immediate children of the background menu's folder.
+        if child.is_null() || unsafe { ILFindLastID(child) } as *const _ != child {
+            return Err(E_INVALIDARG.into());
+        }
+        unsafe {
+            let item: IShellItem = SHCreateItemWithParent(Some(self.pidl.0), &self.folder, child)?;
+            let raw = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = raw.to_string();
+            CoTaskMemFree(Some(raw.0 as *const _));
+            let path = PathBuf::from(path?);
+            let created = self.rename.capture_identity.get().then(|| CreatedItem::capture(path.clone())).flatten();
+            self.rename.request.set(Some(EditLabel { path, created }));
+        }
+        Ok(())
+    }
+    fn GetItemObject(&self, _: &_SVGIO, _: *const GUID, ppv: *mut *mut core::ffi::c_void) -> windows::core::Result<()> {
+        if ppv.is_null() {
+            return Err(E_POINTER.into());
+        }
+        unsafe { *ppv = std::ptr::null_mut() };
+        Err(E_NOTIMPL.into())
+    }
+}
+
+struct EditLabel {
+    path: PathBuf,
+    created: Option<CreatedItem>,
+}
+
+#[derive(Default)]
+struct EditLabelState {
+    capture_identity: Cell<bool>,
+    request: Cell<Option<EditLabel>>,
+}
+
 /// Clears a [`BackgroundSite`] we successfully attached via `SetSite` when the menu finishes.
-struct AttachedSite(IObjectWithSite);
+struct AttachedSite {
+    object: IObjectWithSite,
+    rename: Rc<EditLabelState>,
+}
 impl Drop for AttachedSite {
     fn drop(&mut self) {
-        let _ = unsafe { self.0.SetSite(None) };
+        let _ = unsafe { self.object.SetSite(None) };
+    }
+}
+
+impl AttachedSite {
+    fn invoke(&self, run: impl FnOnce() -> anyhow::Result<MenuOutcome>) -> anyhow::Result<MenuOutcome> {
+        self.invoke_tracking_creation(false, run).map(|(outcome, _)| outcome)
+    }
+
+    fn invoke_tracking_creation(&self, capture_identity: bool, run: impl FnOnce() -> anyhow::Result<MenuOutcome>) -> anyhow::Result<(MenuOutcome, Option<CreatedItem>)> {
+        self.rename.request.take();
+        self.rename.capture_identity.set(capture_identity);
+        let result = run();
+        self.rename.capture_identity.set(false);
+        let rename = self.rename.request.take();
+        match (result?, rename) {
+            (MenuOutcome::Invoked(_), Some(EditLabel { path, created })) => Ok((MenuOutcome::RenamePath(path), created)),
+            (outcome, _) => Ok((outcome, None)),
+        }
     }
 }
 
@@ -254,9 +362,10 @@ fn menu_for_background(owner: HWND, dir: &Path) -> anyhow::Result<(IContextMenu,
     if let Ok(item) = unsafe { SHCreateItemFromIDList::<IShellItem>(pidl.0) }
         && let Ok(ows) = cm.cast::<IObjectWithSite>()
     {
-        let site: IServiceProvider = BackgroundSite { folder: sf, item }.into();
+        let rename = Rc::new(EditLabelState::default());
+        let site: IServiceProvider = BackgroundSite { owner, pidl, folder: sf, item, rename: rename.clone() }.into();
         if unsafe { ows.SetSite(&site) }.is_ok() {
-            attached = Some(AttachedSite(ows));
+            attached = Some(AttachedSite { object: ows, rename });
         }
     }
     Ok((cm, attached))
@@ -271,7 +380,7 @@ pub fn show_for_items(
     extra: &[ExtraItem],
 ) -> anyhow::Result<MenuOutcome> {
     let cm = menu_for_items(owner, items)?;
-    run_menu(owner, &cm, working_dir(&ShellTarget::Items(items.to_vec())).as_deref(), items, screen, extended, true, extra)
+    run_menu(owner, &cm, working_dir(&ShellTarget::Items(items.to_vec())).as_deref(), items, screen, extended, true, extra, None)
 }
 
 /// Menu for one item (used by the sidebar).
@@ -284,7 +393,7 @@ pub fn show_for_one(
 ) -> anyhow::Result<MenuOutcome> {
     let cm = menu_for_one(owner, item)?;
     // no inline rename from the sidebar
-    run_menu(owner, &cm, working_dir(&ShellTarget::One(item.to_path_buf())).as_deref(), &[item.to_path_buf()], screen, extended, false, extra)
+    run_menu(owner, &cm, working_dir(&ShellTarget::One(item.to_path_buf())).as_deref(), &[item.to_path_buf()], screen, extended, false, extra, None)
 }
 
 /// Background (empty space) menu of a folder.
@@ -295,8 +404,8 @@ pub fn show_for_background(
     extended: bool,
     extra: &[ExtraItem],
 ) -> anyhow::Result<MenuOutcome> {
-    let (cm, _site) = menu_for_background(owner, dir)?;
-    run_menu(owner, &cm, Some(dir), &[], screen, extended, false, extra)
+    let (cm, site) = menu_for_background(owner, dir)?;
+    run_menu(owner, &cm, Some(dir), &[], screen, extended, false, extra, site.as_ref())
 }
 
 // ---------- the shell menu as data (rendered by the app's own Fluent menu) ----------
@@ -622,10 +731,23 @@ fn build_ex(owner: HWND, target: &ShellTarget, extended: bool, defer: bool) -> a
 /// Runs command `id` of session `session` (from [`build`]). `screen` is where the menu was
 /// opened (some handlers place their UI there). Call on the shell STA thread.
 pub fn invoke(owner: HWND, session: u64, id: u32, screen: (i32, i32)) -> anyhow::Result<MenuOutcome> {
+    invoke_session(owner, session, id, screen, false).map(|(outcome, _)| outcome)
+}
+
+/// Desktop invocation also receives the identity captured in the shell's EditLabel callback.
+pub fn invoke_with_created_item(owner: HWND, session: u64, id: u32, screen: (i32, i32)) -> anyhow::Result<(MenuOutcome, Option<CreatedItem>)> {
+    invoke_session(owner, session, id, screen, true)
+}
+
+fn invoke_session(owner: HWND, session: u64, id: u32, screen: (i32, i32), capture_identity: bool) -> anyhow::Result<(MenuOutcome, Option<CreatedItem>)> {
     let Some(s) = take_session(session) else {
         anyhow::bail!("menu session expired");
     };
-    let r = invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen);
+    let run = || invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen);
+    let r = match &s.site {
+        Some(site) => site.invoke_tracking_creation(capture_identity, run),
+        None => run().map(|outcome| (outcome, None)),
+    };
     drop(s);
     crate::extpin::pin_loaded();
     r
@@ -1009,6 +1131,7 @@ fn run_menu(
     extended: bool,
     can_rename: bool,
     extra: &[ExtraItem],
+    site: Option<&AttachedSite>,
 ) -> anyhow::Result<MenuOutcome> {
     unsafe {
         let hmenu = CreatePopupMenu()?;
@@ -1063,7 +1186,11 @@ fn run_menu(
         } else if id >= EXTRA_BASE {
             Ok(MenuOutcome::Custom(id - EXTRA_BASE))
         } else {
-            invoke_offset(owner, cm, dir, items, id - 1, (x, y))
+            let run = || invoke_offset(owner, cm, dir, items, id - 1, (x, y));
+            match site {
+                Some(site) => site.invoke(run),
+                None => run(),
+            }
         };
         let _ = DestroyMenu(hmenu);
         // (submenus filled while it was open and the command itself may have loaded more)
@@ -1542,12 +1669,13 @@ mod background_cascading_menus {
         let dir_guard = TempDirGuard::new("site");
         let dir = dir_guard.0.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        crate::sta::run(move |_| {
+        crate::sta::run(move |owner| {
             let res = (|| -> anyhow::Result<()> {
                 let pidl = super::parse(&dir)?;
                 let sf: IShellFolder = unsafe { SHBindToObject(None, pidl.0, None)? };
                 let item: IShellItem = unsafe { SHCreateItemFromIDList(pidl.0)? };
-                let sp: IServiceProvider = super::BackgroundSite { folder: sf, item }.into();
+                let rename = std::rc::Rc::new(super::EditLabelState::default());
+                let sp: IServiceProvider = super::BackgroundSite { owner, pidl, folder: sf, item, rename }.into();
 
                 let fv: IFolderView = unsafe { sp.QueryService(&IFolderView::IID)? };
                 let unk: IUnknown = unsafe { sp.QueryService(&IFolderView::IID)? };
@@ -1572,6 +1700,63 @@ mod background_cascading_menus {
 
                 anyhow::ensure!(unsafe { fv.Items::<IShellItemArray>(SVGIO_ALLVIEW) }.is_err_and(|e| e.code() == E_NOTIMPL));
                 anyhow::ensure!(unsafe { fv.ItemCount(flags) }.is_err_and(|e| e.code() == E_NOTIMPL));
+                Ok(())
+            })();
+            let _ = tx.send(res.map_err(|e| format!("{e:#}")));
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
+    }
+
+    /// An extension can ask the active shell view to edit a specific new child.
+    #[test]
+    fn background_menu_returns_the_item_requested_for_rename() {
+        use windows::Win32::System::Com::IServiceProvider;
+        use windows::Win32::System::Ole::IObjectWithSite;
+        use windows::Win32::UI::Shell::{ILFindLastID, IShellBrowser, SVSI_DESELECTOTHERS, SVSI_EDIT, SVSI_SELECT};
+        use windows::core::Interface;
+
+        let dir_guard = TempDirGuard::new("rename");
+        let dir = dir_guard.0.clone();
+        let child = dir.join("新建文件夹");
+        std::fs::create_dir(&child).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        crate::sta::run(move |owner| {
+            let res = (|| -> anyhow::Result<()> {
+                let (cm, site) = super::menu_for_background(owner, &dir)?;
+                let site = site.expect("background menu site");
+                let ows: IObjectWithSite = cm.cast()?;
+                let sp: IServiceProvider = unsafe { ows.GetSite()? };
+                let browser: IShellBrowser = unsafe { sp.QueryService(&IShellBrowser::IID)? };
+                let view = unsafe { browser.QueryActiveShellView()? };
+                anyhow::ensure!(unsafe { view.GetWindow()? } == owner);
+                let pidl = super::parse(&child)?;
+                let relative = unsafe { ILFindLastID(pidl.0) };
+
+                // Ignore plain selection and edit requests that came in before this invocation.
+                let invoke = || Ok(super::MenuOutcome::Invoked(String::new()));
+                let _ = unsafe { view.SelectItem(relative, SVSI_SELECT.0 as u32) };
+                anyhow::ensure!(site.rename.request.take().is_none());
+                unsafe { view.SelectItem(relative, SVSI_EDIT.0 as u32)? };
+                anyhow::ensure!(matches!(site.invoke(invoke)?, super::MenuOutcome::Invoked(_)));
+
+                let result = site.invoke(|| {
+                    unsafe { view.SelectItem(relative, (SVSI_EDIT.0 | SVSI_DESELECTOTHERS.0) as u32)? };
+                    invoke()
+                })?;
+                let super::MenuOutcome::RenamePath(path) = result else { anyhow::bail!("expected a rename request") };
+                anyhow::ensure!(canon(&path)? == canon(&child)?);
+
+                let (outcome, created) = site.invoke_tracking_creation(true, || {
+                    unsafe { view.SelectItem(relative, SVSI_EDIT.0 as u32)? };
+                    // The extension can replace the name before InvokeCommand returns.
+                    std::fs::rename(&child, dir.join("moved"))?;
+                    std::fs::create_dir(&child)?;
+                    invoke()
+                })?;
+                let super::MenuOutcome::RenamePath(path) = outcome else { anyhow::bail!("expected a rename request") };
+                anyhow::ensure!(canon(&path)? == canon(&child)?);
+                let created = created.expect("the callback captured the original directory");
+                anyhow::ensure!(!created.is_at_original_path());
                 Ok(())
             })();
             let _ = tx.send(res.map_err(|e| format!("{e:#}")));

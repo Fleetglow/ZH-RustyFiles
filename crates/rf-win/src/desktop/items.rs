@@ -9,13 +9,15 @@
 //!
 //! READ-ONLY. Listing a folder never opens a file; a OneDrive placeholder is listed by its attributes and nothing is downloaded.
 
+use std::fs::{File, OpenOptions};
+use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use rf_core::desktop::items::{DesktopFile, DesktopItem, DesktopModel, FolderOrigin, ItemChange, VirtualState, Visibility};
+use rf_core::desktop::items::{DesktopFile, DesktopItem, DesktopModel, FolderOrigin, ItemChange, ItemId, VirtualState, Visibility};
 use rf_core::desktop::registry::RegRead;
 use rf_core::desktop::virtuals::{self, KEY_ADVANCED, KEY_HIDE_ICONS, KEY_POLICIES_EXPLORER, VirtualSettings};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -31,6 +33,86 @@ pub trait Folders: Send + Sync {
     fn list(&self, origin: FolderOrigin) -> Result<Vec<DesktopFile>, String>;
     /// One name as it is on disk now (`None`: it is not there).
     fn stat(&self, origin: FolderOrigin, name: &str) -> Option<DesktopFile>;
+}
+
+/// The actual object selected for automatic rename, with a handle to keep its identity alive.
+/// It can still be moved or replaced while the edit box is open.
+pub struct CreatedItem {
+    path: PathBuf,
+    identity: (u64, [u8; 16]),
+    _original: File,
+}
+
+impl CreatedItem {
+    pub fn capture(path: PathBuf) -> Option<Self> {
+        let original = open_item(&path, false).ok()?;
+        Self::from_handle(path, original)
+    }
+
+    pub(crate) fn from_handle(path: PathBuf, original: File) -> Option<Self> {
+        let identity = item_identity(&original)?;
+        Some(Self { path, identity, _original: original })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn is_at_original_path(&self) -> bool {
+        open_item(&self.path, false).ok().and_then(|file| item_identity(&file)) == Some(self.identity)
+    }
+
+    /// Check the source after the user confirms, then rename that very handle. A replacement
+    /// arriving between the check and the operation cannot become the source of the rename.
+    pub fn rename(&self, from: &Path, to: &Path) -> anyhow::Result<bool> {
+        use std::mem::{offset_of, size_of};
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{FILE_RENAME_INFO, FileRenameInfo, SetFileInformationByHandle};
+
+        let file = match open_item(from, true) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        if item_identity(&file) != Some(self.identity) {
+            return Ok(false);
+        }
+        let name = crate::wide::long_path(&std::path::absolute(to)?);
+        let name_offset = offset_of!(FILE_RENAME_INFO, FileName);
+        let bytes = (name_offset + name.len() * size_of::<u16>()).max(size_of::<FILE_RENAME_INFO>());
+        // An aligned, zeroed variable-length FILE_RENAME_INFO with ReplaceIfExists false and no root handle.
+        let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+        // SAFETY: the aligned buffer holds the header and the entire NUL-terminated destination name.
+        unsafe {
+            let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+            (*info).FileNameLength = ((name.len() - 1) * size_of::<u16>()) as u32;
+            std::ptr::copy_nonoverlapping(name.as_ptr(), buffer.as_mut_ptr().cast::<u8>().add(name_offset).cast::<u16>(), name.len());
+            SetFileInformationByHandle(HANDLE(file.as_raw_handle()), FileRenameInfo, info.cast(), bytes as u32)?;
+        }
+        Ok(true)
+    }
+}
+
+fn open_item(path: &Path, for_rename: bool) -> std::io::Result<File> {
+    use windows::Win32::Storage::FileSystem::{DELETE, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
+    let mut access = FILE_READ_ATTRIBUTES;
+    let mut share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    if for_rename {
+        access |= DELETE;
+    } else {
+        share |= FILE_SHARE_DELETE;
+    }
+    OpenOptions::new().access_mode(access.0).share_mode(share.0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0).open(path)
+}
+
+fn item_identity(file: &File) -> Option<(u64, [u8; 16])> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{FILE_ID_INFO, FileIdInfo, GetFileInformationByHandleEx};
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the output is a writable FILE_ID_INFO of the size passed to Windows.
+    unsafe { GetFileInformationByHandleEx(HANDLE(file.as_raw_handle()), FileIdInfo, (&mut info as *mut FILE_ID_INFO).cast(), std::mem::size_of::<FILE_ID_INFO>() as u32) }.ok()?;
+    Some((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
 /// Where the virtual items' settings and the Recycle Bin's state come from.
@@ -221,6 +303,8 @@ struct State {
 /// The live desktop items. Dropping it stops the watches.
 pub struct DesktopItems {
     state: Arc<Mutex<State>>,
+    /// Keep filesystem observations and their model updates ordered without holding the model lock during I/O.
+    folder_updates: Arc<Mutex<()>>,
     folders: Arc<dyn Folders>,
     virtuals: Arc<dyn VirtualSource>,
     on_change: Arc<dyn Fn(Vec<ItemChange>) + Send + Sync>,
@@ -316,10 +400,11 @@ impl BinFollow {
 const BIN_RECHECK: Duration = Duration::from_secs(3);
 
 /// Watches one folder (150 ms debounce) and feeds the bursts to the model.
-fn watch_folder(state: &Arc<Mutex<State>>, folders: &Arc<dyn Folders>, cb: &Arc<dyn Fn(Vec<ItemChange>) + Send + Sync>, o: FolderOrigin) -> Option<DirWatch> {
+fn watch_folder(state: &Arc<Mutex<State>>, folder_updates: &Arc<Mutex<()>>, folders: &Arc<dyn Folders>, cb: &Arc<dyn Fn(Vec<ItemChange>) + Send + Sync>, o: FolderOrigin) -> Option<DirWatch> {
     let dir = folders.dir(o)?;
-    let (st, fo, cb) = (state.clone(), folders.clone(), cb.clone());
+    let (st, updates, fo, cb) = (state.clone(), folder_updates.clone(), folders.clone(), cb.clone());
     match crate::watch::watch_dir_changes(&dir, Duration::from_millis(150), move |c: Changes| {
+        let _update = updates.lock();
         let changes = apply_burst(&st, fo.as_ref(), o, c);
         if !changes.is_empty() {
             cb(changes);
@@ -379,8 +464,9 @@ impl DesktopItems {
         let bin = Arc::new(BinFollow::new(state.clone(), virtuals.clone(), on_change.clone(), bin_dirs));
         bin.shown.store(bin_shown, Ordering::SeqCst);
 
-        let watches: Vec<(FolderOrigin, DirWatch)> =
-            [FolderOrigin::User, FolderOrigin::Public].into_iter().filter_map(|o| watch_folder(&state, &folders, &on_change, o).map(|w| (o, w))).collect();
+        let folder_updates = Arc::new(Mutex::new(()));
+        let watches: Vec<(FolderOrigin, DirWatch)> = [FolderOrigin::User, FolderOrigin::Public].into_iter()
+            .filter_map(|o| watch_folder(&state, &folder_updates, &folders, &on_change, o).map(|w| (o, w))).collect();
         let reg_watch = watch_registry.then(|| {
             let (st, vs, cb, bin) = (state.clone(), virtuals.clone(), on_change.clone(), bin.clone());
             // Explorer writes under `Advanced` all the time: a burst is read once (each read asks the shell about the Recycle Bin), and
@@ -393,7 +479,7 @@ impl DesktopItems {
             });
             super::regnotify::watch_keys_with(&[KEY_HIDE_ICONS, KEY_ADVANCED, KEY_POLICIES_EXPLORER], false, Arc::new(move |_| settled.poke()))
         });
-        DesktopItems { state, folders, virtuals, on_change, dir_watches: Mutex::new(watches), _reg_watch: reg_watch, bin }
+        DesktopItems { state, folder_updates, folders, virtuals, on_change, dir_watches: Mutex::new(watches), _reg_watch: reg_watch, bin }
     }
 
     /// Follows the Recycle Bin's folders from now on, so that the bin's icon changes when something is sent to the bin or the bin is
@@ -432,18 +518,36 @@ impl DesktopItems {
         }
     }
 
+    /// Observe only the created name, ordered with watcher reads and rescans. The watcher still
+    /// owns changes to other items, and a missing or replaced item cannot request a rename.
+    pub fn refresh_created_item(&self, created: &CreatedItem) -> Option<ItemId> {
+        let name = created.path().file_name()?.to_str()?;
+        let origin = FolderOrigin::User;
+        let _update = self.folder_updates.lock();
+        let entry = self.folders.stat(origin, name)?;
+        if !created.is_at_original_path() {
+            return None;
+        }
+        let changes = self.state.lock().model.apply_stats(origin, vec![(name.to_owned(), Some(entry))]);
+        if !changes.is_empty() {
+            (self.on_change)(changes);
+        }
+        Some(ItemId::user(name))
+    }
+
     /// F5: lists both folders again, and starts the watch of a folder that could not be watched yet (its path was not known at start).
     pub fn rescan(&self) {
         {
             let mut watches = self.dir_watches.lock();
             for o in [FolderOrigin::User, FolderOrigin::Public] {
                 if !watches.iter().any(|(w, _)| *w == o)
-                    && let Some(w) = watch_folder(&self.state, &self.folders, &self.on_change, o)
+                    && let Some(w) = watch_folder(&self.state, &self.folder_updates, &self.folders, &self.on_change, o)
                 {
                     watches.push((o, w));
                 }
             }
         }
+        let _update = self.folder_updates.lock();
         let mut all = Vec::new();
         for o in [FolderOrigin::User, FolderOrigin::Public] {
             if let Ok(files) = self.folders.list(o) {
@@ -785,6 +889,81 @@ mod tests {
         fn stat(&self, o: FolderOrigin, name: &str) -> Option<DesktopFile> {
             stat_path(&self.dir(o)?, name)
         }
+    }
+
+    #[test]
+    fn creation_refresh_updates_the_model_and_only_grants_a_rename_for_the_original() {
+        let user = temp("created-refresh");
+        let path = user.join("new.txt");
+        // Start without a watcher so the new item can only reach the model via the creation refresh.
+        let folders = Arc::new(Flaky { up: AtomicBool::new(false), user: user.clone() });
+        let virt = Arc::new(FakeVirtuals { reg: Mutex::new(MemRegistry::new()), full: AtomicBool::new(false) });
+        let model = DesktopItems::start(folders.clone(), virt, Visibility::default(), false, |_| {});
+        let (created_path, created) = crate::fileops::new_desktop_item(&user, "new", false).unwrap();
+        assert_eq!(created_path, path);
+        let created = created.unwrap();
+        std::fs::write(user.join("other.txt"), b"unrelated").unwrap();
+        folders.up.store(true, Ordering::SeqCst);
+        let id = ItemId::user("new.txt");
+        assert_eq!(model.refresh_created_item(&created), Some(id.clone()));
+        assert!(model.items().iter().any(|item| item.id == id));
+        assert!(!model.items().iter().any(|item| item.id == ItemId::user("other.txt")));
+        assert!(!model.listing().complete, "a single-item read cannot mark the folder fully listed");
+
+        folders.up.store(false, Ordering::SeqCst);
+        assert_eq!(model.refresh_created_item(&created), None);
+        assert!(model.items().iter().any(|item| item.id == id), "a failed read retains the model");
+        folders.up.store(true, Ordering::SeqCst);
+        std::fs::rename(&path, user.join("moved.txt")).unwrap();
+        assert_eq!(model.refresh_created_item(&created), None);
+        // Simulate the watcher having handled removal before a replacement lands.
+        model.state.lock().model.apply_stats(FolderOrigin::User, vec![("new.txt".into(), None)]);
+        std::fs::write(&path, b"replacement").unwrap();
+        assert_eq!(model.refresh_created_item(&created), None);
+        assert!(!model.items().iter().any(|item| item.id == id));
+        drop((created, model));
+        std::fs::remove_dir_all(user).unwrap();
+    }
+
+    #[test]
+    fn created_handle_identifies_the_file_even_if_its_name_was_replaced() {
+        let dir = temp("created-handle");
+        let path = dir.join("new.txt");
+        let original = OpenOptions::new().write(true).create_new(true).open(&path).unwrap();
+        std::fs::rename(&path, dir.join("moved.txt")).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        let created = CreatedItem::from_handle(path, original).unwrap();
+        assert!(!created.is_at_original_path());
+        drop(created);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn confirming_a_new_item_rename_cannot_rename_a_replacement() {
+        let dir = temp("created-rename");
+        let path = dir.join("new.txt");
+        let moved = dir.join("moved.txt");
+        let dest = dir.join("renamed.txt");
+        std::fs::write(&path, b"original").unwrap();
+        let created = CreatedItem::capture(path.clone()).unwrap();
+        assert!(created.is_at_original_path());
+        std::fs::rename(&path, &moved).unwrap();
+        std::fs::write(&path, b"replacement").unwrap();
+        assert!(!created.is_at_original_path());
+        assert!(!created.rename(&path, &dest).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+        assert!(!dest.exists());
+
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&moved, &path).unwrap();
+        std::fs::write(&dest, b"existing target").unwrap();
+        assert!(created.rename(&path, &dest).is_err());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"existing target");
+        std::fs::remove_file(&dest).unwrap();
+        assert!(created.rename(&path, &dest).unwrap());
+        assert_eq!(std::fs::read(&dest).unwrap(), b"original");
+        drop(created);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -1,7 +1,5 @@
-//! Installing and updating through Velopack (see notes/design/2026-11-08-install-update-design.md):
-//! the Setup.exe on GitHub Releases installs per user, updates come from the same Releases.
-//! A copy that wasn't installed by Velopack (a dev build, scripts/install.ps1) runs without
-//! updates.
+//! Installing and updating through Velopack. The fork supplies installable updates.
+//! Upstream releases are shown in About so users can see when a new base is available.
 
 use std::path::Path;
 use std::sync::Mutex;
@@ -11,6 +9,9 @@ use velopack::sources::GithubSource;
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/gelenmedya/rustyfiles";
+pub const FORK_REPO: &str = "https://github.com/Fleetglow/ZH-RustyFiles";
+pub const FORK_RELEASES: &str = "https://github.com/Fleetglow/ZH-RustyFiles/releases";
+pub const VERSION: &str = include_str!("../../../VERSION").trim_ascii();
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "velopack.rustyfiles";
 
@@ -76,10 +77,13 @@ fn after_install_or_update() {
         let _ = rf_win::dialogs::set_start_with_windows_as("DirectLook", &me.with_file_name("directlook.exe"), &["--background"], true);
     }
     let _ = crate::dialog_registration(crate::DialogReg::Follow);
-    // the icon the user chose for rustyfiles' shortcuts (the update wrote them with the default)
-    if let Some(icon) = crate::settings::Settings::load().app_icon {
+    // The update may have rewritten shortcuts. Follow the saved choice if the icon can still be read.
+    let settings = crate::settings::Settings::load();
+    if let Some(icon) = settings.shortcut_icon()
+        && icon.is_none_or(|path| rf_win::app_icon::WindowIcons::load(path).is_some())
+    {
         rf_win::shell::ensure_com();
-        rf_win::app_icon::apply(Some(&icon));
+        rf_win::app_icon::apply(icon);
     }
 }
 
@@ -119,8 +123,8 @@ fn before_uninstall() {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
-    /// Not installed by Velopack: no updates.
-    NotInstalled,
+    /// A newer fork release can be downloaded from GitHub for a portable or development copy.
+    ManualUpdate(String),
     /// The Microsoft Store edition (an MSIX package): the Store updates it, Velopack never looks. Nothing waiting there, or the
     /// Store could not be asked.
     Store,
@@ -139,6 +143,42 @@ pub enum State {
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+static UPSTREAM_STATE: Mutex<State> = Mutex::new(State::Idle);
+static CHECK_LOCK: Mutex<()> = Mutex::new(());
+static UPDATE_LOCK: Mutex<()> = Mutex::new(());
+
+pub fn upstream_state() -> State {
+    UPSTREAM_STATE.lock().unwrap().clone()
+}
+
+fn check_release_page(repo: &str, current: &str) -> State {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
+    let api = repo.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
+    let body = match agent.get(api)
+        .header("User-Agent", "ZH-RustyFiles")
+        .header("Accept", "application/vnd.github+json")
+        .call().and_then(|mut response| response.body_mut().read_to_string())
+    {
+        Ok(body) => body,
+        Err(error) => return State::Failed(error.to_string()),
+    };
+    let releases: Vec<serde_json::Value> = match serde_json::from_str(&body) {
+        Ok(releases) => releases,
+        Err(error) => return State::Failed(error.to_string()),
+    };
+    let betas = allows_betas();
+    let mut latest = current;
+    for tag in releases.iter()
+        .filter(|release| release["draft"].as_bool() == Some(false) && (betas || release["prerelease"].as_bool() == Some(false)))
+        .filter_map(|release| release["tag_name"].as_str())
+        .filter(|tag| version_parts(tag).is_some())
+    {
+        if newer_than_waiting(tag, latest) {
+            latest = tag.trim_start_matches('v');
+        }
+    }
+    if latest == current { State::UpToDate } else { State::ManualUpdate(latest.to_string()) }
+}
 
 /// The downloaded version, when a release between this one and it is marked important (see [`IMPORTANT_MARK`]).
 static IMPORTANT: Mutex<Option<String>> = Mutex::new(None);
@@ -153,11 +193,23 @@ pub fn is_important(version: &str) -> bool {
     IMPORTANT.lock().unwrap_or_else(|p| p.into_inner()).as_deref() == Some(version)
 }
 
-/// "0.8.7", "v0.8.7", "0.8.7-beta.1" as numbers (a pre-release counts as its version).
-fn version_parts(s: &str) -> Option<(u64, u64, u64)> {
+/// Upstream tags have three parts. The fork uses a fourth part for its own releases.
+fn version_parts(s: &str) -> Option<(u64, u64, u64, u64)> {
     let core = s.trim().trim_start_matches('v').split(['-', '+']).next()?;
     let mut it = core.split('.').map(|x| x.parse::<u64>().ok());
-    Some((it.next()??, it.next()??, it.next()??))
+    let version = (it.next()??, it.next()??, it.next()??, it.next().unwrap_or(Some(0))?);
+    it.next().is_none().then_some(version)
+}
+
+/// Velopack encodes a fork revision in the package patch number (e.g. 1.1.50003 → 1.1.5.3).
+fn display_package_version(package: &str) -> String {
+    let Some((major, minor, packed, 0)) = version_parts(package) else { return package.to_string() };
+    let revision = packed % 10_000;
+    if revision == 0 {
+        return package.to_string();
+    }
+    let suffix = package.find(['-', '+']).map_or("", |i| &package[i..]);
+    format!("{major}.{minor}.{}.{revision}{suffix}", packed / 10_000)
 }
 
 /// Whether one of `releases` (tag, notes) newer than `current` and not newer than `target` carries [`IMPORTANT_MARK`]: a copy that
@@ -171,7 +223,7 @@ fn any_important(releases: &[(String, String)], current: &str, target: &str) -> 
 /// when an update was downloaded; on any failure the update is an ordinary one. Blocking.
 fn learn_importance(target: &str) {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).http_status_as_error(false).build().into();
-    let api = REPO.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
+    let api = FORK_REPO.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
     let releases: Vec<(String, String)> = agent
         .get(api)
         .header("User-Agent", format!("rustyfiles/{}", version()))
@@ -217,7 +269,7 @@ pub fn ready_since() -> Option<std::time::Instant> {
 
 /// A check or download is running (the About page redraws while this is true).
 pub fn busy() -> bool {
-    matches!(state(), State::Checking | State::Downloading(..))
+    matches!(state(), State::Checking | State::Downloading(..)) || matches!(upstream_state(), State::Checking)
 }
 
 /// `RUSTYFILES_FAKE_UPDATE=1` (test copies): check, download 0→100 % and "ready" without a network,
@@ -267,12 +319,15 @@ pub fn takes_betas(switch_on: bool, this_version: &str) -> bool {
     switch_on || is_beta(this_version)
 }
 
-fn manager() -> Option<UpdateManager> {
-    let betas = takes_betas(BETAS.load(std::sync::atomic::Ordering::Relaxed), env!("CARGO_PKG_VERSION"));
-    UpdateManager::new(GithubSource::new(REPO, None, betas), None, None).ok()
+fn allows_betas() -> bool {
+    takes_betas(BETAS.load(std::sync::atomic::Ordering::Relaxed), VERSION)
 }
 
-/// This build's version (Velopack's when installed, else the crate's). Read once.
+fn manager() -> Option<UpdateManager> {
+    UpdateManager::new(GithubSource::new(FORK_REPO, None, allows_betas()), None, None).ok()
+}
+
+/// This build's public version.
 /// "0.1.0 · b241ace · 08.11.2026 02:40": the version, the commit and when it was built.
 pub fn version_full() -> String {
     let built = env!("RUSTYFILES_BUILT").parse::<i64>().ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
@@ -281,8 +336,7 @@ pub fn version_full() -> String {
 }
 
 pub fn version() -> String {
-    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| manager().map(|m| m.get_current_version_as_string()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())).clone()
+    VERSION.to_string()
 }
 
 /// Whether the difference packages between the installed version and the newest one are less to download than the full package.
@@ -343,7 +397,7 @@ pub fn newer_than_waiting(target: &str, waiting: &str) -> bool {
         };
         let nums = |s: &str| s.split(['.', '-']).map(|p| p.chars().filter(char::is_ascii_digit).collect::<String>().parse().unwrap_or(0)).collect::<Vec<u64>>();
         let mut c = nums(core);
-        c.resize(3, 0);
+        c.resize(4, 0);
         (c, pre.map(nums))
     }
     let (tc, tp) = split(target);
@@ -359,6 +413,8 @@ pub fn newer_than_waiting(target: &str, waiting: &str) -> bool {
 }
 
 fn check_with(download: bool, quiet: bool) {
+    let Ok(_check) = CHECK_LOCK.try_lock() else { return };
+    let Ok(fork) = UPDATE_LOCK.try_lock() else { return };
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_check(download);
     }
@@ -377,8 +433,27 @@ fn check_with(download: bool, quiet: bool) {
         }
         return;
     }
-    let Some(um) = manager() else {
-        set(State::NotInstalled);
+    *UPSTREAM_STATE.lock().unwrap() = State::Checking;
+    check_feeds(fork, || {
+        let upstream = check_release_page(REPO, env!("CARGO_PKG_VERSION"));
+        *UPSTREAM_STATE.lock().unwrap() = upstream;
+    }, || check_fork(download, quiet));
+}
+
+fn check_feeds(fork: std::sync::MutexGuard<'_, ()>, upstream: impl FnOnce() + Send, check_fork: impl FnOnce()) {
+    std::thread::scope(|scope| {
+        scope.spawn(upstream);
+        check_fork();
+        // Joining the upstream query still completes this check, but the fork can download now.
+        drop(fork);
+    });
+}
+
+fn check_fork(download: bool, quiet: bool) {
+    *AVAILABLE.lock().unwrap() = None;
+    let Some(um) = manager().filter(|m| !m.get_is_portable()) else {
+        set(State::Checking);
+        set(check_release_page(FORK_REPO, VERSION));
         return;
     };
     // An update downloaded earlier waits for the restart. The feed is asked anyway: a newer release may have come out since, and
@@ -387,12 +462,12 @@ fn check_with(download: bool, quiet: bool) {
     // cannot be reached, the waiting update stays as it was.
     let waiting = um.get_update_pending_restart();
     if let Some(ready) = &waiting {
-        learn_importance(&ready.Version);
+        learn_importance(&display_package_version(&ready.Version));
     }
     let keep_waiting = |why: &str| match &waiting {
         Some(ready) => {
             log::info!("update: {why}; {} still waits for the restart", ready.Version);
-            set(State::Ready(ready.Version.clone()));
+            set(State::Ready(display_package_version(&ready.Version)));
             true
         }
         None => false,
@@ -415,7 +490,7 @@ fn check_with(download: bool, quiet: bool) {
                 info.BaseRelease = None;
             }
             if !download {
-                let v = info.TargetFullRelease.Version.clone();
+                let v = display_package_version(&info.TargetFullRelease.Version);
                 *AVAILABLE.lock().unwrap_or_else(|p| p.into_inner()) = Some(*info);
                 set(State::Available(v));
                 return;
@@ -440,22 +515,52 @@ fn check_with(download: bool, quiet: bool) {
     }
 }
 
-/// Downloads the update a check found and left (`State::Available`), or looks again and downloads when there is none kept.
+/// Downloads the offered update (`State::Available`), or asks the fork's feed again if its package info is unavailable.
 /// Blocking: call off the UI thread.
 pub fn download_available() {
+    if !matches!(state(), State::Available(_)) {
+        return;
+    }
+    // The card can see Available just before the check releases the fork lock. Wait off the UI thread.
+    let Ok(_fork) = UPDATE_LOCK.lock() else { return };
+    if !matches!(state(), State::Available(_)) {
+        return;
+    }
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_download();
     }
     let kept = AVAILABLE.lock().unwrap_or_else(|p| p.into_inner()).take();
     match (kept, manager()) {
         (Some(info), Some(um)) => fetch(&um, info),
-        _ => check(true),
+        _ => check_fork(true, false),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn fork_download_can_take_its_lock_while_upstream_is_still_checking() {
+    let fork = Mutex::new(());
+    let (release, wait) = std::sync::mpsc::channel();
+    let (checked, checking) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| check_feeds(fork.lock().unwrap(), move || { let _ = wait.recv(); }, move || { let _ = checked.send(()); }));
+        checking.recv().unwrap();
+        // This is the lock acquired by Download immediately after Available has been published.
+        let (downloaded, download) = std::sync::mpsc::channel();
+        let fork = &fork;
+        scope.spawn(move || {
+            let _guard = fork.lock().unwrap();
+            let _ = downloaded.send(());
+        });
+        let acquired_before_upstream = download.recv_timeout(Duration::from_secs(2)).is_ok();
+        release.send(()).unwrap();
+        assert!(acquired_before_upstream);
+    });
 }
 
 /// Downloads `info` and makes it the update applied at the next start.
 fn fetch(um: &UpdateManager, info: UpdateInfo) {
-    let v = info.TargetFullRelease.Version.clone();
+    let v = display_package_version(&info.TargetFullRelease.Version);
     set(State::Downloading(v.clone(), 0));
     // Velopack reports 0–100 on a channel; mirror it into the state while it downloads
     let (tx, rx) = std::sync::mpsc::channel::<i16>();
@@ -805,12 +910,16 @@ mod start_apply_tests {
 
 #[cfg(test)]
 mod important_tests {
-    use super::{IMPORTANT_MARK, any_important, version_parts};
+    use super::{IMPORTANT_MARK, any_important, display_package_version, version_parts};
 
     #[test]
     fn versions_are_read_as_numbers() {
-        assert_eq!(version_parts("v0.8.7"), Some((0, 8, 7)));
-        assert_eq!(version_parts("0.10.0-beta.2"), Some((0, 10, 0)));
+        assert_eq!(version_parts("v0.8.7"), Some((0, 8, 7, 0)));
+        assert_eq!(version_parts("0.10.0-beta.2"), Some((0, 10, 0, 0)));
+        assert_eq!(version_parts("v1.2.0.1"), Some((1, 2, 0, 1)));
+        assert_eq!(display_package_version("1.2.1"), "1.2.0.1");
+        assert_eq!(display_package_version("1.2.10001-beta.2"), "1.2.1.1-beta.2");
+        assert_eq!(display_package_version("1.1.50003"), "1.1.5.3");
         assert_eq!(version_parts("0.8"), None);
         assert!(version_parts("0.10.0") > version_parts("0.9.12"), "numbers, not text");
     }

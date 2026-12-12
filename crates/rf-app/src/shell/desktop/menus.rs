@@ -412,7 +412,7 @@ fn to_items(me: &Me, session: u64, items: &[ShellItem], cx: &mut App) -> Vec<Ite
 fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     let (tx, rx) = oneshot::channel();
     rf_win::sta::run(move |owner| {
-        let r = rf_win::ctxmenu::invoke(owner, session, id, cursor());
+        let r = rf_win::ctxmenu::invoke_with_created_item(owner, session, id, cursor());
         if let Err(e) = &r {
             log::warn!("desktop shell command: {e:#}");
         }
@@ -420,13 +420,14 @@ fn invoke_shell(me: &Me, session: u64, id: u32, cx: &mut App) {
     });
     let me = me.clone();
     cx.spawn(async move |cx| {
-        let outcome = rx.await;
+        let Ok(Some((outcome, created))) = rx.await else { return };
         let _ = me.update(cx, |v, cx| match outcome {
-            Ok(Some(MenuOutcome::Rename)) => v.rename_from_menu(cx),
+            MenuOutcome::Rename => v.rename_from_menu(cx),
             // what the shell did (a deletion, a new item) is seen by the folder watcher; a list again does no harm
-            Ok(Some(MenuOutcome::Invoked(_))) => v.refresh(cx),
+            MenuOutcome::Invoked(_) => v.refresh(cx),
+            MenuOutcome::RenamePath(_) => v.rename_created_item(created, cx),
             // a shortcut's "Open file location": its target in a rustyfiles window, selected (Windows' own opened File Explorer first)
-            Ok(Some(MenuOutcome::OpenLocation(target))) => {
+            MenuOutcome::OpenLocation(target) => {
                 crate::dock::actions::run_rustyfiles(crate::dock::actions::show_in_folder_args(&target));
             }
             _ => {}

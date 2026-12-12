@@ -18,6 +18,7 @@ pub const PROGRAM_KEYS: &[&str] = &["git_path", "ide_path", "terminal_path", "te
 /// the weather city, and Ferry's name and inbox. Left out of an export (a private security report: an exported file shared with others
 /// carried them), and kept as they are at an import.
 pub const PRIVATE_KEYS: &[&str] = &[
+    "app_icon_reset",
     "search_history",
     "session_tabs",
     "session_panes",
@@ -32,9 +33,16 @@ pub const PRIVATE_KEYS: &[&str] = &[
     "window",
 ];
 
-/// The keys of [`PROGRAM_KEYS`] whose value in `imported` is another than in `current` (missing counts as empty).
+/// Lists changed program settings, including restoring the default icon when the imported file has no icon.
 pub fn changed_programs(imported: &toml::Table, current: &toml::Table) -> Vec<&'static str> {
-    PROGRAM_KEYS.iter().copied().filter(|k| imported.get(*k).is_some_and(|v| Some(v) != current.get(*k))).collect()
+    PROGRAM_KEYS.iter().copied().filter(|&key| {
+        let value = imported.get(key);
+        if key == "app_icon" {
+            value.is_none_or(|v| v.is_str()) && value != current.get(key)
+        } else {
+            value.is_some_and(|v| Some(v) != current.get(key))
+        }
+    }).collect()
 }
 const PROFILE_VAR: &str = "%USERPROFILE%";
 
@@ -100,11 +108,17 @@ pub fn profile() -> String {
     std::env::var("USERPROFILE").unwrap_or_default()
 }
 
+/// Missing means the default in an accepted import. A malformed value discarded by the lenient parser keeps the local icon.
+fn import_icon(icon: Option<String>, text: &str, take_programs: bool) -> Option<Option<String>> {
+    (take_programs && (icon.is_some() || toml::from_str::<toml::Table>(text).is_ok_and(|t| !t.contains_key("app_icon"))))
+        .then_some(icon)
+}
+
 /// Puts an imported settings text in place. `take_programs` false keeps this PC's programs ([`PROGRAM_KEYS`]) and leaves the Open /
 /// Save dialogs off when they are off. This PC's window, session and private things always stay.
 ///
 /// [`PROGRAM_KEYS`]: crate::settings_transfer::PROGRAM_KEYS
-pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx: &mut gpui_kit::App) {
+pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, window: Option<gpui_kit::AnyWindowHandle>, cx: &mut gpui_kit::App) {
     let classes = rf_win::dialog_reg::CLASSES;
     // the file's Open / Save dialog choice, when it has one (issue 432); switching them on only when the programs were taken
     if let Some(want) = dialogs
@@ -117,9 +131,13 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
         }
         crate::FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
     }
-    if let Ok(new) = crate::settings::Settings::parse_lenient_pub(&text) {
-        crate::settings::update(cx, |s| {
+    if let Ok(mut new) = crate::settings::Settings::parse_lenient_pub(&text) {
+        let icon = import_icon(new.app_icon.take(), &text, take_programs);
+        crate::app_icon::import_settings(icon, window, cx, move |s| {
             let old = s.clone();
+            // A validated choice, if any, is applied to this same settings update.
+            new.app_icon = old.app_icon.clone();
+            new.app_icon_reset = old.app_icon_reset;
             *s = new;
             // this machine's window placement, session and private things
             s.window = old.window;
@@ -143,7 +161,6 @@ pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, cx
                 s.text_editor_path = old.text_editor_path.clone();
                 s.open_rules = old.open_rules.clone();
                 s.toolbar_commands = old.toolbar_commands.clone();
-                s.app_icon = old.app_icon.clone();
                 s.theme_folder = old.theme_folder.clone();
             }
         });
@@ -194,6 +211,38 @@ mod tests {
         let pinned: Vec<&str> = t["pinned"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
         assert_eq!(pinned, [r"C:\Users\Other\Downloads", r"C:\Users\Other", r"C:\Users\Myselfie\Desktop", r"D:\Work"]);
         assert!(!t.contains_key(DIALOGS_KEY), "not a setting of the file");
+    }
+
+    #[test]
+    fn app_icon_path_travels_but_the_local_reset_marker_does_not() {
+        let profile = r"C:\Users\Me";
+        let text = "app_icon = '%USERPROFILE%\\custom.ico'\napp_icon_reset = true";
+        let (imported, _) = import_text(text, profile).unwrap();
+        let table: toml::Table = toml::from_str(&imported).unwrap();
+        assert_eq!(table["app_icon"].as_str(), Some(r"C:\Users\Me\custom.ico"));
+        assert!(!table.contains_key("app_icon_reset"));
+
+        let table: toml::Table = toml::from_str("app_icon_reset = true").unwrap();
+        let exported = export_text(&table, false, profile).unwrap();
+        assert!(!exported.contains("app_icon_reset"));
+    }
+
+    #[test]
+    fn the_program_confirmation_includes_an_icon_reset() {
+        let current: toml::Table = toml::from_str("app_icon = 'custom.ico'").unwrap();
+        assert_eq!(changed_programs(&toml::Table::new(), &current), ["app_icon"]);
+        let malformed: toml::Table = toml::from_str("app_icon = false").unwrap();
+        assert!(changed_programs(&malformed, &current).is_empty());
+    }
+
+    #[test]
+    fn only_accepted_icon_choices_replace_the_local_icon() {
+        let custom = "app_icon = 'custom.ico'";
+        let choice = || Some(String::from("custom.ico"));
+        assert_eq!(import_icon(choice(), custom, true), Some(choice()));
+        assert_eq!(import_icon(choice(), custom, false), None);
+        assert_eq!(import_icon(None, "show_hidden = true", true), Some(None));
+        assert_eq!(import_icon(None, "app_icon = false", true), None);
     }
 
     #[test]

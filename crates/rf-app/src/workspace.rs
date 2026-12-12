@@ -1141,6 +1141,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::app_icon::apply_to_window(window, cx);
         // a press on a file leaves the window behind until it is not a drag, as in Explorer (issue 169)
         rf_win::press_activate::install(crate::look::window::hwnd_of(window));
         // the portable copy: a taskbar pin of this window starts its launcher, which updates keep (issue 184)
@@ -1758,7 +1759,7 @@ impl Workspace {
     }
 
     pub(crate) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let fh = self.active_tab().read(cx).focus.clone();
+        let fh = self.active_tab().read(cx).focus_handle(cx);
         window.focus(&fh, cx);
     }
 
@@ -2708,8 +2709,11 @@ impl Workspace {
             Vec::new()
         };
         // (the terminal commands are offered only where a terminal can start)
-        let terminal = self.active_tab().read(cx).location().path().is_some_and(crate::ctx_menu::can_open_terminal);
-        let pal = cx.new(|cx| CommandPalette::new(mode, folders, tabs, terminal, window, cx));
+        let view = self.active_view();
+        let location = view.read(cx).location();
+        let terminal = location.path().is_some_and(crate::ctx_menu::can_open_terminal);
+        let recycle_bin = matches!(location, Location::RecycleBin);
+        let pal = cx.new(|cx| CommandPalette::new(mode, folders, tabs, terminal, recycle_bin, window, cx));
         self._palette_sub = Some(cx.subscribe_in(&pal, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.palette = None;
             this._palette_sub = None;
@@ -3108,7 +3112,8 @@ impl Workspace {
     fn nav_history(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut FolderView, &mut Context<FolderView>)) {
         let before = self.active_tab().read(cx).location().clone();
         self.with_tab(cx, f);
-        if self.editing_address && *self.active_tab().read(cx).location() != before {
+        let after = self.active_tab().read(cx).location();
+        if *after != before && (self.editing_address || (before == Location::RecycleBin) != (*after == Location::RecycleBin)) {
             self.finish_address_edit();
             self.focus_active(window, cx);
             cx.notify();
@@ -3895,8 +3900,7 @@ impl Workspace {
         self._width_save = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
             let _ = cx.update(|cx| {
-                let snapshot = cx.global::<crate::settings::Settings>().clone();
-                std::thread::spawn(move || snapshot.save());
+                cx.global::<crate::settings::Settings>().clone().save_in_background();
             });
         }));
         cx.notify();
@@ -4558,8 +4562,14 @@ impl Workspace {
             .enumerate()
             .map(|(i, t)| {
                 let weak = weak.clone();
-                Item::action(t, MenuIcon::Lucide(L::Folder), move |_, cx| {
-                    let _ = weak.update(cx, |v, cx| v.jump(back, i + 1, cx));
+                Item::action(t, MenuIcon::Lucide(L::Folder), move |window, cx| {
+                    let _ = weak.update(cx, |v, cx| {
+                        let from_bin = *v.location() == Location::RecycleBin;
+                        v.jump(back, i + 1, cx);
+                        if from_bin != (*v.location() == Location::RecycleBin) {
+                            window.focus(&v.focus_handle(cx), cx);
+                        }
+                    });
                 })
             })
             .collect();
@@ -4804,6 +4814,14 @@ impl Workspace {
     }
 
     fn enter_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.active_tab().read(cx).location(), Location::RecycleBin) {
+            self.finish_address_edit();
+            self.search_mode = false;
+            let bin = self.active_tab().clone().update(cx, |v, cx| v.bin_view(cx));
+            bin.update(cx, |v, cx| v.focus_search(window, cx));
+            cx.notify();
+            return;
+        }
         self.search_mode = true;
         self.finish_address_edit();
         // an active search keeps its scope: a search that runs everywhere searches everywhere until it says otherwise
@@ -5295,9 +5313,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The command bar over the Recycle Bin page: what the bin does (restore, delete for good, empty it), how much it holds, the last
-    /// command's answer, its search box and its settings. The page keeps no header of its own while this is up, so the bin's list starts
-    /// where a folder's does and the page stops jumping when a tab goes between the two.
+    /// The Recycle Bin shares its search with the page and puts the bin's commands, Sort and View in the command bar.
     fn render_bin_commandbar(&mut self, p: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let windows_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         // (Settings > Appearance > Toolbar buttons: the pictures' size)
@@ -5338,6 +5354,24 @@ impl Workspace {
                 .child(div().whitespace_nowrap().child(word))
         };
 
+        let menu = |id, icon, tip, which: fn(&Self) -> crate::ctx_menu::BarMenu| {
+            let spot = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+            let reported = spot.clone();
+            cmd(id, icon, tip, true)
+                .relative()
+                .child(Icon::new(L::ChevronDown).size(px(12.)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let pos = bar_menu_pos(spot.get(), windows_theme);
+                    let which = which(this);
+                    this.with_tab(cx, |v, cx| v.show_bar_menu(which, pos, window, cx));
+                }))
+                .child(canvas(move |bounds, _, _| reported.set(bounds), |_, _, _, _| {}).absolute().inset_0())
+        };
+        let sort = menu("rb-sort", L::ArrowUpDown, "Sırala", |_| crate::ctx_menu::BarMenu::Sort);
+        let view = menu("rb-view", L::LayoutGrid, "Görünüm", |this| crate::ctx_menu::BarMenu::View {
+            dual: this.tabs[this.active].right.is_some(),
+            shelf: this.shelf_open,
+        });
         // the page is built on demand (this bar can be asked for before the tab has ever drawn the bin)
         let tab = self.active_tab().clone();
         let bin = tab.update(cx, |v, cx| v.bin_view(cx));
@@ -5385,6 +5419,8 @@ impl Workspace {
                     }))),
             )
             .child(div().w(px(1.)).h(px(20.)).mx_1().flex_shrink_0().bg(p.divider))
+            .child(sort)
+            .child(view)
             .child(div().text_xs().min_w_0().truncate().text_color(p.text_secondary).child(count))
             .children(st.status.as_ref().map(|(s, problem)| {
                 div().text_xs().min_w_0().ml_2().truncate().text_color(if *problem { p.danger } else { p.text_secondary }).child(s.clone())
@@ -8437,8 +8473,7 @@ impl Render for Workspace {
                     s.session_tab_marks = marks;
                     s.session_active = active;
                 });
-                let snapshot = cx.global::<crate::settings::Settings>().clone();
-                std::thread::spawn(move || snapshot.save());
+                cx.global::<crate::settings::Settings>().clone().save_in_background();
             });
         }
         let tab_state = self.tabs[self.active].clone();
@@ -8578,7 +8613,9 @@ impl Render for Workspace {
                 .border_color(p.divider)
                 .child(self.shelf.clone())
         });
-        let pane_shown = self.preview_open && self.compact.is_none() && room_for_preview && self.active_tab().read(cx).location().path().is_some();
+        let location = self.active_tab().read(cx).location();
+        let pane_shown = self.preview_open && self.compact.is_none() && room_for_preview
+            && (location.path().is_some() || matches!(location, Location::RecycleBin));
         // (the toolbar is drawn before this: a change of room draws once more, so its button follows)
         if self.preview_no_room == room_for_preview {
             self.preview_no_room = !room_for_preview;
@@ -8653,7 +8690,7 @@ impl Render for Workspace {
             // name) takes the keyboard, and the rename box closed (issue 653: Tab renaming stopped with the preview pane open). It
             // follows once the rename ends.
             if self.active_tab().read(cx).renaming.is_none() {
-                let target = self.active_tab().read(cx).preview_target();
+                let target = self.active_tab().read(cx).preview_pane_target(cx);
                 self.preview.update(cx, |pv, cx| pv.set_target(target, cx));
             }
             Some(

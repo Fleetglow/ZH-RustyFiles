@@ -79,14 +79,14 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/directlook.ico");
     // each exe gets its own name (Windows shows FileDescription in Open with / Task Manager)
     // The .rc files say 0.1.0 as a placeholder: the version resource (Task Manager, Properties →
-    // Details, Apps & features) gets the crate's real version, written into a copy in OUT_DIR.
+    // Details, Apps & features) gets the fork's four-part version, written into a copy in OUT_DIR.
+    println!("cargo:rerun-if-changed=../../VERSION");
     #[cfg(windows)]
     {
         let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
         let dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-        let ver = std::env::var("CARGO_PKG_VERSION").unwrap();
-        let nums: Vec<u32> = ver.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
-        let commas = format!("{},{},{},0", nums.first().unwrap_or(&0), nums.get(1).unwrap_or(&0), nums.get(2).unwrap_or(&0));
+        let ver = include_str!("../../VERSION").trim_ascii();
+        let commas = ver.split(['-', '+']).next().unwrap().replace('.', ",");
         let out_assets = out.join("assets");
         let _ = std::fs::create_dir_all(&out_assets);
         let _ = std::fs::copy(dir.join("assets/rustyfiles.ico"), out_assets.join("rustyfiles.ico"));

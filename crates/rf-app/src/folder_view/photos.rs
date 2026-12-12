@@ -10,14 +10,18 @@ use std::ops::Range;
 use gpui_kit::SharedString;
 
 /// One unit of the list's height, in px. It is also the gap between rows (and between pictures), so a row's pitch is whole units.
-pub(super) const UNIT: f32 = 4.;
-pub(super) const GAP: f32 = 4.;
+pub(crate) const UNIT: f32 = 4.;
+pub(crate) const GAP: f32 = 4.;
 /// A group header: 9 units.
 const HEADER_UNITS: usize = 9;
 /// What is not a picture (a folder, a document) is drawn as a small tile of the Grid, after the group's pictures: a name has to
 /// be readable there, and a folder must stay reachable (hiding them would leave no way into a subfolder from this layout).
-pub(super) const OTHER_W: f32 = 76.;
-pub(super) const OTHER_PITCH: f32 = 104.;
+pub(crate) const OTHER_W: f32 = 76.;
+pub(crate) const OTHER_PITCH: f32 = 104.;
+
+pub(crate) fn target_height(tile_width: f32) -> f32 {
+    (tile_width * 1.4).round()
+}
 
 /// A row of pictures: the items `start..end` (of the list given to [`justify_rows`]) at `height`.
 #[derive(Debug, Clone, PartialEq)]
@@ -83,7 +87,7 @@ pub(super) struct Section {
     pub items: Vec<usize>,
 }
 
-pub(super) enum LineKind {
+pub(crate) enum LineKind {
     Header(SharedString, usize),
     /// `(visible index, x, width)` of each picture, drawn `height` high.
     Pics { items: Vec<(usize, f32, f32)>, height: f32 },
@@ -91,7 +95,7 @@ pub(super) enum LineKind {
     Others { items: Vec<(usize, f32)> },
 }
 
-pub(super) struct Line {
+pub(crate) struct Line {
     pub kind: LineKind,
     /// The list line (unit) it starts at, and how many it spans.
     pub first: usize,
@@ -99,7 +103,7 @@ pub(super) struct Line {
 }
 
 /// The Photos layout of one listing at one width.
-pub(super) struct Layout {
+pub(crate) struct Layout {
     pub lines: Vec<Line>,
     pub total: usize,
     /// The visible indices in the order they are drawn (pictures, then the others, group by group), and where each one is in it.
@@ -125,6 +129,10 @@ pub(super) fn sections(rows: &[super::Row], count: usize) -> Vec<Section> {
         }
     }
     out
+}
+
+pub(crate) fn ungrouped(count: usize, is_pic: impl Fn(usize) -> bool, aspect: impl Fn(usize) -> f32, width: f32, target_h: f32) -> Layout {
+    layout(&sections(&[], count), count, is_pic, aspect, width, target_h)
 }
 
 /// The layout of `sections` for a view `width` wide: `is_pic` says which items are pictures, `aspect` gives a picture's shape

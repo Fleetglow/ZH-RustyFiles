@@ -2663,6 +2663,13 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 }
 
 fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    let thumb_extensions = &s.thumb_extension_badges;
+    let thumb_extension_title = t!("Küçük resimlerde dosya uzantıları");
+    let mut thumb_extension_desc = t!("Izgarada her dosyanın uzantısını küçük resmin üstünde gösterir").to_string();
+    if s.show_thumb_extension_badges && !thumb_extensions.is_empty() {
+        let list = thumb_extensions.split(';').map(|ext| ext.trim_start_matches('.').to_uppercase()).collect::<Vec<_>>().join(", ");
+        thumb_extension_desc.push_str(&format!(" · {list}"));
+    }
     let mut v: Vec<(AppearanceGroup, AnyElement)> = vec![
         (ag(AppearanceGroup::Theme), card(
             p,
@@ -2938,15 +2945,42 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Izgarada küçük resmin köşesinde, dosyayı açan uygulamanın küçük simgesi")),
             sw("thumb-app-badge", p, s.thumb_app_badge, |s, v| s.thumb_app_badge = v),
         )),
+        (ag(AppearanceGroup::Files), card(
+            p,
+            L::FileType,
+            thumb_extension_title,
+            Some(&thumb_extension_desc),
+            h_flex()
+                .items_center()
+                .gap_2()
+                .when(s.show_thumb_extension_badges, |row| row.child(button("thumb-extension-badges", p, t!("Düzenle…"), move |window, cx| {
+                    let current = cx.global::<Settings>();
+                    if !current.show_thumb_extension_badges {
+                        return;
+                    }
+                    let initial = thumbnail_extension_lines(&current.thumb_extension_badges);
+                    let save = crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
+                        if cx.global::<Settings>().show_thumb_extension_badges {
+                            let extensions = normalize_thumbnail_extensions(&text.unwrap_or_default());
+                            settings::update(cx, |s| s.thumb_extension_badges = extensions);
+                        }
+                        Ok(())
+                    });
+                    let help = t!("Her satıra bir uzantı yazın. Baştaki noktayı yazmayın (ör. psd). Liste boşsa etiket gösterilmez.");
+                    crate::prompt::show_multiline(thumb_extension_title, help.to_string(), initial, vec![save, crate::prompt::Button::cancel()], window, cx);
+                })))
+                .child(sw("show-thumb-extension-badges", p, s.show_thumb_extension_badges, |s, v| s.show_thumb_extension_badges = v))
+                .into_any_element(),
+        )),
         (ag(AppearanceGroup::Window), card(
             p,
             L::Image,
             t!("Uygulama simgesi"),
-            Some(t!("Başlat menüsündeki, masaüstündeki ve görev çubuğuna sabitlenmiş rustyfiles kısayollarının simgesi. Güncellemelerden sonra da kalır.")),
+            Some(t!("rustyfiles pencereleri ve kısayollarının simgesi. Güncellemelerden sonra da kalır.")),
             h_flex()
                 .gap_2()
                 .child(button("app-icon-pick", p, t!("Seç…"), |window, cx| crate::app_icon::pick(window, cx)))
-                .when(s.app_icon.is_some(), |d| d.child(button("app-icon-default", p, t!("Varsayılan"), |_, cx| crate::app_icon::set(None, cx))))
+                .when(s.app_icon.is_some(), |d| d.child(button("app-icon-default", p, t!("Varsayılan"), |_, cx| crate::app_icon::set(None, None, cx))))
                 .into_any_element(),
         )),
         (ag(AppearanceGroup::Window), card(
@@ -5003,6 +5037,14 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v
 }
 
+fn thumbnail_extension_lines(stored: &str) -> String {
+    stored.split(';').map(|ext| ext.trim().trim_start_matches('.')).filter(|ext| !ext.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+fn normalize_thumbnail_extensions(text: &str) -> String {
+    normalize_exts(&text.replace(['\r', '\n'], ";"))
+}
+
 /// "iso, .PSD ;; insv" → ".iso;.psd;.insv": dots added, lowercase, no duplicates.
 fn normalize_exts(text: &str) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -5041,6 +5083,16 @@ mod ext_tests {
     fn extension_lists_are_normalized() {
         assert_eq!(super::normalize_exts("iso, .PSD ;; insv *.Mkv .iso"), ".iso;.psd;.insv;.mkv");
         assert_eq!(super::normalize_exts("  "), "");
+    }
+
+    #[test]
+    fn thumbnail_extensions_round_trip_as_one_undotted_extension_per_line() {
+        let saved = ".psd;.pdf;.ai";
+        let lines = super::thumbnail_extension_lines(saved);
+        assert_eq!(lines, "psd\npdf\nai");
+        assert_eq!(super::normalize_thumbnail_extensions(&lines), saved);
+        assert_eq!(super::normalize_thumbnail_extensions("  PSD\r\n\r\n.pdf\r\nai\r\npsd\r\n"), saved);
+        assert_eq!(super::normalize_thumbnail_extensions("\r\n\n"), "");
     }
 }
 
@@ -5548,11 +5600,11 @@ fn open_url(url: &'static str) {
 }
 
 /// Update status and the button that fits it (Settings → About).
-fn update_card(p: &Palette, s: &Settings) -> AnyElement {
+fn update_card(p: &Palette) -> AnyElement {
     use crate::installer::State;
     let state = crate::installer::state();
     let text = match &state {
-        State::NotInstalled => t!("Bu kopya kurulum programıyla kurulmadı: güncellemeleri GitHub'dan indirin.").to_string(),
+        State::ManualUpdate(v) => format!("{} {v}", t!("Yeni sürüm var:")),
         State::Store => t!("Güncellemeleri Microsoft Store getirir.").to_string(),
         State::StoreUpdate => t!("Microsoft Store'da yeni sürüm var.").to_string(),
         State::Idle => t!("Güncellemeler GitHub'dan gelir.").to_string(),
@@ -5565,7 +5617,14 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
         State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
     };
     let control = match state {
-        State::NotInstalled => button("upd-web", p, t!("Sürümler sayfası"), |_, _| open_url(RELEASES_URL)),
+        State::ManualUpdate(_) => h_flex()
+            .gap_2()
+            .child(button("upd-manual-again", p, t!("Yeniden denetle"), |window, cx| {
+                check_updates_now(cx);
+                window.refresh();
+            }))
+            .child(button("upd-web", p, t!("Sürümler sayfası"), |_, _| open_url(crate::installer::FORK_RELEASES)))
+            .into_any_element(),
         // (the app's own page in the Store, Store ID 9N240DPGLG00: its updates are offered there)
         State::Store => h_flex()
             .gap_2()
@@ -5607,9 +5666,8 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
             window.refresh();
         }),
     };
-    let _ = s;
     let icon = match state {
-        State::Available(_) | State::Downloading(..) => L::Download,
+        State::Available(_) | State::ManualUpdate(_) | State::Downloading(..) => L::Download,
         State::Ready(_) => L::CircleCheck,
         _ => L::RefreshCw,
     };
@@ -5656,8 +5714,20 @@ fn update_card(p: &Palette, s: &Settings) -> AnyElement {
         .overflow_hidden()
         .when(matches!(state, State::Ready(_)), |d| d.border_color(tint.opacity(0.6)))
         .children(layer)
-        .child(card_body(p, icon, t!("Güncellemeler").into(), Some(text.into()), Some(control)))
+        .child(card_body(p, icon, if rf_win::package::is_packaged() { t!("Güncellemeler") } else { "ZH-RustyFiles" }.into(), Some(text.into()), Some(control)))
         .into_any_element()
+}
+
+fn upstream_update_card(p: &Palette) -> AnyElement {
+    use crate::installer::State;
+    let text = match crate::installer::upstream_state() {
+        State::Checking => t!("Denetleniyor…").to_string(),
+        State::UpToDate => t!("rustyfiles güncel.").to_string(),
+        State::ManualUpdate(v) => format!("{} {v}", t!("Yeni sürüm var:")),
+        State::Failed(e) => format!("{} {e}", t!("Denetlenemedi:")),
+        _ => t!("Güncellemeler GitHub'dan gelir.").to_string(),
+    };
+    card(p, L::RefreshCw, t!("Orijinal rustyfiles"), Some(&text), button("upd-upstream-web", p, t!("Sürümler sayfası"), |_, _| open_url(RELEASES_URL)))
 }
 
 /// A soft band of light: transparent at both edges, `alpha` in the middle.
@@ -5741,14 +5811,14 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Download,
             t!("Güncellemeleri kendiliğinden indir"),
-            Some(t!("Arka planda denetlenir ve indirilir; bir sonraki açılışta uygulanır.")),
+            Some(t!("Yalnızca ZH-RustyFiles güncellemeleri otomatik yüklenir; orijinal sürüm sadece gösterilir.")),
             sw("auto-upd", p, s.auto_update, |s, v| s.auto_update = v),
         ),
         card(
             p,
             L::Sparkles,
             t!("Beta sürümlerini de al"),
-            Some(if crate::installer::is_beta(env!("CARGO_PKG_VERSION")) && !s.beta_updates {
+            Some(if crate::installer::is_beta(crate::installer::VERSION) && !s.beta_updates {
                 t!("Bu kopya bir beta sürümüdür: anahtar kapalıyken de sonraki betaları alır, kararlı sürüm çıkınca ona geçer.")
             } else {
                 t!("Yayınlanmadan önce denenen sürümler: yenilikler erken gelir, hatalar da olabilir. Kapalıyken yalnızca kararlı sürümler indirilir.")
@@ -5766,12 +5836,19 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             Some(&version),
             button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("rustyfiles {ver}")))),
         ),
-        update_card(p, &s),
+        section(p, t!("Güncellemeler")),
+        update_card(p),
+    ];
+    if !rf_win::package::is_packaged() {
+        v.push(upstream_update_card(p));
+    }
+    v.extend(own_updates);
+    v.extend([
         section(p, "GitHub"),
         link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("rustyfiles işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
         link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some(t!("rustyfiles'ı tek başıma geliştiriyorum; her destek, devam etmeme yardım eder.")), |_, _| open_url(crate::installer::DONATE)),
         link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir ya da öneride bulun"), None, |_, _| open_url(ISSUES_URL)),
-        link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
+        link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), Some("Fleetglow/ZH-RustyFiles"), |_, _| open_url(crate::installer::FORK_RELEASES)),
         section(p, t!("Topluluk")),
         link_row(p, "site", L::Globe, t!("Web sitesi"), Some("rustyfiles.com"), |_, _| open_url(SITE_URL)),
         link_row(p, "discord", L::Users, t!("Discord sunucusu"), Some(t!("Soru sor, fikir paylaş, yeni sürümlerden haberdar ol.")), |_, _| open_url(DISCORD_URL)),
@@ -5822,9 +5899,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             },
             cx,
         ),
-    ];
-    // (after the update card: the wordmark, the version, the update card)
-    v.splice(3..3, own_updates);
+    ]);
     v
 }
 
@@ -5855,7 +5930,9 @@ enum PickTarget {
 }
 
 /// Runs a Windows file dialog on the shell thread and applies the result.
-fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget) {
+fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget) {
+    // The native picker can return focus to the hidden shell owner. Keep its visible caller.
+    let origin = window.window_handle();
     let title = title.to_string();
     let (tx, rx) = futures::channel::oneshot::channel::<Option<std::path::PathBuf>>();
     let images = [(t!("Resimler"), "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")];
@@ -5927,19 +6004,19 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
                     let programs = crate::settings_transfer::changed_programs(&imported, &current);
                     let dialogs_on = dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
                     if programs.is_empty() && !dialogs_on {
-                        crate::settings_transfer::apply_import(text, dialogs, true, cx);
+                        crate::settings_transfer::apply_import(text, dialogs, true, Some(origin), cx);
                         return;
                     }
-                    let Some(window) = cx.active_window() else { return };
                     let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
                     if dialogs_on {
                         what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
                     }
                     let message = format!("{}\n\n• {}", t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:"), what.join("\n• "));
-                    let asked = window.update(cx, |_, window, cx| {
+                    let ask = |_, window: &mut Window, cx: &mut App| {
+                        window.activate_window();
                         crate::prompt::pick_rich(
                             t!("Ayarları içe aktar"),
-                            message,
+                            message.clone(),
                             None,
                             vec![
                                 (t!("Bunları da al").into(), crate::prompt::Kind::Normal),
@@ -5949,15 +6026,19 @@ fn pick_into(_window: &mut Window, cx: &mut App, title: &str, target: PickTarget
                             window,
                             cx,
                         )
+                    };
+                    let asked = origin.update(cx, ask).ok().map(|rx| (origin, rx)).or_else(|| {
+                        let window = cx.active_window()?;
+                        window.update(cx, ask).ok().map(|rx| (window, rx))
                     });
-                    if let Ok(rx) = asked {
+                    if let Some((window, rx)) = asked {
                         cx.spawn(async move |cx| {
                             let take = match rx.await {
                                 Ok(0) => true,
                                 Ok(1) => false,
                                 _ => return,
                             };
-                            cx.update(|cx| crate::settings_transfer::apply_import(text, dialogs, take, cx));
+                            cx.update(|cx| crate::settings_transfer::apply_import(text, dialogs, take, Some(window), cx));
                         })
                         .detach();
                     }

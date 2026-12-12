@@ -297,21 +297,36 @@ pub fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// `name`, `name (2)`, … (the caller passes the name in the UI language) — returns the created path.
 pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    let p = unique_name(dir, name, "");
-    match std::fs::create_dir(&p) {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => new_item_by_shell(&p, true)?,
-        r => r?,
-    }
-    Ok(p)
+    new_item(dir, name, true, false).map(|(path, _)| path)
 }
 
 pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    let p = unique_name(dir, name, ".txt");
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => new_item_by_shell(&p, false)?,
-        r => drop(r?),
-    }
-    Ok(p)
+    new_item(dir, name, false, false).map(|(path, _)| path)
+}
+
+pub fn new_desktop_item(dir: &Path, name: &str, folder: bool) -> anyhow::Result<(PathBuf, Option<crate::desktop::items::CreatedItem>)> {
+    new_item(dir, name, folder, true)
+}
+
+fn new_item(dir: &Path, name: &str, folder: bool, track_identity: bool) -> anyhow::Result<(PathBuf, Option<crate::desktop::items::CreatedItem>)> {
+    use crate::desktop::items::CreatedItem;
+    let p = unique_name(dir, name, if folder { "" } else { ".txt" });
+    let created = if folder {
+        // CreateDirectoryW returns no handle. Open the new directory immediately, on the same thread.
+        std::fs::create_dir(&p).map(|()| track_identity.then(|| CreatedItem::capture(p.clone())).flatten())
+    } else {
+        std::fs::OpenOptions::new().write(true).create_new(true).open(&p)
+            .map(|file| track_identity.then(|| CreatedItem::from_handle(p.clone(), file)).flatten())
+    };
+    let created = match created {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            // The elevation fallback returns a path only. Leave its rename to the user.
+            new_item_by_shell(&p, folder)?;
+            None
+        }
+        result => result?,
+    };
+    Ok((p, created))
 }
 
 /// Makes the folder or empty file `p` with the shell's engine: for a folder only administrators may write to (`Program Files`,
