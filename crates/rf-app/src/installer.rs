@@ -123,7 +123,7 @@ fn before_uninstall() {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
-    /// A newer fork release can be downloaded from GitHub for a portable or development copy.
+    /// A newer public release is known, but there is no verified package to offer in the app.
     ManualUpdate(String),
     /// The Microsoft Store edition (an MSIX package): the Store updates it, Velopack never looks. Nothing waiting there, or the
     /// Store could not be asked.
@@ -151,9 +151,26 @@ pub fn upstream_state() -> State {
     UPSTREAM_STATE.lock().unwrap().clone()
 }
 
+#[cfg(test)]
+#[test]
+fn release_lookup_requires_a_matching_published_version() {
+    let stable = serde_json::json!({"draft":false,"prerelease":false,"tag_name":"v1.2.0.1"});
+    let beta = serde_json::json!({"draft":false,"prerelease":true,"tag_name":"v1.2.1.1-beta.1"});
+    let draft = serde_json::json!({"draft":true,"prerelease":false,"tag_name":"v1.3.0.1"});
+    let releases = [draft, beta, stable];
+    assert_eq!(release_status(&releases, "1.1.5.3", false), State::ManualUpdate("1.2.0.1".into()));
+    assert_eq!(release_status(&releases, "1.2.0.1", false), State::UpToDate);
+    assert_eq!(release_status(&releases, "1.2.0.1", true), State::ManualUpdate("1.2.1.1-beta.1".into()));
+    assert!(matches!(release_status(&releases[..2], "1.2.0.1", false), State::Failed(_)));
+    assert!(matches!(release_status(&[], "1.2.0.1", false), State::Failed(_)));
+}
+
 fn check_release_page(repo: &str, current: &str) -> State {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
-    let api = repo.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
+    let betas = allows_betas();
+    // The stable endpoint also works when a proxy times out on the paginated list.
+    let endpoint = if betas { "/releases?per_page=15" } else { "/releases/latest" };
+    let api = repo.replace("https://github.com/", "https://api.github.com/repos/") + endpoint;
     let body = match agent.get(api)
         .header("User-Agent", "ZH-RustyFiles")
         .header("Accept", "application/vnd.github+json")
@@ -162,22 +179,29 @@ fn check_release_page(repo: &str, current: &str) -> State {
         Ok(body) => body,
         Err(error) => return State::Failed(error.to_string()),
     };
-    let releases: Vec<serde_json::Value> = match serde_json::from_str(&body) {
+    let releases: serde_json::Value = match serde_json::from_str(&body) {
         Ok(releases) => releases,
         Err(error) => return State::Failed(error.to_string()),
     };
-    let betas = allows_betas();
-    let mut latest = current;
-    for tag in releases.iter()
+    let releases = match &releases {
+        serde_json::Value::Array(list) if betas => list.as_slice(),
+        serde_json::Value::Object(_) if !betas => std::slice::from_ref(&releases),
+        _ => return State::Failed("Invalid GitHub release response".into()),
+    };
+    release_status(releases, current, betas)
+}
+
+fn release_status(releases: &[serde_json::Value], current: &str, betas: bool) -> State {
+    let latest = releases.iter()
         .filter(|release| release["draft"].as_bool() == Some(false) && (betas || release["prerelease"].as_bool() == Some(false)))
         .filter_map(|release| release["tag_name"].as_str())
         .filter(|tag| version_parts(tag).is_some())
-    {
-        if newer_than_waiting(tag, latest) {
-            latest = tag.trim_start_matches('v');
-        }
+        .reduce(|best, tag| if newer_than_waiting(tag, best) { tag } else { best });
+    match latest {
+        Some(tag) if newer_than_waiting(tag, current) => State::ManualUpdate(tag.trim_start_matches('v').to_string()),
+        Some(_) => State::UpToDate,
+        None => State::Failed("No published version found on GitHub".into()),
     }
-    if latest == current { State::UpToDate } else { State::ManualUpdate(latest.to_string()) }
 }
 
 /// The downloaded version, when a release between this one and it is marked important (see [`IMPORTANT_MARK`]).
@@ -354,10 +378,7 @@ pub fn deltas_are_the_smaller_download(deltas: &[u64], full: u64) -> bool {
     !deltas.is_empty() && sum < full
 }
 
-/// How long a check may wait on GitHub before it is called a failure. The update source has no timeout of its own: a connection that
-/// is made and then stalls (a proxy holding the socket, a half-open link) left the card saying "Checking…" until the app was closed
-/// (a user in China, 2026-12-04: `api.github.com` answered its headers and then took over 20 s for the body, and the check never
-/// came back).
+/// Keep a final bound on the package check even if a network operation outlives its own deadline.
 const CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Runs `f` on a thread of its own and gives up after `timeout`: `None` means it did not return in time, and its result is dropped.
@@ -497,19 +518,21 @@ fn check_fork(download: bool, quiet: bool) {
             }
             fetch(&um, *info);
         }
-        Some(Ok(_)) => {
+        Some(Ok(UpdateCheck::NoUpdateAvailable)) => {
             if !keep_waiting("up to date") {
                 set(State::UpToDate)
             }
         }
-        Some(Err(e)) => {
-            if !keep_waiting(&format!("the check failed ({e})")) {
-                set(State::Failed(e.to_string()))
-            }
-        }
-        None => {
-            if !keep_waiting("GitHub did not answer") {
-                set(State::Failed("GitHub did not answer within 20 seconds; check the connection".into()))
+        failed => {
+            let why = match failed {
+                Some(Err(e)) => e.to_string(),
+                None => "GitHub package check did not finish in time".into(),
+                _ => "No usable package in the update feed".into(),
+            };
+            if !keep_waiting(&why) {
+                // Tags can offer a manual download, never an installable package.
+                log::warn!("update: {why}; checking the fork release page");
+                set(check_release_page(FORK_REPO, VERSION));
             }
         }
     }
