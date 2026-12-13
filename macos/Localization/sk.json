@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS toto video sám prehrať nedokáže",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "„%@“ možno sledovať počas sťahovania v IINA alebo VLC, keď je jeden z nich nainštalovaný. Po dokončení sa súbor otvorí ako obvykle.",
 "%lld downloading": "Sťahuje sa: %lld",
-"Not running": "Nebeží"
+"Not running": "Nebeží",
+"%lld folders could not be read": "%lld priečinkov sa nepodarilo prečítať",
+"Status": "Stav",
+"Online-only": "Iba online",
+"Available on this device": "Dostupné v tomto zariadení"
 }

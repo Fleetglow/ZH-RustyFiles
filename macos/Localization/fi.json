@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS ei voi toistaa tätä videota itse",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "”%@” on katsottavissa latauksen aikana IINAlla tai VLC:llä, kun jompikumpi on asennettu. Valmis tiedosto avautuu tavalliseen tapaan.",
 "%lld downloading": "Ladataan: %lld",
-"Not running": "Ei käynnissä"
+"Not running": "Ei käynnissä",
+"%lld folders could not be read": "%lld kansiota ei voitu lukea",
+"Status": "Tila",
+"Online-only": "Vain verkossa",
+"Available on this device": "Saatavilla tällä laitteella"
 }

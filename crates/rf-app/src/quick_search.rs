@@ -1716,6 +1716,9 @@ impl Render for QuickSearch {
                                 .px_4()
                                 .gap_3()
                                 .items_center()
+                                .relative()
+                                // the New Year's frost (seasonal.rs)
+                                .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(12., p.dark)))
                                 .child(Icon::new(L::Search).size(px(20.)).text_color(p.text_secondary))
                                 .child(div().flex_1().text_lg().child(crate::text_menu::input(&self.input).appearance(false))),
                         )

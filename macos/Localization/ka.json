@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS-ს არ შეუძლია ამ ვიდეოს თავად დაკვრა",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "„%@“-ის ყურება ჩამოტვირთვისას შეიძლება IINA-ით ან VLC-ით, თუ რომელიმე დაყენებულია. დასრულების შემდეგ ფაილი ჩვეულებრივ იხსნება.",
 "%lld downloading": "იტვირთება: %lld",
-"Not running": "არ მუშაობს"
+"Not running": "არ მუშაობს",
+"%lld folders could not be read": "%lld საქაღალდის წაკითხვა ვერ მოხერხდა",
+"Status": "სტატუსი",
+"Online-only": "მხოლოდ ონლაინ",
+"Available on this device": "ხელმისაწვდომია ამ მოწყობილობაზე"
 }

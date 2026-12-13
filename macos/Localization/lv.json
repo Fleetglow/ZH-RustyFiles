@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS pats nevar atskaņot šo video",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "“%@” var skatīties lejupielādes laikā ar IINA vai VLC, ja kāds no tiem ir instalēts. Kad lejupielāde beigusies, fails atveras kā parasti.",
 "%lld downloading": "Lejupielādē: %lld",
-"Not running": "Nedarbojas"
+"Not running": "Nedarbojas",
+"%lld folders could not be read": "%lld mapes nevarēja nolasīt",
+"Status": "Statuss",
+"Online-only": "Tikai tiešsaistē",
+"Available on this device": "Pieejams šajā ierīcē"
 }

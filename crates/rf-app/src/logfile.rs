@@ -15,6 +15,35 @@ pub fn path() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join(NAME))
 }
 
+/// The file whose first line is the log filter when `RUST_LOG` is not set (`rf_app::dock=debug` and the like). WHY A FILE: the shell
+/// host is started by the guard, which passes no `RUST_LOG` of ours, so a detailed log of the Windows shell needed a sign-out with the
+/// variable set system-wide. `rustyfiles --shell-restart --log=<filter>` writes it and restarts the host; `--log=off` removes it.
+const FILTER_FILE: &str = "log-filter.txt";
+
+/// The filter from [`FILTER_FILE`]: its first line that is not empty and not a `#` comment, at most 500 characters.
+pub fn filter_override() -> Option<String> {
+    let text = std::fs::read_to_string(crate::settings::app_dir()?.join(FILTER_FILE)).ok()?;
+    filter_from(&text)
+}
+
+fn filter_from(text: &str) -> Option<String> {
+    text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).filter(|l| l.len() <= 500).map(str::to_string)
+}
+
+/// Writes the filter (`off` or an empty one removes the file).
+pub fn set_filter_override(filter: &str) -> std::io::Result<()> {
+    let dir = crate::settings::app_dir().ok_or_else(|| std::io::Error::other("no settings folder"))?;
+    let file = dir.join(FILTER_FILE);
+    let filter = filter.trim();
+    if filter.is_empty() || filter == "off" {
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    std::fs::write(file, format!("{filter}\n"))
+}
+
 /// Writes to stderr and to the log file. Lines are appended whole, so several rustyfiles
 /// processes can share the file.
 pub struct Tee {
@@ -84,6 +113,14 @@ impl Write for Tee {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_filter_file_gives_its_first_real_line() {
+        assert_eq!(filter_from("# a comment\n\n  warn,rf_app::dock=debug  \nignored\n").as_deref(), Some("warn,rf_app::dock=debug"));
+        assert_eq!(filter_from(""), None);
+        assert_eq!(filter_from("# only a comment\n"), None);
+        assert_eq!(filter_from(&"x".repeat(501)), None, "a runaway file is not a filter");
+    }
 
     /// A full log is put aside as `.old` and a new one starts; lines are never lost in between.
     #[test]

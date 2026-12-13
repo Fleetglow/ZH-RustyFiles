@@ -4724,6 +4724,8 @@ impl Workspace {
             .border_1()
             .border_color(if focused { p.accent } else { p.border })
             .relative()
+            // the New Year's frost (seasonal.rs)
+            .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(if explorer_look { f32::from(theme::RADIUS) } else { 18. }, p.dark)))
             .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 if this.search_mode && ev.keystroke.key == "escape" {
                     this.exit_search(window, cx);

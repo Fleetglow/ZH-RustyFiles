@@ -454,7 +454,7 @@ impl Render for LeftIsland {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .child(start_button::logo(frames, k, scale_factor, pal.mix))
+            .child(start_button::logo(frames, k, scale_factor, pal.mix, crate::seasonal::on(cx)))
             .child(canvas(|_, _, _| (), move |bounds, _, window, _| pointer_probe(me, bounds, window)).absolute().size_full())
             .on_mouse_down(MouseButton::Left, cx.listener(|me, _, _, cx| me.logo_press(cx)))
             // a right click: the button's own menu of system tools, in the Start panel (as Windows' Start button has one; ours only
@@ -496,6 +496,9 @@ impl Render for LeftIsland {
             .when(button, |d| d.justify_center())
             .rounded_full()
             .bg(pal.field_fill().hsla())
+            .relative()
+            // the New Year's frost (seasonal.rs)
+            .when(crate::seasonal::on(cx), |d| d.child(crate::seasonal::frost(if button { plan::SEARCH_BUTTON } else { plan::SEARCH_H } * k / 2.0, pal.mix < 0.5)))
             // (away: the panel's field stands in its place, same size, same look, with the keyboard; this one keeps its room, so the
             // weather does not move, and takes the press for the panel's field, which lies under this window: the text cursor over it,
             // and a press gives the keyboard to the panel's field and does not close the panel)
@@ -615,7 +618,10 @@ impl Render for LeftIsland {
                 row
             });
 
+        // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
+        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
+            .children(snow)
             // a right click on the glass between and around the controls (or Shift+Right-click anywhere on the island): dock menu
             // (the controls are told from the glass by their boxes, `empty.rs::left_controls`, which mirror the row below: padding,
             // logo, gap, field; change one, change both)

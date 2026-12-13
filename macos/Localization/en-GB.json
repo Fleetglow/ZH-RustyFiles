@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS can’t play this video itself",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.",
 "%lld downloading": "%lld downloading",
-"Not running": "Not running"
+"Not running": "Not running",
+"%lld folders could not be read": "%lld folders could not be read",
+"Status": "Status",
+"Online-only": "Online-only",
+"Available on this device": "Available on this device"
 }

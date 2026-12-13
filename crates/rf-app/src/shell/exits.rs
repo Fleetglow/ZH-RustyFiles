@@ -38,6 +38,8 @@ pub enum Exit {
     AnotherHost,
     /// `stop` arrived on the pipe.
     StopMessage,
+    /// `restart` arrived on the pipe (`rustyfiles --shell-restart`): the host ends to be started again at once.
+    RestartMessage,
     /// The settings file says the Dock's switch is off, and it was on while this host ran (`dock::host::switch_stops`).
     SwitchOff,
     /// The session is ending.
@@ -55,13 +57,14 @@ pub enum Exit {
 }
 
 impl Exit {
-    pub const ALL: [Exit; 9] =
-        [Exit::AnotherHost, Exit::StopMessage, Exit::SwitchOff, Exit::SessionEnding, Exit::NoMonitor, Exit::NoIsland, Exit::IslandsClosed, Exit::Panic, Exit::RunReturned];
+    pub const ALL: [Exit; 10] =
+        [Exit::AnotherHost, Exit::StopMessage, Exit::RestartMessage, Exit::SwitchOff, Exit::SessionEnding, Exit::NoMonitor, Exit::NoIsland, Exit::IslandsClosed, Exit::Panic, Exit::RunReturned];
 
     pub fn describe(self) -> &'static str {
         match self {
             Exit::AnotherHost => "another host of this group answered its greeting, so this one leaves to it",
             Exit::StopMessage => "a stop message arrived on the host's pipe",
+            Exit::RestartMessage => "a restart message arrived on the host's pipe, so it ends to start again",
             Exit::SwitchOff => "the Dock's switch is off in the settings file",
             Exit::SessionEnding => "the session is ending",
             Exit::NoMonitor => "this session has no monitor to put the dock on",

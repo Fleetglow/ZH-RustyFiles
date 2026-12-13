@@ -8162,12 +8162,6 @@
   "en": "Clicking the clock in the dock opens rustyfiles' own panel instead of Windows' calendar: the month, a grid of days without week numbers, the time with seconds. When off, Windows' notification centre and calendar open."
  },
  {
-  "id": "ab0406ce",
-  "key": "Dock'taki zile tıklayınca Windows'un bildirim merkezi yerine rustyfiles'ın paneli açılır: diğer uygulamaların bildirimleri uygulamaya göre gruplanır, zilde bildirim varken küçük bir nokta görünür. Kapalıyken Windows'un bildirim merkezi açılır.",
-  "tr": "Dock'taki zile tıklayınca Windows'un bildirim merkezi yerine rustyfiles'ın paneli açılır: diğer uygulamaların bildirimleri uygulamaya göre gruplanır, zilde bildirim varken küçük bir nokta görünür. Kapalıyken Windows'un bildirim merkezi açılır.",
-  "en": "Clicking the bell in the dock opens rustyfiles' own panel instead of Windows' notification centre: other apps' notifications grouped by app, and a small dot on the bell while there are notifications. When off, Windows' notification centre opens."
- },
- {
   "id": "1d7d8489",
   "key": "Açık pencere yok",
   "tr": "Açık pencere yok",
@@ -9377,7 +9371,7 @@
   "id": "87967897",
   "key": "Kapalıyken alıntı yalnızca panoya kopyalanır; bildirimdeki Kaydet düğmesi onu elle kaydeder. Açıkken her alıntı ayrıca Ekran alıntısı YYYY-AA-GG SSddss.png adıyla kaydedilir. Ekran alıntısı Explorer çalışmıyorken Win+Shift+S ile (Windows tuşu anahtarı açıkken), Dock'un denetim merkezindeki düğmeyle ya da rustyfiles.exe --snip ile başlar.",
   "tr": "Kapalıyken alıntı yalnızca panoya kopyalanır; bildirimdeki Kaydet düğmesi onu elle kaydeder. Açıkken her alıntı ayrıca Ekran alıntısı YYYY-AA-GG SSddss.png adıyla kaydedilir. Ekran alıntısı Explorer çalışmıyorken Win+Shift+S ile (Windows tuşu anahtarı açıkken), Dock'un denetim merkezindeki düğmeyle ya da rustyfiles.exe --snip ile başlar.",
-  "en": "When off, a snip is only copied to the clipboard; the Save button in the notice saves it by hand. When on, every snip is also saved as Ekran alıntısı YYYY-AA-GG SSddss.png (screen snip, year-month-day hour-minute-second). The snip starts with Win+Shift+S while Explorer is not running (with the Windows key switch on), with the button in the dock's control centre, or with rustyfiles.exe --snip."
+  "en": "When off, a snip is only copied to the clipboard; the Save button in the notice saves it by hand. When on, every snip is also saved as Screen snip YYYY-MM-DD HHmmss.png. The snip starts with Win+Shift+S while Explorer is not running (with the Windows key switch on), with the button in the dock's control centre, or with rustyfiles.exe --snip."
  },
  {
   "id": "3ef71575",
@@ -13447,18 +13441,6 @@
   "en": "Windows could not tell this right now."
  },
  {
-  "id": "8269ae1f",
-  "key": "Geri Dönüşüm Kutusu ve İndirilenler'i gizle",
-  "tr": "Geri Dönüşüm Kutusu ve İndirilenler'i gizle",
-  "en": "Hide the Recycle Bin and Downloads"
- },
- {
-  "id": "080ceea7",
-  "key": "Orta adanın sonundaki Geri Dönüşüm Kutusu ve İndirilenler simgeleri gösterilmez.",
-  "tr": "Orta adanın sonundaki Geri Dönüşüm Kutusu ve İndirilenler simgeleri gösterilmez.",
-  "en": "The Recycle Bin and Downloads icons at the end of the middle island are not shown."
- },
- {
   "id": "76c2c559",
   "key": "Sabitlenenlerle çalışanlar arasında ayırıcı",
   "tr": "Sabitlenenlerle çalışanlar arasında ayırıcı",
@@ -17035,12 +17017,6 @@
   "en": "Keep running in the background"
  },
  {
-  "id": "fd174a85",
-  "key": "Pencere kapanınca da hazır bekler; yeni pencere anında açılır",
-  "tr": "Pencere kapanınca da hazır bekler; yeni pencere anında açılır",
-  "en": "Stays ready after the window closes; a new window opens at once"
- },
- {
   "id": "ed146d80",
   "key": "Windows ile başlat",
   "tr": "Windows ile başlat",
@@ -17366,19 +17342,6 @@
   "tr": "Birleşik cam çubuk",
   "en": "Merged glass bar",
   "note": "A Dock backdrop style: the islands join into one glass bar."
- },
- {
-  "id": "3b7db618",
-  "key": "Her zaman tek çubuk",
-  "tr": "Her zaman tek çubuk",
-  "en": "Always one bar",
-  "note": "A Dock backdrop style: always shown as one bar."
- },
- {
-  "id": "8bb727d9",
-  "key": "Bir arka plan biçimi seçiliyken büyütülmüş pencere olmasa bile dock'un arkasında tam genişlikte çubuk hep kalır (tam ekranda ve otomatik gizlenince yine gizlenir).",
-  "tr": "Bir arka plan biçimi seçiliyken büyütülmüş pencere olmasa bile dock'un arkasında tam genişlikte çubuk hep kalır (tam ekranda ve otomatik gizlenince yine gizlenir).",
-  "en": "When a backdrop style is chosen, keeps the full-width bar behind the dock even without a maximized window (still hides in full screen and when auto-hidden)."
  },
  {
   "id": "2866f2b3",
@@ -18685,5 +18648,275 @@
   "key": "1 dosya aramadan sonra değişti, ona dokunulmadı.",
   "tr": "1 dosya aramadan sonra değişti, ona dokunulmadı.",
   "en": "1 file changed since the search and was left alone."
+ },
+ {
+  "id": "237c6a60",
+  "key": "Yılbaşı süsleri",
+  "tr": "Yılbaşı süsleri",
+  "en": "New Year's decorations"
+ },
+ {
+  "id": "877da937",
+  "key": "10 Aralık ile 7 Ocak arasında Dock'un adalarının üstünde kar, arama kutularında buz olur. Hareket etmez, ek bir yük getirmez.",
+  "tr": "10 Aralık ile 7 Ocak arasında Dock'un adalarının üstünde kar, arama kutularında buz olur. Hareket etmez, ek bir yük getirmez.",
+  "en": "From 10 December to 7 January, snow rests on the Dock's islands and ice on the search fields. Nothing moves, so it costs nothing."
+ },
+ {
+  "id": "d2ed7745",
+  "key": "Şu an süslerin dönemi değil; bir sonraki dönem bir güncellemeyle gelir.",
+  "tr": "Şu an süslerin dönemi değil; bir sonraki dönem bir güncellemeyle gelir.",
+  "en": "It isn't a season for decorations now; the next one comes with an update."
+ },
+ {
+  "id": "a2a95a54",
+  "key": "Sezonsal",
+  "tr": "Sezonsal",
+  "en": "Seasonal"
+ },
+ {
+  "id": "b0d8f967",
+  "key": "Yılbaşı süsleri açık",
+  "tr": "Yılbaşı süsleri açık",
+  "en": "New Year's decorations are on"
+ },
+ {
+  "id": "a52c0f25",
+  "key": "Dock'un adalarında kar, arama kutularında buz var. İstersen Ayarlar › Genel › Sezonsal'dan kapatabilirsin.",
+  "tr": "Dock'un adalarında kar, arama kutularında buz var. İstersen Ayarlar › Genel › Sezonsal'dan kapatabilirsin.",
+  "en": "Snow on the Dock's islands, ice on the search fields. You can turn them off in Settings › General › Seasonal."
+ },
+ {
+  "id": "87627701",
+  "key": "Süsleri kapat",
+  "tr": "Süsleri kapat",
+  "en": "Turn off"
+ },
+ {
+  "id": "47619b06",
+  "key": "Yılbaşı gibi dönemlerin süsleri",
+  "tr": "Yılbaşı gibi dönemlerin süsleri",
+  "en": "Decorations for seasons like the New Year"
+ },
+ {
+  "id": "8cbd4f58",
+  "key": "Uygulamalar solda",
+  "tr": "Uygulamalar solda",
+  "en": "Apps on the left"
+ },
+ {
+  "id": "8892f36e",
+  "key": "Alttaki Dock'ta uygulamalar ekranın ortası yerine Başlat ve aramanın hemen yanında durur, Windows 10'daki gibi. Dock sağ kenardayken etkisi yoktur.",
+  "tr": "Alttaki Dock'ta uygulamalar ekranın ortası yerine Başlat ve aramanın hemen yanında durur, Windows 10'daki gibi. Dock sağ kenardayken etkisi yoktur.",
+  "en": "On a Dock at the bottom, the apps sit right next to Start and search instead of in the middle of the screen, as on Windows 10. No effect while the Dock is on the right edge."
+ },
+ {
+  "id": "42880cd1",
+  "key": "Dosya ve klasör sonuç sınırı",
+  "tr": "Dosya ve klasör sonuç sınırı",
+  "en": "File and folder result limit"
+ },
+ {
+  "id": "896c0106",
+  "key": "Dock tarzı",
+  "tr": "Dock tarzı",
+  "en": "Dock style"
+ },
+ {
+  "id": "99b9acdb",
+  "key": "Ayrı adalar",
+  "tr": "Ayrı adalar",
+  "en": "Separate islands"
+ },
+ {
+  "id": "f4bafafc",
+  "key": "Tek çubuk",
+  "tr": "Tek çubuk",
+  "en": "One bar"
+ },
+ {
+  "id": "fefe7739",
+  "key": "Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir; çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. \"Pencereler dock'un altına girmesin\" açıkken çalışır; tam ekranda ve otomatik gizlenince yine gizlenir.",
+  "tr": "Tek çubukta üç ada, ekranın tüm genişliğinde tek bir çubukta birleşir; çubuğun görünüşü \"Büyütülmüş pencerede dock arka planı\" seçiminden gelir. \"Pencereler dock'un altına girmesin\" açıkken çalışır; tam ekranda ve otomatik gizlenince yine gizlenir.",
+  "en": "With One bar, the three islands join into one bar across the whole screen; how the bar looks comes from \"Dock backdrop when maximized\". It works while \"Keep windows from going under the dock\" is on, and still hides in full screen and when auto-hidden."
+ },
+ {
+  "id": "b4e92107",
+  "key": "Dock'taki zile tıklayınca Windows'un bildirim merkezi yerine rustyfiles'ın paneli açılır: diğer uygulamaların bildirimleri uygulamaya göre gruplanır, zilde bildirim varken vurgu renginde bir rozet ve bildirim sayısı görünür. Kapalıyken Windows'un bildirim merkezi açılır.",
+  "tr": "Dock'taki zile tıklayınca Windows'un bildirim merkezi yerine rustyfiles'ın paneli açılır: diğer uygulamaların bildirimleri uygulamaya göre gruplanır, zilde bildirim varken vurgu renginde bir rozet ve bildirim sayısı görünür. Kapalıyken Windows'un bildirim merkezi açılır.",
+  "en": "Clicking the bell in the dock opens rustyfiles' own panel instead of Windows' notification centre: other apps' notifications grouped by app, and an accent-coloured badge with the number of notifications on the bell while there are any. When off, Windows' notification centre opens."
+ },
+ {
+  "id": "e1e2a35f",
+  "key": "Küçültülen pencereler görev çubuğuna doğru uçsun",
+  "tr": "Küçültülen pencereler görev çubuğuna doğru uçsun",
+  "en": "Minimized windows fly toward the taskbar"
+ },
+ {
+  "id": "7f13b059",
+  "key": "Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.",
+  "tr": "Açıkken Windows küçültme ve geri getirme hareketini yine yapar: pencere, gizli görev çubuğundaki düğmesinin yerine doğru uçar. Kapalıyken bu hareket yapılmaz, çünkü varacağı yer ekranda görünmez.",
+  "en": "When on, Windows keeps its minimize and restore motion: a window flies toward where its button is on the hidden taskbar. When off, the motion is left out, because the place it goes to is not on screen."
+ },
+ {
+  "id": "6a4c0b60",
+  "key": "Geri Dönüşüm Kutusu'nu gizle",
+  "tr": "Geri Dönüşüm Kutusu'nu gizle",
+  "en": "Hide the Recycle Bin"
+ },
+ {
+  "id": "ee983462",
+  "key": "Orta adanın sonundaki Geri Dönüşüm Kutusu simgesi gösterilmez.",
+  "tr": "Orta adanın sonundaki Geri Dönüşüm Kutusu simgesi gösterilmez.",
+  "en": "The Recycle Bin icon at the end of the middle island is not shown."
+ },
+ {
+  "id": "5d0d3f5c",
+  "key": "İndirilenler'i gizle",
+  "tr": "İndirilenler'i gizle",
+  "en": "Hide Downloads"
+ },
+ {
+  "id": "5ad68e24",
+  "key": "Orta adanın sonundaki İndirilenler simgesi gösterilmez.",
+  "tr": "Orta adanın sonundaki İndirilenler simgesi gösterilmez.",
+  "en": "The Downloads icon at the end of the middle island is not shown."
+ },
+ {
+  "id": "01263b69",
+  "key": "Güvensiz arşiv girdisi (bağlantı): {name}",
+  "tr": "Güvensiz arşiv girdisi (bağlantı): {name}",
+  "en": "Unsafe archive entry (link): {name}"
+ },
+ {
+  "id": "8076189b",
+  "key": "Pencere kapanınca da hazır bekler; klasörler birkaç kat hızlı açılır",
+  "tr": "Pencere kapanınca da hazır bekler; klasörler birkaç kat hızlı açılır",
+  "en": "Stays ready after the window closes; folders open several times faster"
+ },
+ {
+  "id": "0a13de86",
+  "key": "rustyfiles, arka planda",
+  "tr": "rustyfiles, arka planda",
+  "en": "rustyfiles, in the background"
+ },
+ {
+  "id": "7ddca1b2",
+  "key": "arka planda",
+  "tr": "arka planda",
+  "en": "in the background"
+ },
+ {
+  "id": "40788551",
+  "key": "Arka planda çalışma sizde kapalı, bu yüzden rustyfiles'ınız klasörleri bu testteki \"rustyfiles, arka planda\" satırından yavaş açıyor. Açarsanız o hızda açar.",
+  "tr": "Arka planda çalışma sizde kapalı, bu yüzden rustyfiles'ınız klasörleri bu testteki \"rustyfiles, arka planda\" satırından yavaş açıyor. Açarsanız o hızda açar.",
+  "en": "Running in the background is off for you, so your rustyfiles opens folders slower than the \"rustyfiles, in the background\" row of this test. Turn it on and it opens them at that speed."
+ },
+ {
+  "id": "37d5e64a",
+  "key": "Arka planda çalışma kapalı, bu yüzden rustyfiles her pencerede sıfırdan başlıyor. Açarsanız klasörler birkaç kat hızlı açılır.",
+  "tr": "Arka planda çalışma kapalı, bu yüzden rustyfiles her pencerede sıfırdan başlıyor. Açarsanız klasörler birkaç kat hızlı açılır.",
+  "en": "Running in the background is off, so rustyfiles starts from scratch for every window. Turn it on and folders open several times faster."
+ },
+ {
+  "id": "4869d47a",
+  "key": "SFTP server is waiting for an answer",
+  "tr": "SFTP server is waiting for an answer",
+  "en": "SFTP server is waiting for an answer"
+ },
+ {
+  "id": "ad49d1f1",
+  "key": "This SFTP folder can only be browsed",
+  "tr": "This SFTP folder can only be browsed",
+  "en": "This SFTP folder can only be browsed"
+ },
+ {
+  "id": "674b5b77",
+  "key": "Properties are not shown for items on an SFTP server yet.",
+  "tr": "Properties are not shown for items on an SFTP server yet.",
+  "en": "Properties are not shown for items on an SFTP server yet."
+ },
+ {
+  "id": "640041bb",
+  "key": "Opening, copying and changing files on an SFTP server come in a later version.",
+  "tr": "Opening, copying and changing files on an SFTP server come in a later version.",
+  "en": "Opening, copying and changing files on an SFTP server come in a later version."
+ },
+ {
+  "id": "4ab5abe4",
+  "key": "rustyfiles has not connected to {server} before and cannot tell that it is the server it claims to be. Its key:",
+  "tr": "rustyfiles has not connected to {server} before and cannot tell that it is the server it claims to be. Its key:",
+  "en": "rustyfiles has not connected to {server} before and cannot tell that it is the server it claims to be. Its key:"
+ },
+ {
+  "id": "c6287eb4",
+  "key": "Trust it only if this is the server's fingerprint. Trusted, it is added to known_hosts, as ssh does.",
+  "tr": "Trust it only if this is the server's fingerprint. Trusted, it is added to known_hosts, as ssh does.",
+  "en": "Trust it only if this is the server's fingerprint. Trusted, it is added to known_hosts, as ssh does."
+ },
+ {
+  "id": "cf52044f",
+  "key": "Trust this server?",
+  "tr": "Trust this server?",
+  "en": "Trust this server?"
+ },
+ {
+  "id": "3e99741d",
+  "key": "The password was not accepted. Try again.",
+  "tr": "The password was not accepted. Try again.",
+  "en": "The password was not accepted. Try again."
+ },
+ {
+  "id": "e745a2ce",
+  "key": "None of your SSH keys was accepted. The password is used for this connection only and is not saved.",
+  "tr": "None of your SSH keys was accepted. The password is used for this connection only and is not saved.",
+  "en": "None of your SSH keys was accepted. The password is used for this connection only and is not saved."
+ },
+ {
+  "id": "0ca4e0b5",
+  "key": "the server's key is no longer known",
+  "tr": "the server's key is no longer known",
+  "en": "the server's key is no longer known"
+ },
+ {
+  "id": "863ff7bd",
+  "key": "The key of {host} differs from the one in known_hosts; not connected",
+  "tr": "The key of {host} differs from the one in known_hosts; not connected",
+  "en": "The key of {host} differs from the one in known_hosts; not connected"
+ },
+ {
+  "id": "203b01de",
+  "key": "{host} accepts only SSH keys, and none of yours was accepted",
+  "tr": "{host} accepts only SSH keys, and none of yours was accepted",
+  "en": "{host} accepts only SSH keys, and none of yours was accepted"
+ },
+ {
+  "id": "d8b36b83",
+  "key": "{host} accepts only SSH keys, and none was found in the SSH agent or in .ssh",
+  "tr": "{host} accepts only SSH keys, and none was found in the SSH agent or in .ssh",
+  "en": "{host} accepts only SSH keys, and none was found in the SSH agent or in .ssh"
+ },
+ {
+  "id": "e2174356",
+  "key": "No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved.",
+  "tr": "No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved.",
+  "en": "No SSH key was found in the SSH agent or in .ssh. The password is used for this connection only and is not saved."
+ },
+ {
+  "id": "e6088c7e",
+  "key": "Sign-in cancelled. Refresh to try again.",
+  "tr": "Sign-in cancelled. Refresh to try again.",
+  "en": "Sign-in cancelled. Refresh to try again."
+ },
+ {
+  "id": "6a05fd10",
+  "key": "SFTP connection",
+  "tr": "SFTP connection",
+  "en": "SFTP connection"
+ },
+ {
+  "id": "968b3e91",
+  "key": "invalid SFTP address",
+  "tr": "invalid SFTP address",
+  "en": "invalid SFTP address"
  }
 ]

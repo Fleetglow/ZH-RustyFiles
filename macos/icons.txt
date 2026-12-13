@@ -150,3 +150,4 @@ message-square
 circle-play
 file-down
 magnet
+circle-check

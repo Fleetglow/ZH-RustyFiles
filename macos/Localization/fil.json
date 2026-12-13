@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "Hindi kayang i-play ng macOS ang video na ito nang mag-isa",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "Mapapanood ang “%@” habang dina-download gamit ang IINA o VLC, kapag naka-install ang isa sa mga ito. Bubukas ang file gaya ng dati kapag tapos na.",
 "%lld downloading": "%lld dina-download",
-"Not running": "Hindi tumatakbo"
+"Not running": "Hindi tumatakbo",
+"%lld folders could not be read": "%lld na folder ang hindi nabasa",
+"Status": "Katayuan",
+"Online-only": "Online lang",
+"Available on this device": "Available sa device na ito"
 }

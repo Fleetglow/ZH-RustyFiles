@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS இந்த வீடியோவைத் தானாக இயக்க முடியாது",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "IINA அல்லது VLC நிறுவப்பட்டிருந்தால், “%@” பதிவிறங்கும்போதே அதைப் பார்க்கலாம். முடிந்ததும் கோப்பு வழக்கம்போல் திறக்கும்.",
 "%lld downloading": "%lld பதிவிறங்குகிறது",
-"Not running": "இயங்கவில்லை"
+"Not running": "இயங்கவில்லை",
+"%lld folders could not be read": "%lld கோப்புறைகளைப் படிக்க இயலவில்லை",
+"Status": "நிலை",
+"Online-only": "ஆன்லைனில் மட்டும்",
+"Available on this device": "இந்தச் சாதனத்தில் கிடைக்கிறது"
 }

@@ -460,6 +460,18 @@ pub fn foreground() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
 
+/// Puts `hwnd` right behind `behind` in the z-order (nothing else changes: not its place, size or activation). `behind` 0 or gone:
+/// nothing is done.
+pub fn place_behind(hwnd: isize, behind: isize) {
+    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos};
+    if behind == 0 || !exists(behind) {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowPos(HWND(hwnd as *mut _), Some(HWND(behind as *mut _)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+
 /// Makes a popup window click-through (`WS_EX_TRANSPARENT`) so mouse events pass through to the window underneath.
 pub fn set_click_through(hwnd: isize) {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, WS_EX_TRANSPARENT};

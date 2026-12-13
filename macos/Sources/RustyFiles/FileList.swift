@@ -157,6 +157,9 @@ enum ListColumn: String, CaseIterable {
     case name, modified, created, type, size, tags, git
     /// Where each item is: only in listings gathered from many folders (a search, a tag).
     case folder
+    /// Online-only or on this device: only in a cloud folder (Google Drive, iCloud Drive and the
+    /// other File Providers), as the Windows app's Status column in a sync folder (issue 1719).
+    case status
     /// More columns (Windows' "More columns…", prop_chooser.rs): the file's own properties,
     /// read from Spotlight.
     case dimensions, duration, artist, album, title, camera
@@ -177,6 +180,7 @@ enum ListColumn: String, CaseIterable {
         case .tags: String(localized: "Tags")
         case .git: String(localized: "Git status")
         case .folder: String(localized: "Folder")
+        case .status: String(localized: "Status")
         case .dimensions: String(localized: "Dimensions")
         case .duration: String(localized: "Length")
         case .artist: String(localized: "Artist")
@@ -194,6 +198,7 @@ enum ListColumn: String, CaseIterable {
         case .tags: 120
         case .git: 100
         case .folder: 240
+        case .status: 190
         case .dimensions: 110
         case .duration: 80
         case .artist, .album, .title, .camera: 140
@@ -201,11 +206,11 @@ enum ListColumn: String, CaseIterable {
     }
 
     /// Tags, Git status and the properties are shown, not sorted by.
-    var sortable: Bool { self != .tags && self != .git && self != .folder && !isProperty }
+    var sortable: Bool { self != .tags && self != .git && self != .folder && self != .status && !isProperty }
 
     var sort: SortColumn {
         switch self {
-        case .name, .tags, .git, .folder, .dimensions, .duration, .artist, .album, .title, .camera: .name
+        case .name, .tags, .git, .folder, .status, .dimensions, .duration, .artist, .album, .title, .camera: .name
         case .modified: .modified
         case .created: .created
         case .type: .kind
@@ -484,10 +489,18 @@ final class TextCellView: HoverView {
     var topInset: CGFloat = 0 { didSet { needsDisplay = true } }
     var isLink = false { didSet { needsDisplay = true } }
     var onClick: (() -> Void)?
+    /// A 14 px icon before the text (the Status column's cloud or check), in the accent
+    /// colour or a quiet one.
+    var icon: (name: String, accent: Bool)? { didSet { needsDisplay = true } }
 
     override func draw(_ dirtyRect: NSRect) {
         let p = Palette.of(self)
-        let r = NSRect(x: leadPad, y: topInset, width: max(bounds.width - leadPad - trailPad, 0), height: bounds.height - topInset)
+        var r = NSRect(x: leadPad, y: topInset, width: max(bounds.width - leadPad - trailPad, 0), height: bounds.height - topInset)
+        if let icon {
+            Draw.icon(icon.name, in: NSRect(x: r.minX, y: r.minY, width: 14, height: r.height), size: 14, color: icon.accent ? p.accent : p.textTertiary)
+            r.origin.x += 20
+            r.size.width = max(r.width - 20, 0)
+        }
         guard isLink else {
             Draw.text(text, in: r, font: Metrics.textSm, color: p.textSecondary, align: alignRight ? .right : .left)
             return
@@ -687,18 +700,33 @@ final class FileTableView: NSTableView, NSServicesMenuRequestor {
 
     /// Right button on an item: a drag with it asks Move / Copy / Alias on the drop (RightDrag).
     override func rightMouseDown(with event: NSEvent) {
-        let r = row(at: convert(event.locationInWindow, from: nil))
-        guard r >= 0, let list, list.archiveIsNil else { return super.rightMouseDown(with: event) }
+        let p = convert(event.locationInWindow, from: nil)
+        let r = row(at: p)
+        guard r >= 0, !isBesideName(p, row: r), let list, list.archiveIsNil else { return super.rightMouseDown(with: event) }
         if !selectedRowIndexes.contains(r) { selectRowIndexes([r], byExtendingSelection: false) }
         if RightDrag.track(event, in: self, urls: { list.selectedURLs }) { return }
         super.rightMouseDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let r = row(at: convert(event.locationInWindow, from: nil))
+        let p = convert(event.locationInWindow, from: nil)
+        var r = row(at: p)
+        if r >= 0 && isBesideName(p, row: r) { r = -1 }
         if r >= 0 && !selectedRowIndexes.contains(r) { selectRowIndexes([r], byExtendingSelection: false) }
         if r < 0 { deselectAll(nil) }
         return list?.contextMenu()
+    }
+
+    /// A point in the Name column well past the end of the item's name. The Name column takes
+    /// the list's free width, so in a full folder the only empty space left to right-click
+    /// for the folder's own menu (New, Disk usage…) is there, as on Windows (issue 239).
+    private func isBesideName(_ p: NSPoint, row r: Int) -> Bool {
+        let c = column(at: p)
+        guard c >= 0, tableColumns[c].identifier.rawValue == ListColumn.name.rawValue,
+              let cell = view(atColumn: c, row: r, makeIfNecessary: false) as? NameCellView,
+              let text = cell.textField else { return false }
+        let end = text.frame.minX + min(text.attributedStringValue.size().width, text.frame.width)
+        return cell.convert(p, from: self).x > end + 24
     }
 
     // macOS's Services and Quick Actions (the Windows app's "Show more options") work on the

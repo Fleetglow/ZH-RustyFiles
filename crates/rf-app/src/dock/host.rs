@@ -100,6 +100,8 @@ pub struct Prefs {
     pub apps_where: crate::settings::DockAppsWhere,
     /// The pinned apps that are not running in the left island (the middle islands sort their items again).
     pub pins_left: bool,
+    /// The bottom dock's apps beside Start and search instead of in the middle (issue 2004).
+    pub apps_left: bool,
     /// The side islands are as tall as the middle one.
     pub side_tall: bool,
     /// When true, side islands follow `size`; when false, they use `side_size`.
@@ -133,6 +135,7 @@ impl Prefs {
             all_monitors: s.dock_all_monitors,
             apps_where: s.dock_apps_where,
             pins_left: s.dock_pins_left,
+            apps_left: s.dock_apps_left,
             side_tall: s.dock_side_tall,
             side_same: s.dock_side_same,
             side_size: s.dock_side_size,
@@ -182,7 +185,7 @@ pub fn changes(old: &Prefs, new: &Prefs) -> Changes {
         monitors: old.all_monitors != new.all_monitors,
         apps: old.apps_where != new.apps_where || old.pins_left != new.pins_left,
         // (a new corner radius: the islands' windows take new regions and their glass new corners, as when their height changes)
-        side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position,
+        side: old.side_tall != new.side_tall || old.radius != new.radius || old.position != new.position || old.apps_left != new.apps_left,
         side_size: old.side_same != new.side_same || old.side_size != new.side_size,
         status: old.status != new.status || old.position != new.position,
         search: old.search != new.search || old.start_main_only != new.start_main_only || old.position != new.position,
@@ -411,7 +414,7 @@ impl Host {
         let (mon, area) = self.area_of(dock)?;
         let size = fitted_factor(self.prefs.size, &mon, self.prefs.position);
         let side_size = fitted_side_factor(&self.prefs, &mon);
-        Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.position))
+        Some(geo_for(&mon, area, dock.widths, size, side_size, self.prefs.side_tall, self.prefs.apps_left, self.prefs.position))
     }
 
     /// The scale and the size factor a dock is drawn at.
@@ -457,11 +460,12 @@ impl Host {
 /// to be given the monitor's scale: the one place the size enters.
 /// `side_size`: the independent size factor for the left and right islands (equal to `size` when `dock_side_same` is on).
 /// `side_tall`: the side islands are as tall as the middle one (the setting); the layout then gives them at least that height at rest.
-fn geo_for(mon: &MonitorInfo, area: Rect, widths: Widths, size: f32, side_size: f32, side_tall: bool, edge: DockEdge) -> Geo {
+/// `apps_left`: the middle island beside the left one (the bottom edge only, issue 2004).
+fn geo_for(mon: &MonitorInfo, area: Rect, widths: Widths, size: f32, side_size: f32, side_tall: bool, apps_left: bool, edge: DockEdge) -> Geo {
     let scale = mon.scale();
     let unit = rf_win::dock::size::unit(scale, size);
     let side_unit = rf_win::dock::size::unit(scale, side_size);
-    let islands = layout::islands_sized_on_edge(area, unit, side_unit, widths, side_tall || edge == DockEdge::Right, edge);
+    let islands = layout::islands_sized_on_edge(area, unit, side_unit, widths, side_tall || edge == DockEdge::Right, edge, apps_left);
     Geo {
         scale,
         unit,
@@ -2420,6 +2424,16 @@ fn file_stamp() -> Option<SystemTime> {
 /// Undoes everything the dock did and ends the process: the glass is taken off every island (the capture exclusion goes with it), the
 /// windows are closed, the toolbar band is given back, then the app quits. Safe to call twice. Never saves the settings: this process
 /// only ever reads them.
+/// A `restart` message ended the host: `lib.rs` starts it again once the application loop has returned ([`restart_requested`]).
+static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The host's least age before it ends for a restart: the guard's `FAST_CRASH_MS` (3 s) and a second to spare.
+const RESTART_NOT_BEFORE_MS: u64 = 4_000;
+
+/// Whether this host ended for a `restart` message.
+pub fn restart_requested() -> bool {
+    RESTART.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn shutdown(cx: &mut App) {
     if !cx.has_global::<Host>() {
         return;
@@ -2540,7 +2554,7 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
 
     let lines = rf_win::dock::clock::system_lines(super::right::clock_seconds_on(cx));
     let widths = Widths { left: plan::left_width(None), middle: plan::middle_width_at_rest(2, 0), right: plan::right_width(&lines) };
-    let geo = geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.position);
+    let geo = geo_for(&monitor, area, widths, size, side_size, prefs.side_tall, prefs.apps_left, prefs.position);
 
     let mut home = Dock {
         id: MonId::HOME,
@@ -2713,6 +2727,19 @@ pub fn run(messages: Option<UnboundedReceiver<String>>, cx: &mut App) {
                     continue;
                 }
                 match control::parse_command(&line) {
+                    Command::Restart => {
+                        // The guard counts a host that ends within its first 3 s as a crash, even for a restart (`FAST_CRASH_MS`):
+                        // a restart asked for that early waits until the host is older than that.
+                        let age = rf_win::process_age_ms();
+                        if age < RESTART_NOT_BEFORE_MS {
+                            cx.background_executor().timer(Duration::from_millis(RESTART_NOT_BEFORE_MS - age)).await;
+                        }
+                        crate::shell::exits::log_exit(crate::shell::exits::Exit::RestartMessage, "");
+                        RESTART.store(true, std::sync::atomic::Ordering::Relaxed);
+                        crate::shell::taskbar_hide::release_autohide_now();
+                        cx.update(shutdown);
+                        break;
+                    }
                     Command::Stop => {
                         crate::shell::exits::log_exit(crate::shell::exits::Exit::StopMessage, "");
                         crate::shell::taskbar_hide::release_autohide_now();
@@ -2861,7 +2888,7 @@ mod tests {
     }
 
     fn prefs(reserve: bool, city: &str) -> Prefs {
-        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, radius: 24 }
+        Prefs { reserve, maximized_backdrop: Default::default(), backdrop_always: false, position: rf_win::dock::layout::DockEdge::Bottom, city: city.into(), location: false, size: Default::default(), all_monitors: true, apps_where: crate::settings::DockAppsWhere::All, pins_left: false, apps_left: false, side_tall: false, side_same: true, side_size: 100, status: Default::default(), search: Default::default(), start_main_only: false, autohide: false, opaque: false, radius: 24 }
     }
 
     #[test]

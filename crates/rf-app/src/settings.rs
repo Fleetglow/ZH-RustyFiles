@@ -1159,6 +1159,13 @@ pub struct Settings {
     /// the current font size is too large". It sets the windows' base size, which the texts are measured in.
     #[serde(skip_serializing_if = "is_hundred")]
     pub text_percent: u16,
+    /// The season's decorations (the New Year's: snow on the Dock's islands, ice on the search fields), drawn only while the season an
+    /// update turned on holds (`seasonal::SEASON`). On: outside a season it changes nothing, and a seasonal touch nobody turns on is a
+    /// touch nobody sees. Settings > General > Seasonal.
+    pub seasonal_decor: bool,
+    /// The first day of the season whose notice was shown (`seasonal::notice_once`, "2026-12-10"): each season says once that its
+    /// decorations are on and where they are turned off.
+    pub seasonal_notice: String,
     pub show_toolbar: bool,
     pub show_statusbar: bool,
     /// Show the combined duration of selected video/audio files in the status bar. Off by default.
@@ -1523,6 +1530,9 @@ pub struct Settings {
     /// Pinned apps that are not running stand in the left island, as launchers; the middle one holds the running apps (off). Issue 137:
     /// "I would like to see apps pinned appearing on the left dock when they are not open".
     pub dock_pins_left: bool,
+    /// The bottom dock's apps beside Start and search instead of in the middle of the screen, as on Windows 10 (off). Issue 2004;
+    /// the layout is vtinev's, from pull request 2021.
+    pub dock_apps_left: bool,
     /// Legacy combined switch migrated into `dock_hide_recycle_bin` and `dock_hide_downloads` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dock_hide_places: bool,
@@ -1874,6 +1884,8 @@ impl Default for Settings {
             hg_freeze_behind: false,
             font: None,
             text_percent: 100,
+            seasonal_decor: true,
+            seasonal_notice: String::new(),
             show_toolbar: true,
             show_statusbar: true,
             statusbar_media_duration: false,
@@ -2021,6 +2033,7 @@ impl Default for Settings {
             dock_battery_level: false,
             dock_labels: false,
             dock_pins_left: false,
+            dock_apps_left: false,
             dock_hide_places: false,
             dock_hide_recycle_bin: false,
             dock_hide_downloads: false,

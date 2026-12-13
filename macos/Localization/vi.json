@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS không tự phát được video này",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "Có thể xem “%@” trong khi tải bằng IINA hoặc VLC, khi đã cài một trong hai. Tệp mở như thường lệ khi tải xong.",
 "%lld downloading": "Đang tải %lld",
-"Not running": "Không chạy"
+"Not running": "Không chạy",
+"%lld folders could not be read": "%lld thư mục không đọc được",
+"Status": "Trạng thái",
+"Online-only": "Chỉ trực tuyến",
+"Available on this device": "Có sẵn trên thiết bị này"
 }

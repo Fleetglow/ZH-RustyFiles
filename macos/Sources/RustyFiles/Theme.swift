@@ -323,6 +323,7 @@ enum Icons {
         "file": "doc",
         "command": "command",
         "clock": "clock",
+        "circle-check": "checkmark.circle",
         "cloud": "icloud",
         "pencil-line": "pencil.line",
         "chart-pie": "chart.pie",

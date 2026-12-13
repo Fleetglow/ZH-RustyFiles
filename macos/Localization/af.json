@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS kan hierdie video nie self speel nie",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "“%@” kan met IINA of VLC gekyk word terwyl dit aflaai, sodra een van hulle geïnstalleer is. Die lêer maak soos gewoonlik oop wanneer dit klaar is.",
 "%lld downloading": "%lld word afgelaai",
-"Not running": "Loop nie"
+"Not running": "Loop nie",
+"%lld folders could not be read": "%lld omslae kon nie gelees word nie",
+"Status": "Status",
+"Online-only": "Slegs aanlyn",
+"Available on this device": "Beskikbaar op hierdie toestel"
 }

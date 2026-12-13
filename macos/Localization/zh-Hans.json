@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS 无法直接播放此视频",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "安装 IINA 或 VLC 后，可在“%@”下载时观看。下载完成后，文件照常打开。",
 "%lld downloading": "%lld 个正在下载",
-"Not running": "未运行"
+"Not running": "未运行",
+"%lld folders could not be read": "%lld 个文件夹无法读取",
+"Status": "状态",
+"Online-only": "仅联机",
+"Available on this device": "在此设备上可用"
 }

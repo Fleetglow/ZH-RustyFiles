@@ -105,6 +105,11 @@ struct ThinHost {
     /// True after `watch_maximized` turns on until the first `read_maximized` walk completes (`apply_maximized`), so
     /// `band_backdrop` holds its active state while the initial walk runs (issue 1065).
     first_read_pending: bool,
+    /// The Dock's style is one bar (`dock_backdrop_always` with a backdrop chosen): every dock counts as having a window on its band, so
+    /// the middle island is as thin as the bar. Prasad on Discord, 2026-12-12: with the bar always there and no window maximised, the
+    /// middle island stayed at its full height inside the thin bar and its rounded ends stood out of it ("you can see the difference
+    /// in the tool bar and real bar line"); with a window maximised it was thin and there was no step.
+    one_bar: bool,
     t0: Instant,
     watch: Option<ZoomWatch>,
     reading: bool,
@@ -243,12 +248,14 @@ pub fn start(cx: &mut App) {
     }
     let (tx, mut rx) = unbounded::<()>();
     *KICK.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
-    let mons = host::dock_monitors(cx).into_iter().map(|(id, _)| MonThin::new(id, false)).collect();
+    let mons: Vec<MonThin> = host::dock_monitors(cx).into_iter().map(|(id, _)| MonThin::new(id, false)).collect();
+    log::info!("dock: the thin dock starts with docks {:?}", mons.iter().map(|m| m.mon.0).collect::<Vec<_>>());
     cx.set_global(ThinHost {
         mons,
         enabled: false,
         watch_maximized: false,
         first_read_pending: false,
+        one_bar: false,
         // (a clock that started long ago: the full dock is settled, not just arrived)
         t0: Instant::now().checked_sub(Duration::from_secs(5)).unwrap_or_else(Instant::now),
         watch: None,
@@ -290,6 +297,7 @@ pub fn docks_changed(cx: &mut App) {
     for id in rf_win::dock::monitors::new_ids(&have, &ids) {
         h.mons.push(MonThin::new(id, enabled));
     }
+    log::info!("dock: the thin dock follows docks {:?}", h.mons.iter().map(|m| m.mon.0).collect::<Vec<_>>());
     layout_applied(cx);
     if watch_maximized {
         // (the new dock's monitor may have a maximised window already)
@@ -299,14 +307,15 @@ pub fn docks_changed(cx: &mut App) {
 
 /// The settings were read: follow the thin-dock and maximised-backdrop switches.
 pub fn on_settings(cx: &mut App) {
-    let (want_thin, want_backdrop) = cx.try_global::<Settings>().map_or((false, false), |s| {
-        (s.dock_thin_when_maximized, s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always))
+    let (want_thin, want_backdrop, one_bar) = cx.try_global::<Settings>().map_or((false, false, false), |s| {
+        (s.dock_thin_when_maximized, s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always), s.dock_backdrop_always && s.dock_maximized_backdrop.is_on())
     });
     let want_watch = want_thin || want_backdrop;
     let Some(h) = me(cx) else { return };
-    if h.enabled == want_thin && h.watch_maximized == want_watch {
+    if h.enabled == want_thin && h.watch_maximized == want_watch && h.one_bar == one_bar {
         return;
     }
+    h.one_bar = one_bar;
     let was_thin = h.enabled;
     let was_watch = h.watch_maximized;
     h.enabled = want_thin;
@@ -456,16 +465,23 @@ fn apply_maximized(seen: Vec<(MonId, bool)>, cx: &mut App) -> bool {
     }
     let was_initial = std::mem::replace(&mut h.first_read_pending, false);
     let thin_on = h.enabled;
+    let one_bar = h.one_bar;
     let mut changed = Vec::new();
     for (id, now) in seen {
-        if let Some(m) = h.mon_mut(id)
-            && m.model.inputs.maximized != now
-        {
+        // (the one-bar style: as if a window stood on every band, see `ThinHost::one_bar`)
+        let now = now || one_bar;
+        // (at info, and a dock the walk asked about but that has no thin state of its own at warn: on a second monitor the thin dock and
+        // the one bar did not follow a maximised window that the walk itself does find, 2026-12-12, and this is where the two part)
+        let Some(m) = h.mon_mut(id) else {
+            log::warn!("dock: the walk asked about dock {} but the thin dock keeps no state for it", id.0);
+            continue;
+        };
+        if m.model.inputs.maximized != now {
             m.model.inputs.maximized = now;
             if !now {
                 m.model.inputs.near = false;
             }
-            log::debug!("dock: a window on the band is {} on the monitor of dock {}", if now { "there" } else { "gone" }, id.0);
+            log::info!("dock: a window on the band is {} on the monitor of dock {}", if now { "there" } else { "gone" }, id.0);
             changed.push(id);
         }
     }
@@ -576,6 +592,7 @@ fn reevaluate(mon: MonId, cx: &mut App) {
     let Some(m) = h.mon_mut(mon) else { return };
     m.model.inputs.open = open;
     let look = m.model.look(now);
+    log::debug!("dock: thin look of dock {}: {:?} -> thin {} (wake {:?})", mon.0, m.model.inputs, look.thin, look.wake_at);
     let mut motion = false;
     if look.thin == m.grow.is_in() {
         m.grow.set_duration(plan::hover_duration(crate::settings::animations()));

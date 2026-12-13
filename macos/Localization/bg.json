@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS не може да възпроизведе това видео сам",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "„%@“ може да се гледа, докато се изтегля, с IINA или VLC, щом някой от тях е инсталиран. Файлът се отваря както обикновено, когато изтеглянето приключи.",
 "%lld downloading": "Изтеглят се: %lld",
-"Not running": "Не работи"
+"Not running": "Не работи",
+"%lld folders could not be read": "%lld папки не можаха да бъдат прочетени",
+"Status": "Състояние",
+"Online-only": "Само онлайн",
+"Available on this device": "Налично на това устройство"
 }

@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "A macOS ezt a videót nem tudja maga lejátszani",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "A(z) „%@” letöltés közben is nézhető IINA-val vagy VLC-vel, ha valamelyik telepítve van. Elkészülte után a fájl a szokott módon nyílik meg.",
 "%lld downloading": "%lld letöltés folyamatban",
-"Not running": "Nem fut"
+"Not running": "Nem fut",
+"%lld folders could not be read": "%lld mappa nem olvasható",
+"Status": "Állapot",
+"Online-only": "Csak online",
+"Available on this device": "Elérhető ezen az eszközön"
 }

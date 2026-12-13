@@ -41,6 +41,7 @@ pub mod actions;
 mod app_menu;
 mod backdrop;
 mod band_backdrop;
+mod snow_strip;
 mod bin_feed;
 mod cal_feed;
 mod cal_view;
@@ -107,6 +108,11 @@ use gpui_kit::App;
 
 /// The command-line argument that makes this process the dock.
 pub const ARG: &str = "--dock";
+
+/// Whether the dock's host ended for a `restart` message (`rustyfiles --shell-restart`): `lib.rs` starts it again.
+pub fn restart_requested() -> bool {
+    host::restart_requested()
+}
 
 /// Takes the dock's single-instance place. `None`: a dock is already running (it has been greeted) and this process should end.
 /// The guard must be kept for the life of the process; the receiver carries the messages other processes send (`stop`, `reload`).

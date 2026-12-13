@@ -34,6 +34,7 @@ pub enum Sub {
     GeneralStartup,
     GeneralOps,
     GeneralBackup,
+    GeneralSeasonal,
     AppearanceTheme,
     AppearanceWindow,
     AppearanceBars,
@@ -122,11 +123,12 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 }
 
 /// Every sub-page, in the order of its category's cards.
-pub static SUBS: [SubInfo; 45] = [
+pub static SUBS: [SubInfo; 46] = [
     s(Sub::GeneralLanguage, Cat::General, L::Languages, "Dil ve bölge", "Arayüzün dili, tarih ve boyut biçimi", true),
     s(Sub::GeneralStartup, Cat::General, L::Power, "Başlangıç", "Açılışta ne açılır, Windows ile başlatma, arka planda çalışma", true),
     s(Sub::GeneralOps, Cat::General, L::ListChecks, "İşlemler ve bildirimler", "Kopyalama ilerlemesi, bitince bildirim ve ses", true),
     s(Sub::GeneralBackup, Cat::General, L::Archive, "Ayarları yedekle", "Ayarları dışa ve içe aktarma, ayar dosyası", true),
+    s(Sub::GeneralSeasonal, Cat::General, L::Snowflake, "Sezonsal", "Yılbaşı gibi dönemlerin süsleri", true),
     s(Sub::AppearanceTheme, Cat::Appearance, L::Palette, "Tema ve renkler", "Açık ve koyu tema, arka plan, simge teması, yazı tipi", true),
     s(Sub::AppearanceWindow, Cat::Appearance, L::AppWindow, "Pencere", "Animasyonlar, menüler, Dosya Gezgini görünümü, durum çubuğu", true),
     s(Sub::AppearanceBars, Cat::Appearance, L::PanelTop, "Araç ve adres çubuğu", "Araç çubuğunun düğmeleri ve sırası, adres çubuğu", true),
@@ -280,6 +282,7 @@ pub fn arg_of(sub: Sub) -> &'static str {
         Sub::GeneralStartup => "startup",
         Sub::GeneralOps => "operations",
         Sub::GeneralBackup => "backup",
+        Sub::GeneralSeasonal => "seasonal",
         Sub::AppearanceTheme => "theme",
         Sub::AppearanceWindow => "window",
         Sub::AppearanceBars => "bars",

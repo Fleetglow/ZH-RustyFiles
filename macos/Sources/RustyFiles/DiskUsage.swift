@@ -179,7 +179,7 @@ final class DiskUsageView: FlippedView {
         let p = Palette.of(self)
         let x: CGFloat = 52
         let title: String
-        let detail: String
+        var detail: String
         if stopped {
             title = String(localized: "Disk usage — \(root?.lastPathComponent ?? "")")
             detail = String(localized: "Scan stopped")
@@ -190,6 +190,11 @@ final class DiskUsageView: FlippedView {
             let path = cur.isEmpty ? (root?.path ?? "") : current.path
             title = String(localized: "Disk usage — \(URL(fileURLWithPath: path).lastPathComponent)")
             detail = String(localized: "\(formatSize(bytes: current.size)) in \(Int(current.files).formatted()) files · \((path as NSString).abbreviatingWithTildeInPath)")
+            // what the walk could not see, as on Windows: without Full Disk Access some folders stay shut
+            if let scan, scan.unreadable() > 0 {
+                let n = Int(scan.unreadable())
+                detail += "  ·  " + String(localized: "\(n) folders could not be read")
+            }
         } else {
             title = String(localized: "Disk usage")
             detail = ""

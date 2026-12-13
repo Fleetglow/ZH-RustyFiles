@@ -427,6 +427,7 @@ pub(super) fn refresh(cx: &mut App) {
                         hide_immediately(entry, inp);
                         continue;
                     }
+                    log::debug!("dock: backdrop of dock {}: wanted {} want {want} progress {:.2} behind {:#x}", inp.mon.0, inp.wanted, entry.progress, inp.behind_hwnd);
                     advance_mon(entry, Some(inp), want, animations_on, now, &mut tone_refresh);
                 }
             }
@@ -436,11 +437,16 @@ pub(super) fn refresh(cx: &mut App) {
         let mut handovers: Vec<(MonId, bool, bool, bool)> = Vec::new();
         let mut effects: Vec<(MonId, GlassEffects, GlassEffects, GlassEffects, [Option<bool>; 3])> = Vec::new();
         let mut need_anim = false;
+        // the New Year's snow along each bar that is fully out (snow_strip.rs)
+        let mut snow: Vec<super::snow_strip::Want> = Vec::new();
 
         for m in &h.mons {
             need_anim |= m.is_animating();
             let inp = m.last;
             let visible = m.is_active() && inp.behind_hwnd != 0;
+            if visible && m.progress >= 0.999 && !m.is_animating() {
+                snow.push(super::snow_strip::Want { mon: m.mon, band: inp.band, dark: inp.dark, behind: inp.behind_hwnd });
+            }
             if !visible {
                 effects.push((m.mon, GlassEffects::default(), GlassEffects::default(), GlassEffects::default(), [None; 3]));
                 handovers.push((m.mon, false, false, false));
@@ -569,13 +575,15 @@ pub(super) fn refresh(cx: &mut App) {
         }
 
         let finished_stopping = h.stopping && !need_anim;
-        Some((specs, handovers, effects, need_anim, finished_stopping, tone_refresh))
+        Some((specs, handovers, effects, need_anim, finished_stopping, tone_refresh, snow))
     };
 
-    let Some((specs, handovers, effects, need_anim, finished_stopping, tone_refresh)) = step else {
+    let Some((specs, handovers, effects, need_anim, finished_stopping, tone_refresh, snow)) = step else {
+        super::snow_strip::stop(cx);
         stop_live(cx);
         return;
     };
+    super::snow_strip::sync(snow, cx);
 
     if finished_stopping {
         stop_live(cx);
@@ -727,6 +735,7 @@ fn sync_animator(wanted: bool, cx: &mut App) {
 }
 
 pub(super) fn stop(cx: &mut App) {
+    super::snow_strip::stop(cx);
     let was_on = ON.swap(false, Ordering::Relaxed) || cx.has_global::<BackdropHost>();
     VSYNC_ON.store(false, Ordering::Release);
     if !was_on {

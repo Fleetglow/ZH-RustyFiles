@@ -3,9 +3,11 @@
 //! the folder's own disk and does not follow links. The tree is kept here; the app asks for a
 //! folder's children (biggest first) and for treemap rectangles (`rf_core::treemap`).
 
+use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 use rayon::prelude::*;
@@ -58,6 +60,7 @@ pub struct DiskScan {
     cancelled: Arc<AtomicBool>,
     entries: Arc<AtomicU64>,
     bytes: Arc<AtomicU64>,
+    unreadable: Arc<AtomicU64>,
 }
 
 #[uniffi::export]
@@ -71,14 +74,16 @@ impl DiskScan {
             cancelled: Arc::new(AtomicBool::new(false)),
             entries: Arc::new(AtomicU64::new(0)),
             bytes: Arc::new(AtomicU64::new(0)),
+            unreadable: Arc::new(AtomicU64::new(0)),
         });
-        let (tree, done, cancelled, entries, bytes) = (scan.tree.clone(), scan.done.clone(), scan.cancelled.clone(), scan.entries.clone(), scan.bytes.clone());
+        let (tree, done, cancelled, entries, bytes, unreadable) =
+            (scan.tree.clone(), scan.done.clone(), scan.cancelled.clone(), scan.entries.clone(), scan.bytes.clone(), scan.unreadable.clone());
         if std::thread::Builder::new()
             .name("rf-diskusage".into())
             .spawn(move || {
                 let root = Path::new(&root);
                 let dev = std::fs::metadata(root).map(|m| m.dev()).unwrap_or(0);
-                let w = Walk { dev, cancelled, entries, bytes };
+                let w = Walk { dev, cancelled, entries, bytes, unreadable, linked: Mutex::new(HashSet::new()) };
                 let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
                 let mut node = w.dir(root, name);
                 if !w.cancelled.load(Ordering::Relaxed) {
@@ -108,6 +113,12 @@ impl DiskScan {
 
     pub fn bytes(&self) -> u64 {
         self.bytes.load(Ordering::Relaxed)
+    }
+
+    /// Folders the walk could not read (no permission: Full Disk Access is off for the app),
+    /// so the sizes above them are short by what they hold.
+    pub fn unreadable(&self) -> u64 {
+        self.unreadable.load(Ordering::Relaxed)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -198,7 +209,15 @@ struct Walk {
     cancelled: Arc<AtomicBool>,
     entries: Arc<AtomicU64>,
     bytes: Arc<AtomicU64>,
+    unreadable: Arc<AtomicU64>,
+    /// Files with more than one hard link already counted, by inode: Time Machine, Homebrew
+    /// and Xcode keep one file under several names, and each name counted its blocks again.
+    linked: Mutex<HashSet<u64>>,
 }
+
+/// A file or folder whose contents are still in the cloud (iCloud Drive, Google Drive and
+/// the other File Providers): reading such a folder makes macOS download it.
+const SF_DATALESS: u32 = 0x4000_0000;
 
 impl Walk {
     fn dir(&self, path: &Path, name: String) -> Node {
@@ -206,7 +225,15 @@ impl Walk {
         if self.cancelled.load(Ordering::Relaxed) {
             return node;
         }
-        let Ok(rd) = std::fs::read_dir(path) else { return node };
+        let rd = match std::fs::read_dir(path) {
+            Ok(rd) => rd,
+            Err(e) => {
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    self.unreadable.fetch_add(1, Ordering::Relaxed);
+                }
+                return node;
+            }
+        };
         let mut files = Vec::new();
         let mut dirs = Vec::new();
         for e in rd.flatten() {
@@ -214,11 +241,12 @@ impl Walk {
             let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
             let n = e.file_name().to_string_lossy().into_owned();
             if m.is_dir() {
-                if m.dev() == self.dev {
+                // a folder still in the cloud is not walked: that would download it
+                if m.dev() == self.dev && m.st_flags() & SF_DATALESS == 0 {
                     dirs.push((e.path(), n));
                 }
             } else {
-                let size = m.blocks() * 512;
+                let size = if m.nlink() > 1 && !self.linked.lock().unwrap().insert(m.ino()) { 0 } else { m.blocks() * 512 };
                 self.entries.fetch_add(1, Ordering::Relaxed);
                 self.bytes.fetch_add(size, Ordering::Relaxed);
                 files.push(Node { name: n, size, files: 1, is_dir: false, is_rest: false, children: Vec::new() });
@@ -286,6 +314,29 @@ mod tests {
         assert!(s.children(vec![0])[0].path.ends_with("big/a.bin"));
         let rects = treemap_layout(kids.iter().map(|k| k.size).collect(), 100., 50.);
         assert_eq!(rects.len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_with_two_hard_links_counts_once_and_unreadable_folders_are_counted() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("rf-mac-du-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a")).unwrap();
+        std::fs::create_dir_all(d.join("b")).unwrap();
+        std::fs::create_dir_all(d.join("locked")).unwrap();
+        std::fs::write(d.join("a/one.bin"), vec![1u8; 200_000]).unwrap();
+        std::fs::hard_link(d.join("a/one.bin"), d.join("b/same.bin")).unwrap();
+        std::fs::set_permissions(d.join("locked"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let single = std::fs::metadata(d.join("a/one.bin")).unwrap().blocks() * 512;
+        let s = DiskScan::start(d.display().to_string());
+        while !s.is_done() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let root = s.item(vec![]).unwrap();
+        std::fs::set_permissions(d.join("locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(root.size, single);
+        assert_eq!(s.unreadable(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

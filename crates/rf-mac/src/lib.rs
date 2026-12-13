@@ -204,6 +204,20 @@ impl Folder {
         self.order.read().unwrap().iter().position(|&i| *self.entries[i as usize].name == *name).map(|r| r as u32)
     }
 
+    /// Which items these rows show, as numbers that survive `arrange` (the order changes, the
+    /// items do not). A re-sort keeps the selection by these, not by name: search results can
+    /// hold two `same.txt` from different folders (#1975).
+    pub fn items_at(&self, rows: Vec<u32>) -> Vec<u32> {
+        let order = self.order.read().unwrap();
+        rows.iter().filter_map(|&r| order.get(r as usize).copied()).collect()
+    }
+
+    /// The rows these items (from `items_at`) have now; the ones filtered out are left out.
+    pub fn rows_of_items(&self, items: Vec<u32>) -> Vec<u32> {
+        let want: std::collections::HashSet<u32> = items.into_iter().collect();
+        self.order.read().unwrap().iter().enumerate().filter(|(_, i)| want.contains(i)).map(|(r, _)| r as u32).collect()
+    }
+
     /// The sizes worked out for folders here (name → bytes), for sorting by size; the next
     /// `arrange` uses them.
     pub fn set_dir_sizes(&self, sizes: std::collections::HashMap<String, u64>) {
@@ -648,6 +662,27 @@ mod tests {
         assert_eq!(f.count(), 2);
         assert_eq!(f.child_path(0).unwrap(), a.join("one.txt").display().to_string());
         assert_eq!(f.child_path(1).unwrap(), b.join("two.txt").display().to_string());
+        let _ = (fs::remove_dir_all(&a), fs::remove_dir_all(&b));
+    }
+
+    #[test]
+    fn a_resort_keeps_the_same_items_selected_when_two_share_a_name() {
+        let a = tempfile_dir("same-a");
+        let b = tempfile_dir("same-b");
+        fs::write(a.join("same.txt"), [0u8; 16]).unwrap();
+        fs::write(b.join("same.txt"), [0u8; 4096]).unwrap();
+        let paths = vec![a.join("same.txt").display().to_string(), b.join("same.txt").display().to_string()];
+        let f = Folder::gathered("rustyfiles:search".into(), paths, SortColumn::Size, false, true, false);
+        let big = f.child_path(0).unwrap();
+        assert_eq!(big, b.join("same.txt").display().to_string());
+        let keep = f.items_at(vec![0]);
+        f.arrange(SortColumn::Size, true, true, false, String::new(), None, true);
+        let rows = f.rows_of_items(keep);
+        assert_eq!(rows, [1]);
+        assert_eq!(f.child_path(1).unwrap(), big);
+        let both = f.items_at(vec![0, 1]);
+        f.arrange(SortColumn::Size, false, true, false, String::new(), None, true);
+        assert_eq!(f.rows_of_items(both), [0, 1]);
         let _ = (fs::remove_dir_all(&a), fs::remove_dir_all(&b));
     }
 

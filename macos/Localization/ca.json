@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS no pot reproduir aquest vídeo per si sol",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "«%@» es pot veure mentre es baixa amb IINA o VLC, si n’hi ha un d’instal·lat. El fitxer s’obre com sempre quan ha acabat.",
 "%lld downloading": "%lld en baixada",
-"Not running": "No s’està executant"
+"Not running": "No s’està executant",
+"%lld folders could not be read": "%lld carpetes no s'han pogut llegir",
+"Status": "Estat",
+"Online-only": "Només en línia",
+"Available on this device": "Disponible en aquest dispositiu"
 }

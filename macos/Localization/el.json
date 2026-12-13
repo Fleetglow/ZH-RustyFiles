@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "Το macOS δεν μπορεί να αναπαράγει μόνο του αυτό το βίντεο",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "Το «%@» μπορεί να προβληθεί ενώ λαμβάνεται με το IINA ή το VLC, όταν είναι εγκατεστημένο ένα από αυτά. Το αρχείο ανοίγει κανονικά όταν ολοκληρωθεί.",
 "%lld downloading": "Λήψη: %lld",
-"Not running": "Δεν εκτελείται"
+"Not running": "Δεν εκτελείται",
+"%lld folders could not be read": "%lld φάκελοι δεν ήταν δυνατό να διαβαστούν",
+"Status": "Κατάσταση",
+"Online-only": "Μόνο στο διαδίκτυο",
+"Available on this device": "Διαθέσιμο σε αυτήν τη συσκευή"
 }

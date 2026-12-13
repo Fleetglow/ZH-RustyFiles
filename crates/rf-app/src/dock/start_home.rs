@@ -139,7 +139,7 @@ impl StartView {
 
     /// The search field at the top of the panel: a pill, 36 px high, with the keyboard in it. (While the island's glass has grown into
     /// the panel the field stands in the island's row instead and this room holds the header: `start_row.rs`.)
-    pub(super) fn render_search_field(&mut self, pal: Palette) -> impl IntoElement {
+    pub(super) fn render_search_field(&mut self, pal: Palette, frost: bool) -> impl IntoElement {
         let pill = h_flex()
             .h(px(page::SEARCH_H))
             .w_full()
@@ -150,6 +150,9 @@ impl StartView {
             .bg(pal.field_fill().hsla())
             .border_1()
             .border_color(pal.separator().hsla())
+            .relative()
+            // the New Year's frost (seasonal.rs)
+            .children(frost.then(|| crate::seasonal::frost(page::SEARCH_RADIUS, pal.mix < 0.5)))
             .child(Icon::new(L::Search).size(px(16.)).text_color(pal.text_secondary().hsla()))
             .child(div().flex_1().min_w_0().text_size(px(14.)).child(crate::text_menu::input(&self.input).appearance(false)));
         div().flex_shrink_0().px(px(page::SIDE_PAD)).pt(px(page::TOP_PAD)).child(pill)

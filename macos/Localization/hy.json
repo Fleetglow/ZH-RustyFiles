@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS-ը չի կարող ինքը նվագարկել այս տեսանյութը",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "«%@»-ը կարելի է դիտել ներբեռնման ընթացքում IINA-ով կամ VLC-ով, եթե դրանցից մեկը տեղադրված է։ Ավարտվելուց հետո ֆայլը բացվում է սովորականի պես։",
 "%lld downloading": "Ներբեռնվում է՝ %lld",
-"Not running": "Չի աշխատում"
+"Not running": "Չի աշխատում",
+"%lld folders could not be read": "%lld պանակ չհաջողվեց կարդալ",
+"Status": "Վիճակ",
+"Online-only": "Միայն առցանց",
+"Available on this device": "Հասանելի է այս սարքում"
 }

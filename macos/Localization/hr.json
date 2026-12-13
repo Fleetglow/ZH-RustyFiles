@@ -1104,5 +1104,9 @@
 "macOS can’t play this video itself": "macOS ne može sam reproducirati ovaj videozapis",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "„%@” se može gledati dok se preuzima pomoću IINA ili VLC-a, kad je jedan od njih instaliran. Datoteka se otvara kao i obično kad završi.",
 "%lld downloading": "Preuzima se: %lld",
-"Not running": "Ne radi"
+"Not running": "Ne radi",
+"%lld folders could not be read": "%lld mapa nije se moglo pročitati",
+"Status": "Status",
+"Online-only": "Samo na mreži",
+"Available on this device": "Dostupno na ovom uređaju"
 }

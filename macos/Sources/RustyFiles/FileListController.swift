@@ -893,7 +893,7 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         displayedFolder = folder
         self.url = url
         self.archive = archive
-        if isGathered != columnsGathered { rebuildColumns() }
+        if isGathered != columnsGathered || isCloudFolder != columnsCloud { rebuildColumns() }
         arrange(folder)
         hideSettings()
         loadColumnData(url)
@@ -1009,10 +1009,11 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
     private func rearrange() {
         guard let folder else { return }
-        let keep = selectedNames
+        // by item, not name: two search results can share a name (#1975)
+        let keep = folder.itemsAt(rows: selectedRows.map { UInt32($0) })
         arrange(folder)
         reloadItems()
-        let rows = IndexSet(keep.compactMap { folder.rowOf(name: $0).map(Int.init) })
+        let rows = IndexSet(folder.rowsOfItems(items: keep).map(Int.init))
         selectRows(rows, scrollToFirst: true)
         selectionChanged()
     }
@@ -1709,6 +1710,22 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
     var onFocus: (() -> Void)?
     /// Whether the columns were made for a gathered listing (with the Folder column).
     var columnsGathered = false
+    var columnsCloud = false
+
+    /// A folder of iCloud Drive or of a File Provider (Google Drive, Dropbox, OneDrive…): its
+    /// items can be online-only, so the list shows the Status column (issue 1719).
+    var isCloudFolder: Bool {
+        guard let url, url.isFileURL, archive == nil else { return false }
+        let lib = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library").path
+        let p = url.path
+        return p.hasPrefix(lib + "/CloudStorage/") || p.hasPrefix(lib + "/Mobile Documents/")
+    }
+
+    /// Whether an item's contents are still in the cloud (macOS marks it "dataless").
+    static func isOnlineOnly(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && st.st_flags & 0x4000_0000 != 0
+    }
     /// The grid's groups: the first row of each, and its title.
     var gridStarts: [Int] = [0]
     var gridTitles: [String] = []
@@ -2347,8 +2364,18 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         cell.alignRight = col == .size
         cell.isLink = false
         cell.onClick = nil
+        cell.icon = nil
         cell.alphaValue = faded(item, row: row) ? 0.5 : 1
         switch col {
+        case .status:
+            // as on Windows: a cloud for online-only, a quiet check for what is on this Mac
+            if let path = folder.childPath(row: UInt32(row)), Self.isOnlineOnly(path) {
+                cell.icon = ("cloud", true)
+                cell.text = String(localized: "Online-only")
+            } else {
+                cell.icon = ("circle-check", false)
+                cell.text = String(localized: "Available on this device")
+            }
         case .modified: cell.text = display.date(item.modifiedMs)
         case .created: cell.text = item.createdMs > 0 ? display.date(item.createdMs) : ""
         case .tags: cell.text = tagsByName[item.name] ?? ""
@@ -2771,7 +2798,9 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
         tile.isSelected = item.isSelected
         tile.detailTip = AppSettings.hoverDetails ? { [weak self] in self?.hoverDetails(row: row) } : nil
         tile.onStripedLine = { [weak self, weak item] in item.map { self?.onStripedLine($0) ?? false } ?? false }
-        if AppSettings.showThumbnails, let thumb = ThumbnailCache.shared.cached(path) {
+        let thumbKey = ThumbnailCache.key(path, size: entry.size, modifiedMs: entry.modifiedMs)
+        item.thumbKey = thumbKey
+        if AppSettings.showThumbnails, let thumb = ThumbnailCache.shared.cached(thumbKey) {
             tile.picture.image = thumb
             tile.isThumbnail = true
         } else {
@@ -2779,8 +2808,8 @@ final class FileListController: NSObject, NSTableViewDataSource, NSTableViewDele
             tile.isThumbnail = false
             if !entry.isDir && AppSettings.showThumbnails && archive == nil {
                 let scale = collectionView.window?.backingScaleFactor ?? 2
-                ThumbnailCache.shared.request(path, scale: scale) { [weak item] image in
-                    guard let item, item.path == path else { return }
+                ThumbnailCache.shared.request(path, key: thumbKey, scale: scale) { [weak item] image in
+                    guard let item, item.thumbKey == thumbKey else { return }
                     item.tile.picture.image = image
                     item.tile.isThumbnail = true
                 }
@@ -2998,7 +3027,8 @@ extension FileListController {
     func rebuildColumns() {
         for c in table.tableColumns { table.removeTableColumn(c) }
         columnsGathered = isGathered
-        let cols = [ListColumn.name] + (isGathered ? [.folder] : []) + AppSettings.columns
+        columnsCloud = isCloudFolder
+        let cols = [ListColumn.name] + (isGathered ? [.folder] : []) + AppSettings.columns + (columnsCloud ? [.status] : [])
         for (i, col) in cols.enumerated() {
             let c = NSTableColumn(identifier: .init(col.rawValue))
             c.width = col.defaultWidth + (col == .name ? ListGeometry.lead : 0) + (i == cols.count - 1 ? geometry.trail : 0)

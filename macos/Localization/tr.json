@@ -1105,5 +1105,9 @@
 "macOS can’t play this video itself": "macOS bu videoyu kendisi oynatamıyor",
 "“%@” can be watched while it downloads with IINA or VLC, once one of them is installed. The file opens as usual when it has finished.": "“%@” inerken IINA ya da VLC ile izlenebilir; bunlardan biri kurulu olmalı. İnmesi bitince dosya her zamanki gibi açılır.",
 "%lld downloading": "%lld iniyor",
-"Not running": "Çalışmıyor"
+"Not running": "Çalışmıyor",
+"%lld folders could not be read": "%lld klasör okunamadı",
+"Status": "Durum",
+"Online-only": "Yalnızca çevrimiçi",
+"Available on this device": "Bu cihazda kullanılabilir"
 }
