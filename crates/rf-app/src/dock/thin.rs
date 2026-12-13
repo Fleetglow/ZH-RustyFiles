@@ -105,10 +105,8 @@ struct ThinHost {
     /// True after `watch_maximized` turns on until the first `read_maximized` walk completes (`apply_maximized`), so
     /// `band_backdrop` holds its active state while the initial walk runs (issue 1065).
     first_read_pending: bool,
-    /// The Dock's style is one bar (`dock_backdrop_always` with a backdrop chosen): every dock counts as having a window on its band, so
-    /// the middle island is as thin as the bar. Prasad on Discord, 2026-12-12: with the bar always there and no window maximised, the
-    /// middle island stayed at its full height inside the thin bar and its rounded ends stood out of it ("you can see the difference
-    /// in the tool bar and real bar line"); with a window maximised it was thin and there was no step.
+    /// The one-bar style is active only with reserved space and without auto-hide. It also makes the
+    /// middle island thin without a maximised window, so the island fits inside the bar.
     one_bar: bool,
     t0: Instant,
     watch: Option<ZoomWatch>,
@@ -305,10 +303,14 @@ pub fn docks_changed(cx: &mut App) {
     }
 }
 
+fn one_bar_active(s: &Settings) -> bool {
+    s.dock_reserve && !s.dock_autohide && s.dock_backdrop_always && s.dock_maximized_backdrop.is_on()
+}
+
 /// The settings were read: follow the thin-dock and maximised-backdrop switches.
 pub fn on_settings(cx: &mut App) {
     let (want_thin, want_backdrop, one_bar) = cx.try_global::<Settings>().map_or((false, false, false), |s| {
-        (s.dock_thin_when_maximized, s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always), s.dock_backdrop_always && s.dock_maximized_backdrop.is_on())
+        (s.dock_thin_when_maximized, s.dock_maximized_backdrop.needs_maximized_watch(s.dock_backdrop_always), one_bar_active(s))
     });
     let want_watch = want_thin || want_backdrop;
     let Some(h) = me(cx) else { return };
@@ -643,11 +645,29 @@ fn reevaluate(mon: MonId, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (explicit names: `super::*` would bring the toolkit's own `test` attribute along and shadow the standard one)
-    use super::{ENABLED, Ordering, Slot, Squeeze, compact_picture, fit_glass, picture, plan, task_changed};
+    use super::{ENABLED, Ordering, Slot, Squeeze, compact_picture, fit_glass, one_bar_active, picture, plan, task_changed};
+    use crate::settings::{DockMaximizedBackdrop, Settings};
     use rf_win::dock::layout::{self, ICON_REST};
     use rf_win::dock::magnify::{self, Frame};
 
     const BASELINE: f32 = 12.0;
+
+    #[test]
+    fn one_bar_only_forces_thin_with_space_reserved_and_auto_hide_off() {
+        let mut settings = Settings {
+            dock_reserve: true,
+            dock_autohide: false,
+            dock_backdrop_always: true,
+            dock_maximized_backdrop: DockMaximizedBackdrop::Solid,
+            ..Default::default()
+        };
+        assert!(one_bar_active(&settings));
+        settings.dock_reserve = false;
+        assert!(!one_bar_active(&settings));
+        settings.dock_reserve = true;
+        settings.dock_autohide = true;
+        assert!(!one_bar_active(&settings));
+    }
 
     fn row() -> (Vec<Slot>, Vec<(f32, f32)>, f32) {
         let slots = vec![Slot::Icon, Slot::Icon, Slot::Separator, Slot::Icon, Slot::Icon];

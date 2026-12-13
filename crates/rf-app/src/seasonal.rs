@@ -38,8 +38,8 @@ pub fn season_now() -> Option<Season> {
 
 /// Once a season, in the main process: a notification that the decorations are on, where they are turned off, and a button that turns
 /// them off at once (the owner: "on by default, with a notification that says where to turn it off, and a button to turn it off").
-/// Nothing when no season holds, the switch is off, this season's notice was shown, or Windows cannot show our notifications (a build
-/// without the Start menu shortcut, or notifications turned off): it is tried again at the next start then.
+/// Nothing when no season holds, the switch is off, this season's notice was shown, or Windows cannot show our notifications.
+/// A failed notification is tried again at the next start.
 pub fn notice_once(cx: &mut App) {
     use futures::StreamExt;
     let Some(season) = season_now() else { return };
@@ -48,30 +48,42 @@ pub fn notice_once(cx: &mut App) {
     if !s.seasonal_decor || s.seasonal_notice == stamp {
         return;
     }
-    if !dirs::data_dir().is_some_and(|d| d.join(r"Microsoft\Windows\Start Menu\Programs\rustyfiles.lnk").exists()) {
-        return;
-    }
     let (tx, mut rx) = futures::channel::mpsc::unbounded::<String>();
+    let title = crate::t!("Yılbaşı süsleri açık");
     let lines = [crate::t!("Dock'un adalarında kar, arama kutularında buz var. İstersen Ayarlar › Genel › Sezonsal'dan kapatabilirsin.")];
     let buttons = [
         rf_win::toast_post::Button { label: crate::t!("Süsleri kapat").to_string(), argument: "seasonal:off".into() },
         rf_win::toast_post::Button { label: crate::t!("Ayarlar").to_string(), argument: "seasonal:settings".into() },
     ];
-    let toast = rf_win::toast_post::Toast { tag: "seasonal", title: crate::t!("Yılbaşı süsleri açık"), lines: &lines, launch: "seasonal:settings", buttons: &buttons, stays: false };
-    match rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
-        let _ = tx.unbounded_send(arg);
-    }) {
-        Ok(()) => {
-            crate::settings::update(cx, |s| s.seasonal_notice = stamp);
-            cx.spawn(async move |cx| {
-                while let Some(arg) = rx.next().await {
-                    cx.update(|cx| on_notice(&arg, cx));
+    cx.spawn(async move |cx| {
+        // The Start menu may be on a redirected drive, and Windows can take time to post a toast.
+        let shown = cx.background_executor().spawn(async move {
+            if !dirs::data_dir().is_some_and(|d| {
+                let programs = d.join(r"Microsoft\Windows\Start Menu\Programs");
+                ["rustyfiles.lnk", "ZH-RustyFiles.lnk"].iter().any(|name| programs.join(name).is_file())
+            }) {
+                return false;
+            }
+            rf_win::shell::ensure_com();
+            let toast = rf_win::toast_post::Toast { tag: "seasonal", title, lines: &lines, launch: "seasonal:settings", buttons: &buttons, stays: false };
+            match rf_win::toast_post::show(crate::installer::APP_ID, &toast, move |arg| {
+                let _ = tx.unbounded_send(arg);
+            }) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::info!("seasonal: no notification ({e}); it is tried again at the next start");
+                    false
                 }
-            })
-            .detach();
+            }
+        }).await;
+        if shown {
+            cx.update(|cx| crate::settings::update(cx, |s| s.seasonal_notice = stamp));
+            while let Some(arg) = rx.next().await {
+                cx.update(|cx| on_notice(&arg, cx));
+            }
         }
-        Err(e) => log::info!("seasonal: no notification ({e}); it is tried again at the next start"),
-    }
+    })
+    .detach();
 }
 
 /// A button of the season's notification, or a click on it.
