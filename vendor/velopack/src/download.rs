@@ -25,7 +25,7 @@ pub struct HttpOptions {
     /// Additional headers to send with each request.
     pub Headers: Vec<HttpHeader>,
     /// Timeout applied to the entire request (connection + transfer), in milliseconds.
-    /// The default of 0 means requests never time out.
+    /// Zero leaves the total duration unlimited. Idle connections still time out.
     pub TimeoutMilliseconds: u64,
 }
 
@@ -98,7 +98,12 @@ fn get_download_agent(options: Option<&HttpOptions>) -> Result<ureq::Agent, Erro
     // Ok(ureq::AgentBuilder::new().tls_connector(tls_connector.into()).build())
     // rustyfiles: trust what Windows trusts (its certificate store and policy) instead of only the roots built into the program, so
     // updates work behind a proxy, a filter or a company network that adds its own root certificate (rustyfiles issue 121).
+    // A slow transfer can keep going, but a stalled one must let the source try its next URL.
+    let idle = Some(Duration::from_secs(15));
     let mut config = ureq::Agent::config_builder()
+        .timeout_connect(idle)
+        .timeout_recv_response(idle)
+        .timeout_per_read(idle)
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
     let timeout_ms = options.map(|o| o.TimeoutMilliseconds).unwrap_or(0);
     if timeout_ms > 0 {

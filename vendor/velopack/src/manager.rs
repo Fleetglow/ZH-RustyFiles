@@ -411,8 +411,9 @@ impl UpdateManager {
         let final_target_file = packages_dir.join(name);
         let partial_file = final_target_file.with_extension("partial");
 
-        if final_target_file.exists() {
-            info!("Package already exists on disk, skipping download: '{:?}'", final_target_file);
+        // A previous download can be corrupt. Only reuse a file verified against this feed.
+        if final_target_file.is_file() && self.verify_package_checksum(&final_target_file, &update.TargetFullRelease).is_ok() {
+            info!("Verified existing package, skipping download: '{:?}'", final_target_file);
             return Ok(());
         }
 
@@ -476,6 +477,10 @@ impl UpdateManager {
         }
 
         for path in to_delete {
+            // A corrupt cache entry has now been replaced by the verified package.
+            if path == final_target_file {
+                continue;
+            }
             info!("Deleting up old package: '{:?}'", path);
             let _ = fs::remove_file(&path);
         }

@@ -134,12 +134,20 @@ impl GithubSource {
         Ok(releases)
     }
 
-    fn read_feed(&self, asset: &GithubReleaseAsset, deadline: Instant, require_full: bool) -> Result<VelopackAssetFeed, Error> {
+    fn read_feed(&self, asset: &GithubReleaseAsset, app: &Manifest, deadline: Instant, require_full: bool) -> Result<VelopackAssetFeed, Error> {
         let mut error = Error::Other("Could not find a valid GitHub release feed URL.".to_string());
         for (url, api) in asset.download_urls() {
             match Self::get_json::<VelopackAssetFeed>(url, self.get_asset_options(api), deadline) {
-                Ok(feed) => {
-                    if !require_full || feed.Assets.iter().any(|a| a.Type.eq_ignore_ascii_case("Full") && Version::parse(&a.Version).is_ok()) {
+                Ok(mut feed) => {
+                    // Both full packages and deltas are written under the local package directory.
+                    feed.Assets.retain(|a| {
+                        let (digest, len) = if a.SHA256.is_empty() { (&a.SHA1, 40) } else { (&a.SHA256, 64) };
+                        a.PackageId.eq_ignore_ascii_case(&app.id) && !a.PackageId.is_empty()
+                            && Version::parse(&a.Version).is_ok() && a.Size > 0
+                            && a.FileName.ends_with(".nupkg") && !a.FileName.contains(['/', '\\', ':', '\0'])
+                            && digest.len() == len && digest.bytes().all(|b| b.is_ascii_hexdigit())
+                    });
+                    if !require_full || feed.Assets.iter().any(|a| a.Type.eq_ignore_ascii_case("Full")) {
                         return Ok(feed);
                     }
                     error = Error::Other("Newest GitHub release feed has no valid full package.".to_string());
@@ -152,22 +160,21 @@ impl GithubSource {
 }
 
 impl UpdateSource for GithubSource {
-    fn get_release_feed(&self, channel: &str, _app: &Manifest, _staged_user_id: &str) -> Result<VelopackAssetFeed, Error> {
+    fn get_release_feed(&self, channel: &str, app: &Manifest, _staged_user_id: &str) -> Result<VelopackAssetFeed, Error> {
         let deadline = Instant::now() + CHECK_TIMEOUT;
         let releases = self.get_releases(deadline)?;
         let file_name = format!("releases.{}.json", channel);
-        let mut feeds = releases.iter().filter_map(|release| release.find_asset(&file_name).map(|asset| (release, asset)));
-        let Some((_, latest)) = feeds.next() else {
+        // A release may be visible before its feed. Let the app check tags instead of reporting an old version.
+        let Some(latest) = releases.first().and_then(|r| r.find_asset(&file_name)) else {
             return Ok(VelopackAssetFeed::default());
         };
-
-        // The newest feed for this channel must be usable before older feeds can contribute deltas.
-        let mut feed = self.read_feed(latest, deadline, true)?;
-        for (release, asset) in feeds {
+        let mut feed = self.read_feed(latest, app, deadline, true)?;
+        for release in releases.iter().skip(1) {
+            let Some(asset) = release.find_asset(&file_name) else { continue };
             if Instant::now() >= deadline {
                 break;
             }
-            match self.read_feed(asset, deadline, false) {
+            match self.read_feed(asset, app, deadline, false) {
                 Ok(older) => feed.Assets.extend(older.Assets),
                 Err(e) => trace!("Skipping GitHub release feed '{}': {}", release.name.as_deref().unwrap_or("unknown"), e),
             }
@@ -196,7 +203,8 @@ mod tests {
     use super::*;
     use std::{io::{BufRead, BufReader, Write}, net::TcpListener, thread};
 
-    const FULL_FEED: &str = r#"{"Assets":[{"Version":"1.0.0","Type":"Full","FileName":"app-1.0.0-full.nupkg"}]}"#;
+    const FULL_FEED: &str = r#"{"Assets":[{"PackageId":"app","Version":"1.0.0","Type":"Full","FileName":"app-1.0.0-full.nupkg","Size":1,"SHA1":"0000000000000000000000000000000000000000"}]}"#;
+    fn app() -> Manifest { Manifest { id: "app".into(), ..Manifest::default() } }
     const LIST_PATH: &str = "/api/v3/repos/owner/repo/releases?per_page=15";
 
     fn source_with_responses<const N: usize>(responses: [(&'static str, &'static str, &'static str); N]) -> GithubSource {
@@ -225,7 +233,7 @@ mod tests {
 
     #[test]
     fn beta_fallback_keeps_prereleases_visible() {
-        let mut source = source_with_responses(vec![
+        let mut source = source_with_responses([
             (LIST_PATH, "504 Gateway Timeout", ""),
             ("/api/v3/repos/owner/repo/releases", "200 OK", r#"[{"prerelease":true,"assets":[]}]"#),
         ]);
@@ -242,8 +250,29 @@ mod tests {
             ("/public", "200 OK", "invalid JSON"),
             ("/api-asset", "200 OK", FULL_FEED),
         ]);
-        let feed = source.get_release_feed("win", &Manifest::default(), "").unwrap();
+        let feed = source.get_release_feed("win", &app(), "").unwrap();
         assert_eq!(feed.Assets[0].Version, "1.0.0");
+    }
+
+    #[test]
+    fn missing_newest_feed_must_not_report_an_old_version() {
+        let source = source_with_responses([
+            (LIST_PATH, "200 OK", r#"[
+                {"prerelease":false,"assets":[]},
+                {"prerelease":false,"assets":[{"name":"releases.win.json","url":"{origin}/old"}]}
+            ]"#),
+            ("/old", "200 OK", FULL_FEED),
+        ]);
+        assert!(source.get_release_feed("win", &app(), "").unwrap().Assets.is_empty());
+    }
+
+    #[test]
+    fn incomplete_package_does_not_count_as_an_update() {
+        let source = source_with_responses([
+            (LIST_PATH, "200 OK", r#"[{"prerelease":false,"assets":[{"name":"releases.win.json","url":"{origin}/bad"}]}]"#),
+            ("/bad", "200 OK", r#"{"Assets":[{"Version":"1.0.0","Type":"Full"}]}"#),
+        ]);
+        assert!(source.get_release_feed("win", &app(), "").is_err());
     }
 
     #[test]
@@ -256,7 +285,7 @@ mod tests {
             ("/new", "200 OK", "{}"),
             ("/old", "200 OK", FULL_FEED),
         ]);
-        let error = source.get_release_feed("win", &Manifest::default(), "").unwrap_err();
+        let error = source.get_release_feed("win", &app(), "").unwrap_err();
         assert!(error.to_string().contains("has no valid full package"));
         let old_url = source.repo_url.join("/old").unwrap();
         let old_feed: VelopackAssetFeed = GithubSource::get_json(old_url.as_str(), HttpOptions::default(), Instant::now() + REQUEST_TIMEOUT).unwrap();
