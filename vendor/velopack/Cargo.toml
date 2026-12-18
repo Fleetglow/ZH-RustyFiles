@@ -145,8 +145,8 @@ optional = true
 
 [dependencies.ureq]
 version = "3.4"
-# rustyfiles: the platform verifier (Windows certificate store), see src/download.rs
-features = ["platform-verifier"]
+# rustyfiles: use the Windows certificate store and honor the user's system proxy.
+features = ["platform-verifier", "win-system-proxy"]
 
 [dependencies.url]
 version = "2.5"

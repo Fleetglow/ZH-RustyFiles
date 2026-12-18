@@ -30,11 +30,17 @@ pub struct HttpOptions {
 }
 
 /// Downloads a file from a URL and writes it to a file while reporting progress from 0-100.
-pub fn download_url_to_file<A, S: AsRef<Path>>(url: &str, file_path: S, options: Option<&HttpOptions>, mut progress: A) -> Result<(), Error>
+pub fn download_url_to_file<A, S: AsRef<Path>>(url: &str, file_path: S, options: Option<&HttpOptions>, progress: A) -> Result<(), Error>
 where
     A: FnMut(i16),
 {
-    let file_path = file_path.as_ref();
+    download_url_to_file_with_size(url, file_path.as_ref(), options, None, progress)
+}
+
+/// A selected package's feed size also permits progress when the server omits Content-Length.
+pub(crate) fn download_url_to_file_with_size<A: FnMut(i16)>(
+    url: &str, file_path: &Path, options: Option<&HttpOptions>, expected_size: Option<u64>, mut progress: A,
+) -> Result<(), Error> {
     let agent = get_download_agent(options)?;
     let mut req = agent.get(url);
     if !has_user_agent(options) {
@@ -55,7 +61,9 @@ where
         .headers
         .get("Content-Length")
         .and_then(|s| s.to_str().ok())
-        .and_then(|s| s.parse::<u64>().ok());
+        .and_then(|s| s.parse::<u64>().ok())
+        .or(expected_size)
+        .filter(|size| *size > 0);
     let mut file = misc::retry_io(|| File::create(file_path))?;
 
     const CHUNK_SIZE: usize = 2 * 1024 * 1024; // 2MB
@@ -74,10 +82,10 @@ where
         downloaded += size as u64;
 
         if let Some(total) = total_size {
-            // floor to nearest 5% to reduce message spam
-            let new_progress = (downloaded as f64 / total as f64 * 20.0).floor() as i16 * 5;
-            if new_progress > last_progress {
-                last_progress = new_progress;
+            // Report each percentage point even when a read crosses several of them.
+            let new_progress = ((downloaded as f64 / total as f64 * 100.0).floor() as i16).min(100);
+            while new_progress > last_progress {
+                last_progress += 1;
                 progress(last_progress);
             }
         }
@@ -183,13 +191,39 @@ fn test_download_file_reports_progress() {
     .unwrap();
 
     assert!(prog_count >= 4);
-    assert!(prog_count <= 20);
+    assert_eq!(prog_count, 100);
     assert_eq!(last_prog, 100);
 
     let meta = tmppath.metadata().unwrap();
     let len = meta.len();
 
     assert_eq!(len, 10 * 1024 * 1024);
+}
+
+#[test]
+fn test_package_progress_without_content_length_or_range() {
+    use std::{io::{BufRead, BufReader}, net::TcpListener, thread};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+            assert!(!line.to_ascii_lowercase().starts_with("range:"));
+        }
+        // Connection-close framing deliberately omits both Content-Length and Range support.
+        stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nabcdefghij").unwrap();
+    });
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut progress = Vec::new();
+    download_url_to_file_with_size(&url, file.path(), None, Some(10), |p| progress.push(p)).unwrap();
+    server.join().unwrap();
+    assert_eq!(std::fs::read(file.path()).unwrap(), b"abcdefghij");
+    assert_eq!(progress, (1..=100).collect::<Vec<i16>>());
 }
 
 #[test]

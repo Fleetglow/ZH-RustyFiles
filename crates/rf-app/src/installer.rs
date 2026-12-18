@@ -383,7 +383,10 @@ fn allows_betas() -> bool {
 }
 
 fn manager() -> Option<UpdateManager> {
-    UpdateManager::new(GithubSource::new(FORK_REPO, None, allows_betas()), None, None).ok()
+    // A public mirror speeds up downloads; GitHub is still checked so a stale mirror cannot hide updates.
+    let source = GithubSource::new(FORK_REPO, None, allows_betas())
+        .with_gitee_mirror("https://gitee.com/hnz4796/ZH-RustyFiles");
+    UpdateManager::new(source, None, None).ok()
 }
 
 /// "0.1.0 · b241ace · 2026.11.08 02:40": the version, the commit and when it was built. The year stands first so the day and the
