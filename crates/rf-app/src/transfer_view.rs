@@ -702,7 +702,7 @@ mod tests {
     use super::{RingCache, Surface, bytes_text, question_in_dialog, ring_picture, speed_text, surface};
     use crate::settings::TransferProgress;
     use gpui_kit::rgb;
-    use rf_core::{format, transfer as xfer};
+    use rf_core::transfer as xfer;
     use std::sync::Arc;
 
     #[test]
@@ -750,11 +750,20 @@ mod tests {
 
     #[test]
     fn speeds_are_in_the_apps_own_sizes() {
-        // (the word for "a second" is not looked at: another test walks through every interface language at the same time,
-        // and the ending is that language's: "/sn", "/s", "/วินาที")
-        let s = speed_text(46_137_344.0);
-        assert!(s.contains("MB") && s.contains('/') && !s.ends_with('/'), "{s}");
-        assert_eq!(bytes_text((0, 1024)), format!("{} / {}", format::size(0), format::size(1024)));
+        // Parallel locale tests can change the language of the shared size formatter.
+        let speed = speed_text(46_137_344.0);
+        let (size, seconds) = speed.split_once('/').unwrap();
+        let (number, unit) = size.split_once(' ').unwrap();
+        assert!(matches!(number, "44.0" | "44,0" | "46.1" | "46,1"), "{speed}");
+        assert!(matches!(unit, "MB" | "MiB" | "МБ" | "МиБ"), "{speed}");
+        assert_eq!(seconds, crate::t!("sn"));
+
+        let sizes = bytes_text((0, 1024));
+        let (done, total) = sizes.split_once(" / ").unwrap();
+        let (number, unit) = total.split_once(' ').unwrap();
+        assert!(done.starts_with("0 "), "{sizes}");
+        assert!(matches!(number, "1.00" | "1,00" | "1.02" | "1,02"), "{sizes}");
+        assert!(matches!(unit, "KB" | "KiB" | "КБ" | "КиБ"), "{sizes}");
     }
 
     #[test]
