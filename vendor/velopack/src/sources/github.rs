@@ -11,6 +11,7 @@ use super::UpdateSource;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(18);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
 const GITHUB_FEED_TIMEOUT: Duration = Duration::from_secs(10);
+const MIRROR_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct GithubRelease {
@@ -69,8 +70,8 @@ impl GithubSource {
         }
     }
 
-    /// Try a public Gitee mirror first, while still checking GitHub for newer packages.
-    /// GitHub credentials are never forwarded to the mirror.
+    /// Download matching packages from a public Gitee mirror before trying GitHub.
+    /// GitHub supplies the update feed and credentials stay off the mirror.
     pub fn with_gitee_mirror(mut self, repo_url: &str) -> Self {
         self.gitee_mirror = Some(url::Url::parse(repo_url.trim_end_matches('/')).expect("Invalid Gitee repository URL"));
         self
@@ -172,7 +173,7 @@ impl GithubSource {
     fn read_feed(&self, asset: &GithubReleaseAsset, app: &Manifest, deadline: Instant, require_full: bool) -> Result<VelopackAssetFeed, Error> {
         let mut error = Error::Other("Could not find a valid GitHub release feed URL.".to_string());
         for (url, api) in asset.download_urls() {
-            let attempt_deadline = if require_full && !self.is_gitee() {
+            let attempt_deadline = if require_full {
                 // The latest GitHub feed follows a CDN redirect that can take longer than the API request.
                 deadline.min(Instant::now() + GITHUB_FEED_TIMEOUT)
             } else {
@@ -188,10 +189,6 @@ impl GithubSource {
                             && a.FileName.ends_with(".nupkg") && !a.FileName.contains(['/', '\\', ':', '\0'])
                             && digest.len() == len && digest.bytes().all(|b| b.is_ascii_hexdigit())
                     });
-                    if self.is_gitee() {
-                        // A mirror feed is usable only with SHA256 and an attached package, checked below.
-                        feed.Assets.retain(|a| a.SHA256.len() == 64 && a.SHA256.bytes().all(|b| b.is_ascii_hexdigit()));
-                    }
                     if !require_full || feed.Assets.iter().any(|a| a.Type.eq_ignore_ascii_case("Full")) {
                         return Ok(feed);
                     }
@@ -221,14 +218,6 @@ impl GithubSource {
                 Err(e) => trace!("Skipping GitHub release feed '{}': {}", release.name.as_deref().unwrap_or("unknown"), e),
             }
         }
-        if self.is_gitee() {
-            feed.Assets.retain(|a| releases.iter().any(|r| {
-                r.find_asset(&a.FileName).is_some_and(|attachment| attachment.download_urls().next().is_some())
-            }));
-            if !feed.Assets.iter().any(|a| a.Type.eq_ignore_ascii_case("Full")) {
-                return Err(Error::Other("Gitee feed has no attached full package.".to_string()));
-            }
-        }
         Ok(feed)
     }
 
@@ -238,8 +227,19 @@ impl GithubSource {
             Error::Other(format!("Could not find asset '{}' in any GitHub release.", asset.FileName))
         })?;
         let mut error = Error::Other(format!("Could not find a valid URL for GitHub release asset '{}'.", asset.FileName));
+        let mirror_deadline = Instant::now() + MIRROR_DOWNLOAD_TIMEOUT;
         for (url, api) in release_asset.download_urls() {
-            let result = download::download_url_to_file_with_size(url, local_file, Some(&self.get_asset_options(api)), Some(asset.Size), |p| {
+            let mut options = self.get_asset_options(api);
+            if self.is_gitee() {
+                // Bound the total time across mirror URLs even if bytes keep arriving.
+                let remaining_ms = mirror_deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
+                if remaining_ms == 0 {
+                    error = Error::Other("Gitee package download timed out.".to_string());
+                    break;
+                }
+                options.TimeoutMilliseconds = remaining_ms;
+            }
+            let result = download::download_url_to_file_with_size(url, local_file, Some(&options), Some(asset.Size), |p| {
                 // Completion is reported only after verification; retries never move progress backwards.
                 let p = p.min(99);
                 if p > *last_progress {
@@ -278,23 +278,7 @@ impl GithubSource {
 
 impl UpdateSource for GithubSource {
     fn get_release_feed(&self, channel: &str, app: &Manifest, _staged_user_id: &str) -> Result<VelopackAssetFeed, Error> {
-        let deadline = Instant::now() + CHECK_TIMEOUT;
-        let Some(mirror) = self.mirror_source() else {
-            return self.release_feed(channel, app, deadline);
-        };
-        // Keep the combined check inside the app's 20-second deadline.
-        let mirrored = mirror.release_feed(channel, app, Instant::now() + REQUEST_TIMEOUT);
-        let github = self.release_feed(channel, app, deadline);
-        let newest = |feed: &VelopackAssetFeed| feed.Assets.iter()
-            .filter(|a| a.Type.eq_ignore_ascii_case("Full"))
-            .filter_map(|a| Version::parse(&a.Version).ok()).max();
-        match (mirrored, github) {
-            // Equal versions keep GitHub metadata, including its complete delta chain and checksums.
-            (Ok(mirror), Ok(github)) if newest(&mirror).is_some() && newest(&mirror) > newest(&github) => Ok(mirror),
-            (_, Ok(github)) => Ok(github),
-            (Ok(mirror), Err(_)) if newest(&mirror).is_some() => Ok(mirror),
-            (_, Err(e)) => Err(e),
-        }
+        self.release_feed(channel, app, Instant::now() + CHECK_TIMEOUT)
     }
 
     fn download_release_entry(&self, asset: &VelopackAsset, local_file: &Path, progress_sender: Option<Sender<i16>>) -> Result<(), Error> {
@@ -383,35 +367,33 @@ mod tests {
     }
 
     #[test]
-    fn mirror_without_attached_package_falls_back_to_github() {
-        let mirror = mirror_responses(vec![
-            (MIRROR_LIST_PATH, "200 OK", release("2.0.0", false)),
-            ("/feed", "200 OK", package_feed("2.0.0")),
-        ]);
-        let github = mirror_responses(vec![
-            (LIST_PATH, "200 OK", release("1.0.0", true)),
-            ("/feed", "200 OK", package_feed("1.0.0")),
-        ]);
+    fn mirror_does_not_replace_a_missing_github_feed() {
+        let mirror = mirror_responses(vec![]);
+        let github = mirror_responses(vec![(LIST_PATH, "200 OK", r#"[{"prerelease":false,"assets":[]}]"#.into())]);
         let source = GithubSource::new(&github, None, false).with_gitee_mirror(&mirror);
-        let feed = source.get_release_feed("win", &app(), "").unwrap();
-        assert_eq!(feed.Assets[0].Version, "1.0.0");
+        assert!(source.get_release_feed("win", &app(), "").unwrap().Assets.is_empty());
     }
 
     #[test]
-    fn missing_or_invalid_mirror_feed_still_checks_github() {
-        for (status, body) in [("200 OK", "[]"), ("200 OK", "not JSON"), ("503 Service Unavailable", "")] {
-            let mut responses = vec![(MIRROR_LIST_PATH, status, body.into())];
-            if body != "[]" {
-                responses.push(("/api/v5/repos/owner/repo/releases/latest", "503 Service Unavailable", String::new()));
-            }
-            let mirror = mirror_responses(responses);
-            let github = mirror_responses(vec![
-                (LIST_PATH, "200 OK", release("2.0.0", true)),
-                ("/feed", "200 OK", package_feed("2.0.0")),
-            ]);
-            let source = GithubSource::new(&github, None, false).with_gitee_mirror(&mirror);
-            assert_eq!(source.get_release_feed("win", &app(), "").unwrap().Assets[0].Version, "2.0.0");
-        }
+    fn github_feed_check_ignores_mirror_metadata() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mirror = format!("http://{}/owner/repo", listener.local_addr().unwrap());
+        let mut github_feed: VelopackAssetFeed = serde_json::from_str(&package_feed("2.0.0")).unwrap();
+        let mut delta = github_feed.Assets[0].clone();
+        delta.Type = "Delta".into();
+        delta.FileName = "app-2.0.0-delta.nupkg".into();
+        github_feed.Assets.push(delta);
+        let github = mirror_responses(vec![
+            (LIST_PATH, "200 OK", release("2.0.0", true)),
+            ("/feed", "200 OK", serde_json::to_string(&github_feed).unwrap()),
+        ]);
+        let source = GithubSource::new(&github, None, false).with_gitee_mirror(&mirror);
+        let feed = source.get_release_feed("win", &app(), "").unwrap();
+        assert_eq!(feed.Assets.len(), 2);
+        assert_eq!(feed.Assets[0].SHA256, SHA256_A);
+        assert_eq!(feed.Assets[1].Type, "Delta");
+        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
     }
 
     #[test]
@@ -432,10 +414,10 @@ mod tests {
     }
 
     #[test]
-    fn stale_mirror_cannot_hide_a_newer_github_package() {
+    fn mirror_only_version_cannot_replace_github_feed() {
         let mirror = mirror_responses(vec![
-            (MIRROR_LIST_PATH, "200 OK", release("1.0.0", true)),
-            ("/feed", "200 OK", package_feed("1.0.0")),
+            (MIRROR_LIST_PATH, "200 OK", release("3.0.0", true)),
+            ("/feed", "200 OK", package_feed("3.0.0")),
         ]);
         let github = mirror_responses(vec![
             (LIST_PATH, "200 OK", release("2.0.0", true)),
@@ -443,29 +425,6 @@ mod tests {
         ]);
         let source = GithubSource::new(&github, None, false).with_gitee_mirror(&mirror);
         assert_eq!(source.get_release_feed("win", &app(), "").unwrap().Assets[0].Version, "2.0.0");
-    }
-
-    #[test]
-    fn equal_version_keeps_github_checksums_and_delta_plan() {
-        let mirror = mirror_responses(vec![
-            (MIRROR_LIST_PATH, "200 OK", release("2.0.0", true)),
-            ("/feed", "200 OK", package_feed("2.0.0")),
-        ]);
-        let mut github_feed: VelopackAssetFeed = serde_json::from_str(&package_feed("2.0.0")).unwrap();
-        github_feed.Assets[0].SHA256 = "f".repeat(64);
-        let mut delta = github_feed.Assets[0].clone();
-        delta.Type = "Delta".into();
-        delta.FileName = "app-2.0.0-delta.nupkg".into();
-        github_feed.Assets.push(delta);
-        let github = mirror_responses(vec![
-            (LIST_PATH, "200 OK", release("2.0.0", true)),
-            ("/feed", "200 OK", serde_json::to_string(&github_feed).unwrap()),
-        ]);
-        let source = GithubSource::new(&github, None, false).with_gitee_mirror(&mirror);
-        let feed = source.get_release_feed("win", &app(), "").unwrap();
-        assert_eq!(feed.Assets.len(), 2);
-        assert_eq!(feed.Assets[0].SHA256, "f".repeat(64));
-        assert_eq!(feed.Assets[1].Type, "Delta");
     }
 
     #[test]
@@ -488,7 +447,7 @@ mod tests {
     }
 
     #[test]
-    fn mirror_can_supply_a_valid_feed_when_github_is_unavailable() {
+    fn github_error_is_reported_even_with_a_published_mirror() {
         let mirror = mirror_responses(vec![
             (MIRROR_LIST_PATH, "200 OK", release("2.0.0", true)),
             ("/feed", "200 OK", package_feed("2.0.0")),
@@ -498,7 +457,7 @@ mod tests {
             ("/api/v3/repos/owner/repo/releases/latest", "503 Service Unavailable", String::new()),
         ]);
         let source = GithubSource::new(&github, None, false).with_gitee_mirror(&mirror);
-        assert_eq!(source.get_release_feed("win", &app(), "").unwrap().Assets[0].Version, "2.0.0");
+        assert!(source.get_release_feed("win", &app(), "").is_err());
     }
 
     #[test]

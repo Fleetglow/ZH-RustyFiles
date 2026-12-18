@@ -750,20 +750,18 @@ mod tests {
 
     #[test]
     fn speeds_are_in_the_apps_own_sizes() {
-        // Parallel locale tests can change the language of the shared size formatter.
+        // Parallel tests can change the language and size units of the shared formatter.
         let speed = speed_text(46_137_344.0);
         let (size, seconds) = speed.split_once('/').unwrap();
-        let (number, unit) = size.split_once(' ').unwrap();
-        assert!(matches!(number, "44.0" | "44,0" | "46.1" | "46,1"), "{speed}");
-        assert!(matches!(unit, "MB" | "MiB" | "МБ" | "МиБ"), "{speed}");
+        let size = size.replace(',', ".");
+        assert!(matches!(size.as_str(), "44.0 MB" | "44.0 MiB" | "44.0 МБ" | "44.0 МиБ" | "46.1 MB" | "46.1 МБ"), "{speed}");
         assert_eq!(seconds, crate::t!("sn"));
 
         let sizes = bytes_text((0, 1024));
         let (done, total) = sizes.split_once(" / ").unwrap();
-        let (number, unit) = total.split_once(' ').unwrap();
+        let total = total.replace(',', ".");
         assert!(done.starts_with("0 "), "{sizes}");
-        assert!(matches!(number, "1.00" | "1,00" | "1.02" | "1,02"), "{sizes}");
-        assert!(matches!(unit, "KB" | "KiB" | "КБ" | "КиБ"), "{sizes}");
+        assert!(matches!(total.as_str(), "1.00 KB" | "1.00 KiB" | "1.00 КБ" | "1.00 КиБ" | "1.02 KB" | "1.02 КБ"), "{sizes}");
     }
 
     #[test]
