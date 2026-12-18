@@ -1,0 +1,5 @@
+Repository: https://github.com/xerodark/zed-material-theme
+File: themes/zed_material_theme.json
+Commit: e902b96f14d392af3056e50a51ab40696d55b2c2
+Zed extension: material-dark
+Licence: MIT (Copyright (c) 2024 xerodark)

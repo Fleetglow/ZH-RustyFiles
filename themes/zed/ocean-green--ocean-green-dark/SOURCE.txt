@@ -1,0 +1,5 @@
+Repository: https://github.com/tracepanic/zed-ocean-green
+File: themes/ocean-green.json
+Commit: 1a698517da9dd0d0f5c2164869160e1e0e10ccd9
+Zed extension: ocean-green
+Licence: MIT (Copyright (c) 2026 Trace Panic)

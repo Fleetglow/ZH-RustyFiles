@@ -42,9 +42,10 @@
 <p align="center">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe"><img alt="Descargar para Windows" src="https://img.shields.io/badge/Download_for_Windows-FF6A1A?style=for-the-badge&logo=windows11&logoColor=white"></a>
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-mac.dmg"><img alt="Descargar para macOS (beta)" src="https://img.shields.io/badge/Download_for_macOS_(beta)-232326?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Sitio web" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Únete al Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Únete al Discord" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Patrocinar en GitHub" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Invítame a un café" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -54,8 +55,8 @@
 > [!WARNING]
 > **Microsoft Defender y otros antivirus pueden marcar la descarga como troyano (por ejemplo "Trojan:Win32/Wacatac.B!ml"). Es un falso
 > positivo.** Es una estimación por aprendizaje automático sobre el pequeño lanzador que el instalador (Velopack) coloca junto a la
-> aplicación. Estamos trabajando en ello: la próxima versión sustituye ese lanzador por uno propio, compilado desde este repositorio, y
-> estamos esperando un certificado de firma de código de SignPath Foundation para firmar cada versión. Los archivos se han notificado a
+> aplicación. Desde la 1.1.6 ese lanzador es uno propio, compilado desde este repositorio (`crates/rf-launcher`), en el instalador, en el zip portátil y
+> en cada copia actualizada. Seguimos esperando un certificado de firma de código de SignPath Foundation para firmar cada versión. Los archivos se han notificado a
 > Microsoft. Detalles y novedades en [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
 
 > [!IMPORTANT]
@@ -239,24 +240,22 @@ Todas las cifras: un equipo (Ryzen 7 9800X3D, 32 GB, SSD NVMe, Windows 11), novi
 
 ## Qué hace
 
-- **Navegación.** Pestañas que puedes arrastrar fuera a una ventana nueva, sesiones guardadas, doble panel, vistas de detalles, cuadrícula, lista y columnas, agrupación, panel de vista previa, etiquetas de color, el Shelf, recursos compartidos de red y FTP.
+- **Navegación.** Pestañas que puedes arrastrar fuera a una ventana nueva, sesiones guardadas, doble panel, vistas de detalles, cuadrícula, lista, columnas y Fotos, agrupación, panel de vista previa, etiquetas de color, el Shelf, recursos compartidos de red, FTP y SFTP.
 - **Archivos.** Deshacer y rehacer, renombrado masivo, tamaños de carpeta bajo demanda, uso de disco con un mapa de árbol, el menú contextual completo del Explorador, y arrastrar y soltar con cualquier otra app.
 - **Archivos comprimidos.** ZIP, 7z, RAR, tar e ISO se abren como carpetas; ZIP, 7z y tar se pueden editar por dentro.
+- **Convertir.** Clic derecho › Convertir pasa imágenes, sonido, vídeo, documentos, tablas y archivos comprimidos a otros formatos.
 - **Búsqueda.** Un índice de nombres de tus unidades, y búsqueda rápida (<kbd>Alt</kbd>+<kbd>Space</kbd>) para apps, archivos, marcadores y las configuraciones de Windows.
-- **Windows.** Opcionalmente, el gestor de archivos predeterminado, incluidos <kbd>Win</kbd>+<kbd>E</kbd> y los cuadros Abrir y Guardar de otras apps.
+- **Windows.** Opcionalmente, el gestor de archivos predeterminado, incluidos <kbd>Win</kbd>+<kbd>E</kbd> y los cuadros Abrir y Guardar de otras apps. Experimental: el Dock, Inicio y el escritorio, incluso en lugar del Explorador.
 - **49 idiomas**, siguiendo el del sistema.
 
 <details>
 <summary><b>Todas las funciones en detalle</b></summary>
 
-**Navegación.** Pestañas que puedes arrastrar para reordenarlas o sacarlas a una ventana nueva. Guarda las pestañas de una ventana,
+**Navegación.** Pestañas que puedes arrastrar para reordenarlas o sacarlas a una ventana nueva; una pestaña se puede fijar y darle un nombre. Guarda las pestañas de una ventana,
 incluidos los paneles divididos, como una sesión con nombre y ábrela de nuevo más tarde. Una pestaña nueva abre Inicio o la carpeta
-en la que estás (Configuración › General). Doble panel. Vistas de detalles, cuadrícula, lista y columnas (la lista puede llenarse
-columna a columna, como en el Explorador), elementos compactos como la vista compacta del Explorador, agrupación, panel de vista previa,
-búsqueda, etiquetas de color, el Shelf, bibliotecas, recursos compartidos de red y FTP. Una columna de estado de Git.
+en la que estás (Configuración › General). Doble panel. Vistas de detalles, cuadrícula, lista y columnas (la lista puede llenarse columna a columna, como en el Explorador), una vista Fotos que coloca las imágenes con sus propias proporciones (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>), elementos compactos como la vista compacta del Explorador, agrupación, panel de vista previa, búsqueda, etiquetas de color, el Shelf, bibliotecas, recursos compartidos de red, FTP y SFTP (las carpetas de un servidor se abren en una pestaña). Detalles se puede ordenar por varias columnas: <kbd>Shift</kbd>+clic en un segundo encabezado. Las miniaturas se guardan en disco, así que una carpeta se abre más rápido la segunda vez (Configuración › Archivos). Una columna de estado de Git.
 Tamaños de carpeta bajo demanda: haz clic en «Calcular tamaño»; se recuerdan al reiniciar y pueden mostrar el tamaño en disco.
-«Mostrar uso de disco» en una carpeta o unidad enumera lo que ocupa más espacio, del mayor al menor, junto a un mapa de árbol
-en el que puedes hacer clic para navegar. Las carpetas virtuales como Bibliotecas y Galería se abren en rustyfiles, y los
+«Mostrar uso de disco» en una carpeta o unidad enumera lo que ocupa más espacio, del mayor al menor, junto a un mapa de árbol en el que puedes hacer clic para navegar, y busca archivos con el mismo contenido para que las copias sobrantes vayan a la Papelera, dejando una de cada. Las carpetas virtuales como Bibliotecas y Galería se abren en rustyfiles, y los
 dispositivos que Windows lista en Este equipo (teléfonos por USB o Phone Link) aparecen en Dispositivos en la página de Inicio.
 Las carpetas en la nube que Windows conoce (OneDrive, Proton Drive, Dropbox, MEGA y otras) están en la barra lateral.
 
@@ -271,12 +270,14 @@ con contraseña. Añadir, eliminar y renombrar dentro de ZIP, 7z y tar. Crear ZI
 la hace [rarchive](https://github.com/gelenmedya/rarchive), nuestro propio motor en Rust puro (también
 [en crates.io](https://crates.io/crates/rarchive)): descomprime un archivo WinRAR de 1.3 GB diez veces más rápido que UnRAR.
 
+**Convertir.** Clic derecho › Convertir escribe imágenes (JPEG, PNG, WebP, AVIF, GIF, ICO, JPEG XL, SVG y RAW de cámara como origen), sonido (MP3, AAC, FLAC, WAV, AIFF, OGG, Opus como origen), vídeo (MP4, solo sonido, un GIF animado, un fotograma como imagen), documentos (Markdown, HTML y texto a PDF y DOCX, imágenes en un solo PDF, páginas de PDF a imágenes), tablas (CSV, TSV, XLSX, ODS, JSON, HTML, Markdown) y archivos comprimidos (a ZIP, 7z o tar.zst) en otros formatos, junto a los originales. El código es nuestro; para AAC y vídeo usa los codificadores de Windows. Un clic central en un archivo abre un anillo con los formatos en que puede convertirse; <kbd>Shift</kbd>+clic pregunta las opciones del formato (calidad, tasa de bits y demás) y puede guardarlas como predeterminadas. `rustyfiles convert <archivos> --to <formato>` hace lo mismo desde un terminal.
+
 **Windows.** Opcionalmente, el gestor de archivos predeterminado: las carpetas, <kbd>Win</kbd>+<kbd>E</kbd>, Este equipo y la
 Papelera de reciclaje se abren en rustyfiles. Opcionalmente, los cuadros Abrir, Guardar y Seleccionar carpeta de otras apps
 también se abren en rustyfiles (Configuración › Avanzado), y un botón de fijar allí guarda una carpeta de inicio para cada app.
 Las imágenes y vídeos abiertos en Fotos u otra app de la Tienda llegan con su carpeta, así que sus botones Anterior y Siguiente
 funcionan. Las rutas `/select,` y `shell:` del Explorador funcionan. Mica, el modo oscuro y el color de énfasis del sistema.
-Cuando un juego o un render satura la GPU, el dibujo pasa a la CPU y vuelve sin parpadeos.
+Cuando un juego o un render satura la GPU, el dibujo pasa a la CPU y vuelve sin parpadeos. Configuración tiene doce categorías, y la Configuración rápida en Inicio enumera lo que más saca de rustyfiles, a un clic de distancia. Los lectores de pantalla leen la lista de archivos, las pestañas, la barra lateral, la barra de herramientas y la ventana Abrir y Guardar.
 
 **Comandos en la barra de direcciones.** Igual que en el Explorador: pulsa <kbd>Ctrl</kbd>+<kbd>L</kbd>, escribe `cmd`,
 `powershell`, `wt` o `code .` y pulsa <kbd>Enter</kbd>. El texto se interpreta primero como un lugar (una ruta, una unidad,
@@ -307,8 +308,7 @@ la interfaz en sí todavía no se refleja. Las correcciones son bienvenidas: cad
 ## DirectLook
 
 Selecciona un archivo y pulsa <kbd>Space</kbd>: vídeo y audio con su propio reproductor, imágenes, texto y código, el contenido
-de los archivos comprimidos, y una tarjeta de detalles para todo lo demás. Las teclas de flecha recorren la carpeta mientras
-sigue abierta. Se ejecuta como programa propio, así que un vídeo pesado nunca carga el gestor de archivos, y si lo activas
+de los archivos comprimidos, y una tarjeta de detalles para todo lo demás. Las teclas de flecha recorren la carpeta mientras sigue abierta; selecciona dos archivos y pulsa <kbd>Space</kbd> para compararlos. El texto se puede seleccionar y copiar. Se ejecuta como programa propio, así que un vídeo pesado nunca carga el gestor de archivos, y si lo activas
 también funciona en el Explorador y en el escritorio (Configuración › DirectLook).
 
 ## Ferry
@@ -344,10 +344,14 @@ por muchas conexiones a la vez, pausado y reanudado donde se detuvo, torrents y 
 vídeos que se reproducen en DirectLook antes de terminar de descargarse. Es un programa aparte ([código fuente](https://github.com/gelenmedya/hyperdownload), MIT),
 que se descarga solo cuando haces clic en Instalar, se comprueba primero con su SHA-256 y se puede quitar en cualquier momento.
 
+## Complementos
+
+Configuración › Complementos tiene dos más, que se instalan igual y hacemos nosotros (MIT): **HyperTask**, un administrador de tareas cuya ventana nunca se cuelga ([código fuente](https://github.com/gelenmedya/hypertask)), que el Dock puede abrir en lugar del Administrador de tareas de Windows, e **inalterm**, un terminal con GPU para Windows (experimental, [código fuente](https://github.com/gelenmedya/inalterm)). Por ahora solo en main, en la próxima versión: la página es una tienda de tarjetas, cada una marcada como rustyfiles o Comunidad, con una parte de Temas que instala un tema de colores y lo aplica.
+
 ## Experimental en Windows: HyperGlass, el Dock y el escritorio
 
 Desactivado por defecto y en fase temprana: construido y probado en un equipo con dos monitores. Espera asperezas y, por favor,
-cuéntanos lo que encuentres. El Explorador sigue ejecutándose por debajo; no se elimina ni se reemplaza nada de Windows en el disco.
+cuéntanos lo que encuentres. En tres de las cuatro formas de ejecutar rustyfiles (Configuración › General › Cómo se ejecuta rustyfiles) el Explorador sigue ejecutándose por debajo y no se elimina ni se reemplaza nada de Windows en el disco. La cuarta, rustyfiles como shell de Windows, no inicia el Explorador al iniciar sesión; un pequeño guardián devuelve el Explorador si algo sale mal, y al desinstalar todo vuelve a su sitio.
 
 <img alt="Un escritorio con el Dock de rustyfiles abajo (tres islas: Inicio y búsqueda, las apps fijadas y en ejecución, la bandeja y el reloj), el panel Inicio del Dock abierto a la izquierda con apps fijadas y archivos recientes, HyperSearch en el centro con las apps encontradas para adobe, y el centro de control a la derecha con Wi-Fi, Bluetooth, Ethernet, la canción que suena, volumen y brillo" src="docs/readme/shell.png" width="100%">
 
@@ -364,6 +368,10 @@ cuéntanos lo que encuentres. El Explorador sigue ejecutándose por debajo; no s
   la tecla de Windows abre el Inicio del Dock, y <kbd>Alt</kbd>+<kbd>Tab</kbd> abre su selector. Desactiva el Dock y vuelven los
   de Windows.
 - **El escritorio** dibujado por rustyfiles llega con el Dock: tu fondo de pantalla e iconos, con una opción para las esquinas redondeadas.
+- **Estilo del Dock** (Configuración › Dock): islas separadas o una sola barra, y las apps pueden ir justo al lado de Inicio y la búsqueda.
+- **HyperIsland** (Configuración › Dock › HyperIsland, desactivado por defecto): la isla central crece hacia arriba para mostrar lo que acaba de cambiar: el volumen, el brillo, la canción que ha empezado, unos auriculares, el cargador, el idioma del teclado, una unidad USB que se puede quitar con seguridad.
+- **Como shell.** Sin el Explorador funcionan <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> y <kbd>Win</kbd>+<kbd>Space</kbd>, se abre la Configuración de Windows, y una captura de pantalla se hace con <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, el botón del centro de control o `rustyfiles --snip`; su aviso puede copiar el texto de la imagen, leído por el OCR del propio Windows.
+- **HyperMouse** (por ahora solo en main, desactivado por defecto): el movimiento del puntero se difumina y el puntero crece cuando agitas el ratón.
 - **Brillo para cada monitor.** Windows solo tiene un control deslizante para la pantalla propia de un portátil; el centro de control
   del Dock tiene uno para cada monitor. Los monitores externos se configuran por DDC/CI, que casi todos los monitores de escritorio
   de los últimos quince años hablan por DisplayPort, HDMI y DVI. Si un monitor no tiene control deslizante, comprueba que DDC/CI
@@ -405,7 +413,7 @@ scoop install rustyfiles/rustyfiles
 
 **Portátil o ARM64:** un zip portátil y un instalador ARM64 (`rustyfiles-win-arm64-Setup.exe`) están
 en la página de [Versiones](https://github.com/gelenmedya/rustyfiles/releases). Se requiere Windows 11
-(Windows 10 no está probado). Linux está previsto.
+(Windows 10 no está probado). Hay un port a Linux en curso en main; todavía no hay descarga para Linux.
 
 **Carpetas y <kbd>Win</kbd>+<kbd>E</kbd> en rustyfiles:** activa Configuración › Avanzado › Establecer como
 gestor de archivos predeterminado. Puedes desactivarlo en cualquier momento.
@@ -442,7 +450,7 @@ cd rustyfiles
 
 </details>
 
-**¿Preguntas o ideas?** Pásate a saludar en [Discord](https://discord.gg/K2banZ36zJ), o visita
+**¿Preguntas o ideas?** Pásate a saludar en [Discord](https://discord.gg/rustyfiles), o visita
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Por dentro
@@ -457,7 +465,7 @@ cd rustyfiles
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Buscar (<kbd>Enter</kbd> busca también en las subcarpetas) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> o <kbd>F1</kbd> | Paleta de comandos |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | Buscar una carpeta visitada, buscar una pestaña |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>5</kbd> | Detalles, cuadrícula, columnas, tarjetas, lista |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>6</kbd> | Detalles, cuadrícula, columnas, tarjetas, lista, Fotos |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>, <kbd>F6</kbd> | Doble panel, cambiar de panel |
 | <kbd>Shift</kbd>+<kbd>F5</kbd> / <kbd>Shift</kbd>+<kbd>F6</kbd> | Copiar, mover al otro panel |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd> | Duplicar |
@@ -481,6 +489,9 @@ Cada atajo se puede cambiar en Configuración › Acciones: haz clic en un coman
 | `crates/rf-core` | El modelo compartido por ambas plataformas: ubicaciones, historial, entradas, formatos |
 | `crates/rf-archive` | Operaciones de archivos comprimidos: explorar, extraer, crear, editar |
 | `crates/rf-nearby` | Ferry, compartido con la app de macOS |
+| `crates/rf-convert` | El núcleo del conversor: qué se convierte en qué, y la escritura |
+| `crates/rf-launcher` | El pequeño `rustyfiles.exe` que el instalador deja junto a la app |
+| `crates/rf-linux` | El port a Linux, en curso |
 | `crates/rf-player` | El reproductor de vídeo y audio de DirectLook |
 | `crates/rustdecoder` | Nuestro propio motor de vídeo, en curso: MP4/MOV y MKV/WebM; H.264, HEVC, VP9 y AV1 decodificados en la tarjeta gráfica mediante D3D11 Video, con resultados idénticos bit a bit a ffmpeg / dav1d en sus pruebas; ProRes y DNxHR en la CPU; audio y sincronía A/V ([diseño](docs/design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | La app de macOS (AppKit) y su puente con el núcleo en Rust |
@@ -534,7 +545,12 @@ y no cambia nada de Windows en el disco.
 ## Estado
 
 rustyfiles es joven, y su autor lo usa cada día en lugar del Explorador. La app de macOS es una primera beta sobre el mismo
-núcleo, y Linux llegará después. Los informes de errores y las pull requests son bienvenidos.
+núcleo, y un port a Linux crece en main. Los informes de errores y las pull requests son bienvenidos.
+
+## En la prensa
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, diciembre de 2026
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, diciembre de 2026
 
 ## Publicado en
 
@@ -542,6 +558,14 @@ núcleo, y Linux llegará después. Los informes de errores y las pull requests 
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), en la sección Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), en la sección de gestores de archivos
 - [Scoop](https://scoop.sh), desde su propio bucket (ver [Instalación](#instalación))
+
+## Colaboradores
+
+Más de cien personas han enviado código a rustyfiles. Quienes más han aportado hasta ahora: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Encontraron y notificaron en privado problemas de seguridad, para que se corrigieran antes de que nadie más lo supiera: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Todos los que abrieron un issue, probaron una beta o ayudaron a alguien en Discord también forman parte. La lista completa está en [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
 
 ## Patrocinadores
 

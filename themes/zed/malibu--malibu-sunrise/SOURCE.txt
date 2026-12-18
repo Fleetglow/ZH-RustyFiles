@@ -1,0 +1,5 @@
+Repository: https://github.com/michael-andreuzza/malibu-theme-zed
+File: themes/malibu.json
+Commit: 03d2c6cc5dd880778a4ab400dc91a576f8d47101
+Zed extension: malibu
+Licence: MIT (Copyright (c) 2024 Malibu)

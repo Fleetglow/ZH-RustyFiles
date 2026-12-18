@@ -1,0 +1,5 @@
+Repository: https://github.com/vague-theme/vague-zed
+File: themes/vague.json
+Commit: 50e2eaaabd82991895291e66b5512139e64cafe3
+Zed extension: vague
+Licence: MIT (Copyright (c) 2025 Vague Theme contributors)

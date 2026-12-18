@@ -1,0 +1,5 @@
+Repository: https://github.com/ProPrak01/zed-SnowFox-theme
+File: themes/snow-fox.json
+Commit: 29d4703f01cd063d5b1cd18b65714d4d53ab901f
+Zed extension: snow-fox-theme
+Licence: MIT (Copyright (c) 2024 Prakash)

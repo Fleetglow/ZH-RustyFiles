@@ -4,12 +4,15 @@
 //! caller reads (`state_api::write_out`), and exits 0 when every file was converted, 1 when some were not, 2 for a command it cannot
 //! read (with the usage).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use anyhow::{Context, ensure};
 use rf_convert::{AudioFormat, AudioOptions, DocFormat, Metadata, PictureFormat, PictureOptions, TableFormat, TableOptions, TextFormat, VideoOptions, VideoQuality, VideoTarget};
 
 pub const ARG: &str = "convert";
+pub const HEIF_WORKER_ARG: &str = "--heif-worker";
 
 /// What the files are to become: a picture format, or a text one (plain text, Markdown, HTML).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -166,6 +169,70 @@ pub fn run(args: &[String]) -> i32 {
         crate::state_api::write_out(line);
     }
     i32::from(failed > 0)
+}
+
+fn is_heif(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
+}
+
+/// Windows' HEIF codec can report an apartment conflict while copying pixels in the GUI process.
+/// Run these files in the windowless converter process, where Windows can set up its codec.
+pub fn menu_picture(source: &Path, format: PictureFormat, options: &PictureOptions) -> anyhow::Result<PathBuf> {
+    if !is_heif(source) {
+        return rf_win::convert::picture(source, format, options);
+    }
+
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    let output = Command::new(std::env::current_exe()?)
+        .arg(HEIF_WORKER_ARG)
+        .arg(source)
+        .arg(format.ext())
+        .arg(serde_json::to_string(options)?)
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .output()
+        .context("starting the HEIF converter")?;
+    let reply = String::from_utf8_lossy(&output.stdout);
+    let reply = reply.trim_end_matches(['\r', '\n']);
+    if !output.status.success() {
+        ensure!(!reply.is_empty(), "the HEIF converter stopped ({})", output.status);
+        anyhow::bail!("{reply}");
+    }
+    let name = Path::new(reply);
+    ensure!(name.file_name() == Some(name.as_os_str()), "the HEIF converter returned an invalid file name");
+    Ok(source.parent().context("the source has no folder")?.join(name))
+}
+
+fn heif_job(args: &[OsString]) -> anyhow::Result<(PathBuf, PictureFormat, PictureOptions)> {
+    let [source, format, options] = args else { anyhow::bail!("the HEIF converter was started wrongly") };
+    let source = PathBuf::from(source);
+    ensure!(is_heif(&source), "the HEIF converter was not given a HEIF file");
+    let format = format.to_str().and_then(PictureFormat::of_ext).context("unknown picture format")?;
+    let options = serde_json::from_str(options.to_str().context("invalid picture options")?)?;
+    Ok((source, format, options))
+}
+
+/// The helper returns the new file's name on success or the conversion error on failure.
+pub fn run_heif_worker(args: &[OsString]) -> i32 {
+    let result = heif_job(args).and_then(|(source, format, options)| {
+        rf_win::convert::pictures(&[source], format, &options, &AtomicBool::new(false), &|_, _, _| {})
+            .pop()
+            .context("the picture conversion did not run")?
+            .result
+    });
+    match result {
+        Ok(path) => {
+            crate::state_api::write_out(&path.file_name().unwrap_or_default().to_string_lossy());
+            0
+        }
+        Err(e) => {
+            crate::state_api::write_out(&format!("{e:#}"));
+            1
+        }
+    }
 }
 
 /// One line the command prints for a file: "source -> new" (with what could not be kept in brackets), or "source: why".
@@ -333,6 +400,22 @@ mod tests {
 
     fn words(s: &str) -> Vec<String> {
         s.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_heif_worker_keeps_the_source_and_picture_options() {
+        let source = PathBuf::from(r"C:\pictures\photo fête.HEIF");
+        let options = rf_convert::PictureOptions {
+            quality: 75,
+            max_side: Some(1920),
+            background: [45, 28, 12],
+            metadata: Metadata::KeepWithoutLocation,
+            first_frame_only: true,
+        };
+        let mut args = [source.clone().into_os_string(), "webp".into(), serde_json::to_string(&options).unwrap().into()];
+        assert_eq!(super::heif_job(&args).unwrap(), (source, PictureFormat::Webp, options));
+        args[0] = "photo.png".into();
+        assert!(super::heif_job(&args).is_err());
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Repository: https://github.com/shenlong21/zed-dwp-theme
+File: themes/dwp.json
+Commit: 14254008c49cdc2326c0498719a044643d0badb1
+Zed extension: dwp
+Licence: MIT (Copyright (c) 2025 Sachin Jangir)

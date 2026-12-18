@@ -1,0 +1,5 @@
+Repository: https://github.com/version14/zed-theme
+File: themes/version14.json
+Commit: 1be478cbc2f8f066be21ec2d6a220dcc47648048
+Zed extension: version14-theme
+Licence: MIT (Copyright (c) 2026 Mathieu Souflis)

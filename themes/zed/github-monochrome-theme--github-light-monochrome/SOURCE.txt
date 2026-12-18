@@ -1,0 +1,5 @@
+Repository: https://github.com/Nishantdd/github-monochrome-zed
+File: themes/github-light-monochrome.json
+Commit: 4d96a5457c6a394f5b8702951c0db05259c41e95
+Zed extension: github-monochrome-theme
+Licence: MIT (Copyright (c) 2024 Nishant Dahiya)

@@ -1,0 +1,5 @@
+Repository: https://github.com/markosnarinian/koda-zed
+File: themes/koda.json
+Commit: 37261edc39f0a9377cdd30640c969a8251ca1967
+Zed extension: koda-theme
+Licence: MIT (Copyright (c) 2026 Karl Oskar Joosep Nurm)

@@ -1,0 +1,5 @@
+Repository: https://github.com/rschili/zed-theme-vscode-dark-siri-custom
+File: themes/vscode-dark-siri-custom.json
+Commit: 22900e6fb827747473f5b07f8d9112f7c6826565
+Zed extension: vscode-dark-siri-custom
+Licence: MIT (Copyright (c) 2026 Robert Schili)

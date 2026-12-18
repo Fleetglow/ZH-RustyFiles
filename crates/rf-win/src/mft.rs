@@ -116,6 +116,8 @@ pub struct Record {
     pub attrs: u32,
     /// The record carries a size (an unnamed data attribute was in it): an extension record may carry it for its base.
     pub has_size: bool,
+    /// The number of the record's security descriptor in `$Secure` (NTFS 3.0+; 0 when the standard information is the old short one).
+    pub security_id: u32,
 }
 
 pub(crate) const ATTR_STANDARD_INFORMATION: u32 = 0x10;
@@ -177,6 +179,10 @@ pub fn parse_record(rec: &[u8], number: u64) -> Option<Record> {
                     r.created = u64_at(v, 0).unwrap_or(0);
                     r.modified = u64_at(v, 8).unwrap_or(0);
                     r.attrs = u32_at(v, 0x20).unwrap_or(0);
+                    // NTFS 3.0's longer standard information names the security descriptor kept in $Secure
+                    if v.len() >= 0x38 {
+                        r.security_id = u32_at(v, 0x34).unwrap_or(0);
+                    }
                 }
             }
             ATTR_FILE_NAME if !non_resident => {
@@ -345,6 +351,9 @@ pub struct Table {
     pub entries: Vec<Entry>,
     pub links: Vec<Link>,
     pool: String,
+    /// The security descriptor number of each folder (record number, `$Secure` id), for a reader that must leave out what a user
+    /// cannot list (the administrator helper, see `rf_elevate`: it asks one folder of each number for its descriptor).
+    pub dir_security: Vec<(u32, u32)>,
 }
 
 impl Table {
@@ -366,6 +375,9 @@ impl Table {
             if r.has_size {
                 e.size = r.size;
                 e.flags |= Entry::SIZED;
+            }
+            if r.dir && r.security_id != 0 {
+                self.dir_security.push((number, r.security_id));
             }
         } else if r.has_size && e.flags & Entry::SIZED == 0 && e.size == 0 {
             e.size = r.size;
@@ -470,7 +482,7 @@ pub fn read_volume(volume: &str, cancel: &std::sync::atomic::AtomicBool) -> std:
     let cluster = b.bytes_per_cluster as u64;
     // records beyond the table's size are not records yet
     let total = (mft.size / rs as u64) as usize;
-    let mut t = Table { entries: vec![Entry::default(); total], links: Vec::with_capacity(total + total / 8), pool: String::with_capacity(total * 12) };
+    let mut t = Table { entries: vec![Entry::default(); total], links: Vec::with_capacity(total + total / 8), pool: String::with_capacity(total * 12), dir_security: Vec::new() };
     // The disk reads the next piece while the one before is parsed, and a piece is parsed on every core: one thread doing both took
     // 9 s for a C: drive of 5.4 million records, the disk alone can read the table in about two.
     const CHUNK: usize = 16 << 20;

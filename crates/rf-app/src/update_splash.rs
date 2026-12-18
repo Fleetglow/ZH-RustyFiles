@@ -125,7 +125,7 @@ pub fn run() {
             is_minimizable: false,
             ..Default::default()
         };
-        let view = match cx.open_window(options, |_, cx| cx.new(|_| Splash { frame: None, old: Vec::new() })) {
+        let view = match cx.open_window_sync(options, |_, cx| cx.new(|_| Splash { frame: None, old: Vec::new() })) {
             Ok(w) => w,
             Err(e) => {
                 log::warn!("update splash: {e:#}");

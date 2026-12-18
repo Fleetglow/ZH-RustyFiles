@@ -1,0 +1,5 @@
+Repository: https://github.com/phibr0/zed-min-theme
+File: themes/min-theme.json
+Commit: 0efe9ac439bd27ceb19d6506ed4986d9f348e216
+Zed extension: min-theme
+Licence: MIT (Copyright (c) 2024 Phillip)

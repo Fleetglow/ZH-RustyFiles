@@ -5,6 +5,7 @@
       "name": "HyperDownload",
       "version": "0.2.1",
       "license": "MIT",
+      "by": "rustyfiles",
       "source": "https://github.com/gelenmedya/hyperdownload",
       "files": {
         "x64": {
@@ -32,26 +33,68 @@
         "url": "https://github.com/gelenmedya/hyperdownload/releases/download/v0.2.1/hyperdownload-0.2.1-extension.zip",
         "sha256": "596732d4aee175ddafb7b14421a74686f8e9f7d2b04a4cb6bfebd6679304f187",
         "size": 24124
-      }
+      },
+      "icon": "https://raw.githubusercontent.com/gelenmedya/hyperdownload/main/assets/hyperdownload-256.png"
     },
     {
       "id": "hypertask",
       "name": "HyperTask",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "license": "MIT",
+      "by": "rustyfiles",
       "source": "https://github.com/gelenmedya/hypertask",
       "files": {
         "x64": {
-          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.1.1/hypertask-0.1.1-x64.zip",
-          "sha256": "e2600b2eac069cf6b9a8d8c0c38fe22d69e86e58eb02ad4c684713d6d67ee985",
-          "size": 10075436
+          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.2.0/hypertask-0.2.0-x64.zip",
+          "sha256": "1110461e7fb888751c25f36d30f8ee69b1842988a26b546055b22579504718be",
+          "size": 10305494
         },
         "arm64": {
-          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.1.1/hypertask-0.1.1-arm64.zip",
-          "sha256": "19236d1294f2045077b30b5839e2f13548919372007656b122ef6294900fc19b",
-          "size": 9564539
+          "url": "https://github.com/gelenmedya/hypertask/releases/download/v0.2.0/hypertask-0.2.0-arm64.zip",
+          "sha256": "3070629603d32ce98a019df49b97523d6d4a0b6c255b3e01b3e11fca40026e67",
+          "size": 9794400
         }
-      }
+      },
+      "icon": "https://raw.githubusercontent.com/gelenmedya/hypertask/main/assets/hypertask.ico"
+    },
+    {
+      "id": "inalterm",
+      "name": "inalterm",
+      "version": "0.1.4",
+      "license": "MIT",
+      "by": "rustyfiles",
+      "source": "https://github.com/gelenmedya/inalterm",
+      "experimental": true,
+      "files": {
+        "x64": {
+          "url": "https://github.com/gelenmedya/inalterm/releases/download/v0.1.4/inalterm-0.1.4-x64.zip",
+          "sha256": "9f886e5c2b1ba2f974e8957c16ef0a25a55ff55df2091745de60a85253c2c65d",
+          "size": 14767844
+        },
+        "arm64": {
+          "url": "https://github.com/gelenmedya/inalterm/releases/download/v0.1.4/inalterm-0.1.4-arm64.zip",
+          "sha256": "a6e197cf6cffb62a1ab34c1b1a6d7db32a469bd73213e87085b25e6e4c57f698",
+          "size": 14315788
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/gelenmedya/inalterm/main/crates/inalterm/assets/icon.svg"
+    },
+    {
+      "id": "battray",
+      "name": "BatTray",
+      "version": "2.7.0",
+      "license": "MIT",
+      "by": "community",
+      "author": "MertBak",
+      "source": "https://github.com/MertBak/battray",
+      "files": {
+        "x64": {
+          "url": "https://github.com/MertBak/battray/releases/download/v2.7.0/battray-2.7.0-x64.zip",
+          "sha256": "68d1ebc3c39fab90d7622543e6b3f897bd6172b7a044c3227df2f2a54ea96a9b",
+          "size": 364366
+        }
+      },
+      "icon": "https://raw.githubusercontent.com/MertBak/battray/v2.7.0/docs/icon.png"
     }
   ]
 }

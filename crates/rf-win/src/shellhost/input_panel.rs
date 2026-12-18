@@ -54,3 +54,20 @@ pub fn show(view: View) -> Result<()> {
         result
     }
 }
+
+/// Win+Space with no Explorer: asks the window in front to switch to the next keyboard layout, as Windows 10's own input
+/// switcher (part of Explorer) does. False when no window is in front. Posted, not sent: a program that hangs holds nothing up.
+pub fn next_keyboard_layout() -> bool {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, PostMessageW, WM_INPUTLANGCHANGEREQUEST};
+    // INPUTLANGCHANGE_FORWARD with HKL_NEXT: "the next layout in the list", whichever one is active now
+    const INPUTLANGCHANGE_FORWARD: usize = 0x0002;
+    const HKL_NEXT: isize = 1;
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.0.is_null() {
+            return false;
+        }
+        PostMessageW(Some(front), WM_INPUTLANGCHANGEREQUEST, WPARAM(INPUTLANGCHANGE_FORWARD), LPARAM(HKL_NEXT)).is_ok()
+    }
+}

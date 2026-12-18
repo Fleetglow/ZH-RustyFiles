@@ -1,0 +1,5 @@
+Repository: https://github.com/yathink3/carbon-react-color-theme-zed
+File: themes/pure.json
+Commit: c0c3179b630ef6729944e64d63f915c0c4d05ebe
+Zed extension: maya-react-theme
+Licence: MIT (Copyright (c) 2024 Yathin K)

@@ -1,0 +1,5 @@
+Repository: https://github.com/Takk8IS/chatgpt-theme-for-zed
+File: themes/chatgpt.json
+Commit: 20d202c34718ad4fb748d9d6c6454aa8daee5983
+Zed extension: chatgpt
+Licence: MIT (Copyright (c) 2024 Takk8IS)

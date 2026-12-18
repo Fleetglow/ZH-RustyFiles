@@ -2,9 +2,9 @@
 //! in when asked, and the dock asked once: sending something to the bin or emptying it left the dock's icon as it was until a restart.
 //!
 //! One feed for all the docks of the process: the bin's folders are watched as the desktop does (`rf_win::desktop::binwatch`), the
-//! state is asked of the shell (`SHQueryRecycleBin`) after each change, and a slow check every [`RECHECK_EVERY`] asks again and also
+//! state is read from those folders after each change, and a slow check every [`RECHECK_EVERY`] asks again and also
 //! watches a bin folder that did not exist before (a drive's first delete makes it). Islands observe [`BinState`] and ask for the bin's
-//! icon again only when the state turns. READ-ONLY: nothing in the bin is listed, opened or touched.
+//! icon again only when the state turns. Only the first valid pair is needed.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -16,8 +16,6 @@ use rf_win::dock::Place;
 use super::plan;
 
 const RECHECK_EVERY: Duration = Duration::from_secs(30);
-/// The most the shell is waited for (it is asked on the shell thread, like the dock's icons).
-const SHELL_LIMIT: Duration = Duration::from_secs(5);
 
 /// The bin's state as last asked (`None` until the first answer). Observers are told only when it changes.
 pub(super) struct BinState {
@@ -53,8 +51,11 @@ pub(super) fn start(cx: &mut App) {
             let (dirs, full) = cx
                 .background_executor()
                 .spawn(async move {
-                    let full = rf_win::sta::call(SHELL_LIMIT, || rf_win::recycle::info().ok().map(|(n, _)| n > 0)).flatten();
-                    (rf_win::desktop::binwatch::existing_bin_dirs(), full)
+                    // (issue 2113: the folders, not the shell. `SHQueryRecycleBin` on the shared shell thread took that thread for half an
+                    // hour with a bin of 125,000 items, and the start menu's app list waits on the same thread)
+                    let dirs = rf_win::desktop::binwatch::existing_bin_dirs();
+                    let full = rf_win::recycle::is_full();
+                    (dirs, full)
                 })
                 .await;
             for dir in dirs {
@@ -69,17 +70,14 @@ pub(super) fn start(cx: &mut App) {
                     Err(e) => log::warn!("dock: recycle bin folder not watched: {e}"),
                 }
             }
-            // (no answer from the shell: the picture is left as it is)
-            if let Some(full) = full {
-                cx.update(|cx| {
-                    if cx.try_global::<BinState>().is_some_and(|s| s.full != Some(full)) {
-                        log::info!("dock: the recycle bin is {} now", if full { "full" } else { "empty" });
-                        // a picture another dock made a moment ago is of the old state
-                        super::icons::forget_shared(&icon_key());
-                        cx.update_global::<BinState, _>(|s, _| s.full = Some(full));
-                    }
-                });
-            }
+            cx.update(|cx| {
+                if let Some(full) = full && cx.try_global::<BinState>().is_some_and(|s| s.full != Some(full)) {
+                    log::info!("dock: the recycle bin is {} now", if full { "full" } else { "empty" });
+                    // a picture another dock made a moment ago is of the old state
+                    super::icons::forget_shared(&icon_key());
+                    cx.update_global::<BinState, _>(|s, _| s.full = Some(full));
+                }
+            });
             if pokes.next().await.is_none() {
                 return;
             }

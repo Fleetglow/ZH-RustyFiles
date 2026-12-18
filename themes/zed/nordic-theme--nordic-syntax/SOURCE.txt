@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/nordic-theme-zed
+File: themes/nordic.json
+Commit: e48f535234e916f96123957356725ae3d3fa429d
+Zed extension: nordic-theme
+Licence: MIT (Copyright © 2024 blaqat)

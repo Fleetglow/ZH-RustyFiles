@@ -1,0 +1,5 @@
+Repository: https://github.com/Giossue/carbon-theme
+File: themes/carbon-theme.json
+Commit: ab73b5162a07513d75ebf49ecc175a126764b851
+Zed extension: carbon-theme
+Licence: MIT (Copyright (c) 2026 Giossue)

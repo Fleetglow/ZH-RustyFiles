@@ -1,0 +1,5 @@
+Repository: https://github.com/charmingruby/g-slowpoke-zed-theme
+File: themes/g-slowpoke-theme.json
+Commit: e257c3de2a31c8cc62b3085b136f82a17744d68d
+Zed extension: g-slowpoke-theme
+Licence: MIT (Copyright (c) 2026 Gustavo Dias)

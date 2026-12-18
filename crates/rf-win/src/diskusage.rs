@@ -51,6 +51,7 @@ pub struct Progress {
 }
 
 /// The finished tree. Id 0 is the folder that was walked.
+#[derive(Clone)]
 pub struct DiskTree {
     root: PathBuf,
     parent: Vec<u32>,
@@ -390,15 +391,37 @@ impl DiskTree {
         }
     }
 
-    /// The ids of `i`'s direct children (empty for files and empty folders).
-    pub fn children(&self, i: u32) -> std::ops::Range<u32> {
-        match self.slot[i as usize] {
+    /// The ids of `i`'s direct children (none for files and empty folders).
+    pub fn children(&self, i: u32) -> impl Iterator<Item = u32> + '_ {
+        let ids = match self.slot[i as usize] {
             NONE => 0..0,
             d => {
                 let f = self.dir_first[d as usize];
                 f..f + self.dir_count[d as usize]
             }
+        };
+        // (one that was taken out has no parent any more, see `remove`)
+        ids.filter(|&c| self.parent[c as usize] != NONE)
+    }
+
+    /// Takes `i`, with everything in it, out of the tree: it was deleted, so its size leaves every folder above it. The other ids
+    /// stay as they are.
+    pub fn remove(&mut self, i: u32) {
+        let mut above = self.parent(i);
+        let (size, alloc, files) = (self.size(i), self.allocated(i), self.files(i));
+        self.parent[i as usize] = NONE;
+        while let Some(p) = above {
+            let d = self.slot[p as usize] as usize;
+            self.size[p as usize] -= size;
+            self.dir_alloc[d] -= alloc;
+            self.dir_files[d] = self.dir_files[d].saturating_sub(files);
+            above = self.parent(p);
         }
+    }
+
+    /// Whether `i` is `dir` or lies in it.
+    pub fn lies_in(&self, i: u32, dir: u32) -> bool {
+        std::iter::successors(Some(i), |&c| self.parent(c)).any(|c| c == dir)
     }
 
     /// `i`'s children, biggest first (ties by name, plain byte order: this runs on every redraw
@@ -570,7 +593,7 @@ mod tests {
         assert_eq!(t.parent(deep), Some(a));
         assert_eq!(t.path(deep), root.join("a").join("deep"));
         let empty = t.find(&root.join("empty")).unwrap();
-        assert!(t.is_dir(empty) && t.size(empty) == 0 && t.children(empty).is_empty());
+        assert!(t.is_dir(empty) && t.size(empty) == 0 && t.children(empty).next().is_none());
         // children sum to the parent, on disk never below the logical size
         for i in 0..t.len() as u32 {
             if t.is_dir(i) {
@@ -582,6 +605,29 @@ mod tests {
         let order: Vec<&str> = t.sorted_children(0, Metric::Logical).into_iter().map(|c| t.name(c)).collect();
         assert_eq!(order, ["a", "b", "top.txt", "empty"]);
         assert!(t.memory() > 0 && !t.cancelled());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_removed_entry_leaves_every_folder_above_it() {
+        let root = temp_tree("remove");
+        let mut t = build(&root);
+        let id = |t: &DiskTree, p: &str| t.find(&root.join(p));
+        let (a, deep, one) = (id(&t, "a").unwrap(), id(&t, "a/deep").unwrap(), id(&t, "a/one.bin").unwrap());
+        let two = id(&t, "a/deep/two.mp4").unwrap();
+        assert!(t.lies_in(two, a) && t.lies_in(a, a) && t.lies_in(a, 0) && !t.lies_in(a, deep) && !t.lies_in(one, deep));
+        t.remove(deep);
+        assert_eq!((t.size(a), t.files(a)), (1000, 1));
+        assert_eq!((t.size(0), t.files(0)), (1400, 3));
+        assert_eq!(t.allocated(0), t.children(0).map(|c| t.allocated(c)).sum::<u64>());
+        assert_eq!(t.sorted_children(a, Metric::Logical), [one]);
+        assert_eq!((id(&t, "a/deep"), id(&t, "a/deep/two.mp4"), id(&t, "a/one.bin")), (None, None, Some(one)));
+        // taken out twice, or inside something already taken out: nothing above changes again
+        t.remove(deep);
+        t.remove(two);
+        t.remove(one);
+        assert_eq!((t.size(a), t.files(a), t.allocated(a)), (0, 0, 0));
+        assert_eq!((t.size(0), t.files(0)), (400, 2));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -683,7 +729,7 @@ mod tests {
         let deep = t.find(Path::new(r"D:\docs\DEEP")).expect("names match without regard to case");
         assert_eq!((t.size(deep), t.parent(deep), t.path(deep)), (20, Some(docs), PathBuf::from(r"D:\").join("Docs").join("Deep")));
         let empty = t.find(Path::new(r"D:\Empty")).unwrap();
-        assert!(t.is_dir(empty) && t.children(empty).is_empty());
+        assert!(t.is_dir(empty) && t.children(empty).next().is_none());
         assert!(t.find(Path::new(r"D:\Link")).is_none() && t.find(Path::new(r"D:\$MFT")).is_none());
         for i in 0..t.len() as u32 {
             if t.is_dir(i) {

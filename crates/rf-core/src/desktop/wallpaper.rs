@@ -105,12 +105,32 @@ impl Wallpaper {
     /// `WallPaper` is Windows' transcoded copy of whatever was applied last, while the desktop's own value is the original picture the
     /// user chose for it. (The COM source already answers for the current desktop.)
     pub fn pictures(&self) -> Vec<Option<PathBuf>> {
+        self.pictures_with(&|_| true)
+    }
+
+    /// [`Self::pictures`] with the disk asked (`readable`: the file can be opened), for whoever draws the picture.
+    ///
+    /// WHY (Discord, 2026-12-16: a black desktop on every screen with rustyfiles as the shell, whatever picture was set). The desktop's
+    /// own value is written by Explorer. With no Explorer nothing updates it: a picture set through the system call only reaches
+    /// `WallPaper`, and the desktop's value went on naming an older picture that was no longer there, so the colour was drawn for
+    /// good. Two rules follow. A `WallPaper` that is not Windows' transcoded copy is an original itself and the last word. And a
+    /// desktop's value whose file is gone gives way to `WallPaper` (Explorer shows its transcoded copy then, too).
+    pub fn pictures_with(&self, readable: &dyn Fn(&Path) -> bool) -> Vec<Option<PathBuf>> {
         let own = (self.source == Source::Registry)
             .then(|| self.per_desktop.iter().find(|d| d.current).and_then(|d| d.picture.clone()))
-            .flatten();
+            .flatten()
+            .filter(|p| readable(p));
         self.monitors
             .iter()
-            .map(|m| if self.kind == BackgroundKind::SolidColor { None } else { own.clone().or_else(|| m.picture.clone()) })
+            .map(|m| {
+                if self.kind == BackgroundKind::SolidColor {
+                    return None;
+                }
+                match (&own, &m.picture) {
+                    (Some(_), Some(p)) if !is_transcoded_copy(p) && readable(p) => Some(p.clone()),
+                    _ => own.clone().or_else(|| m.picture.clone()),
+                }
+            })
             .collect()
     }
 }
@@ -466,6 +486,16 @@ mod tests {
         let mut c = w.clone();
         c.source = Source::DesktopWallpaperCom;
         assert!(c.pictures().iter().all(|p| p.as_deref().is_some_and(is_transcoded_copy)));
+        // a desktop's value whose file is gone gives way to the transcoded copy (the black desktop of 2026-12-16)
+        assert!(w.pictures_with(&|p| is_transcoded_copy(p)).iter().all(|p| p.as_deref().is_some_and(is_transcoded_copy)));
+        // a WallPaper that is an original itself (set through the system call, which with no Explorer never reaches the desktop's
+        // value) is the last word, unless its own file is gone
+        let mut set_by_call = w.clone();
+        for m in &mut set_by_call.monitors {
+            m.picture = Some(PathBuf::from(r"D:\new.png"));
+        }
+        assert!(set_by_call.pictures().iter().all(|p| p.as_deref() == Some(Path::new(r"D:\new.png"))));
+        assert!(set_by_call.pictures_with(&|p| p != Path::new(r"D:\new.png")).iter().all(|p| p.as_deref() == Some(Path::new(r"D:\two.png"))));
         // a desktop without a value falls back to the registry's WallPaper
         let r2 = base().cu_binary(KEY_VIRTUAL_DESKTOPS, "VirtualDesktopIDs", &a).cu_binary(KEY_VIRTUAL_DESKTOPS, "CurrentVirtualDesktop", &a);
         let w2 = read_registry(&r2, &mons());

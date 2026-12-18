@@ -1,0 +1,5 @@
+Repository: https://github.com/iftekhar-ifat/optima-theme
+File: themes/optima.json
+Commit: ae25d9b12e997b0a046f54d3575aaf676b33cfba
+Zed extension: optima-theme
+Licence: MIT (Copyright (c) 2024 Iftekhar)

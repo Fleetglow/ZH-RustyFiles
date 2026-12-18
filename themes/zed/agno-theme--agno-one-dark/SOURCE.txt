@@ -1,0 +1,5 @@
+Repository: https://github.com/devalexandre/agno-theme
+File: zed/themes/agno-theme.json
+Commit: 9bb8d2db42fbb9bc71dc932b548a6e2c664de25b
+Zed extension: agno-theme
+Licence: MIT (Copyright (c) 2026 devalexandre)

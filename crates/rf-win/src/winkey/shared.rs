@@ -93,6 +93,11 @@ pub struct Shared {
     win_e_on: AtomicBool,
     /// Win+1 .. Win+9 are ours: the dock runs and stands in for Windows' taskbar, beside Explorer too (issue 91).
     digits_on: AtomicBool,
+    /// Win+S and Win+Q are ours: they open the dock's search instead of Windows' (a setting, off unless asked for).
+    search_on: AtomicBool,
+    /// Win+A (bit 0) and Win+N (bit 1) are ours: they open the dock's control centre and notifications instead of Windows' Quick
+    /// Settings and notification panel, which Explorer answers beside the dock.
+    panels_on: AtomicU8,
     log_only: AtomicBool,
     fullscreen: AtomicBool,
     /// The clock's reading at the last heartbeat, plus one (0: never stamped).
@@ -125,6 +130,8 @@ impl Shared {
             combos_on: AtomicBool::new(false),
             win_e_on: AtomicBool::new(false),
             digits_on: AtomicBool::new(false),
+            search_on: AtomicBool::new(false),
+            panels_on: AtomicU8::new(0),
             log_only: AtomicBool::new(log_only),
             fullscreen: AtomicBool::new(false),
             heartbeat: AtomicU64::new(0),
@@ -185,6 +192,7 @@ impl Shared {
     /// (the layer notices at its next event). Used when the keyboard shows Alt up while the chord believes it is held.
     pub fn close_current_chord(&self) {
         let n = self.open_seq.load(Ordering::Relaxed);
+        self.chord_held.store(false, Ordering::Relaxed);
         self.chord_closed(((n & 0xFFFF) as u16).max(1));
     }
 
@@ -239,6 +247,30 @@ impl Shared {
     /// Win+1 .. Win+9 are to be taken ([`Shared::digits_on`]).
     pub fn set_digits(&self, on: bool) {
         self.digits_on.store(on, Ordering::Relaxed);
+    }
+
+    pub fn search_on(&self) -> bool {
+        self.search_on.load(Ordering::Relaxed)
+    }
+
+    /// Win+S and Win+Q are to be taken ([`Shared::search_on`]).
+    pub fn set_search(&self, on: bool) {
+        self.search_on.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether the chord `c` of the dock's panels (Win+A, Win+N) is to be taken.
+    pub fn panel_on(&self, c: super::machine::Combo) -> bool {
+        let bit = match c {
+            super::machine::Combo::ControlCentre => 1,
+            super::machine::Combo::Notifications => 2,
+            _ => return false,
+        };
+        self.panels_on.load(Ordering::Relaxed) & bit != 0
+    }
+
+    /// Win+A and Win+N are to be taken ([`Shared::panel_on`]).
+    pub fn set_panels(&self, control_centre: bool, notifications: bool) {
+        self.panels_on.store(u8::from(control_centre) | (u8::from(notifications) << 1), Ordering::Relaxed);
     }
 
     /// True when the whole layer must pass every key: the heartbeat is stale or was never made (the interface's thread is not
@@ -437,5 +469,15 @@ mod tests {
         s.set_wanted(true, false);
         assert!(s.win_on() && !s.alt_on());
         assert!(Shared::new(Arc::new(Clock::manual()), true).log_only());
+    }
+
+    #[test]
+    fn closing_the_current_chord_clears_chord_held_at_once() {
+        let (_, s) = shared();
+        let seq = s.next_seq();
+        s.set_chord_held(true);
+        s.close_current_chord();
+        assert!(!s.chord_held());
+        assert_eq!(s.take_reset(), Some(Reset { seq, give_up: false }));
     }
 }

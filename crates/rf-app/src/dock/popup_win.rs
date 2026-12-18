@@ -29,9 +29,14 @@ pub fn open_hidden<V: Render + 'static>(
         is_resizable: false,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
+        // GPUI draws a window that is not the active one at 30 frames a second at most unless the pointer moves over it. A panel
+        // put away by a click elsewhere, or by another window taking the foreground, is not active any more while its closing
+        // motion runs, so that motion ran in a few steps (issue 2119, and a report on 2026-12-13: the notifications panel closed at a
+        // low rate, the control centre sometimes). A pop-up draws only while it is shown and something in it moves.
+        inactive_frame_interval: None,
         ..Default::default()
     };
-    match cx.open_window(opts, move |window, cx| cx.new(|cx| build(window, cx))) {
+    match cx.open_window_sync(opts, move |window, cx| cx.new(|cx| build(window, cx))) {
         Ok(h) => {
             let _ = h.update(cx, |_, window, cx| {
                 window.on_window_should_close(cx, move |_, cx| {

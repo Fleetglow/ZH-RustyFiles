@@ -1,0 +1,5 @@
+Repository: https://github.com/gebeto/brogrammer-theme
+File: themes/brogrammer.json
+Commit: f212e6deaf7cc5880e82c6156515609e79a1a56b
+Zed extension: brogrammer-theme
+Licence: MIT (Copyright (c) 2026 Yaroslav Nychkalo)

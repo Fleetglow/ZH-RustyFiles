@@ -1,0 +1,5 @@
+Repository: https://github.com/e-simpson/new-darcula-z
+File: themes/newdarcula.json
+Commit: 78ec1bc09c9be871ab7d0a181d0ecf7f84023b46
+Zed extension: new-darcula
+Licence: MIT (Copyright (c) 2024 Evan Simpson)

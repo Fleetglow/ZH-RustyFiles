@@ -27,6 +27,11 @@ use crate::thumbs::Bgra;
 const RESOURCES_MAX: u64 = 64 << 20;
 /// Largest width × height accepted (PSB allows 300 000 × 300 000).
 const PIXELS_MAX: u64 = 300_000 * 300_000;
+/// Largest width and height each (the PSB format's own limit). Every buffer below is sized from the header's numbers before
+/// any data is read, so a header of a few bytes asking for more ended the whole program (reported privately).
+const SIDE_MAX: u32 = 300_000;
+/// Most channels a file may have (Photoshop's own limit).
+const CHANNELS_MAX: u16 = 56;
 
 pub fn handles(path: &Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -81,7 +86,7 @@ fn read(file: File, size: u32) -> Option<RgbaImage> {
         return None;
     }
     let hd = Header { psb: version == 2, channels: be16(&h[12..14]), height: be32(&h[14..18]), width: be32(&h[18..22]), depth: be16(&h[22..24]), mode: be16(&h[24..26]) };
-    if hd.width == 0 || hd.height == 0 || hd.width as u64 * hd.height as u64 > PIXELS_MAX {
+    if hd.width == 0 || hd.height == 0 || hd.width > SIDE_MAX || hd.height > SIDE_MAX || hd.channels > CHANNELS_MAX || hd.width as u64 * hd.height as u64 > PIXELS_MAX {
         return None;
     }
     // colour mode data
@@ -183,13 +188,19 @@ fn merged(f: &mut File, start: u64, hd: &Header, size: u32) -> Option<RgbaImage>
     let compression = be16(&c);
     let data_at = start + 2;
     let channels = hd.channels as usize;
+    // (nothing read below can be longer than what is left of the file)
+    let left = f.metadata().ok()?.len().saturating_sub(data_at);
     // where each (plane, row) starts and how long it is
     let rows: Box<dyn Fn(usize, usize) -> (u64, usize)> = match compression {
         0 => Box::new(move |p, y| (data_at + ((p * h + y) * row_bytes) as u64, row_bytes)),
         1 => {
             let entry = if hd.psb { 4 } else { 2 };
             let count = channels.checked_mul(h)?;
-            let mut table = vec![0u8; count.checked_mul(entry)?];
+            let table_len = count.checked_mul(entry)?;
+            if table_len as u64 > left {
+                return None;
+            }
+            let mut table = vec![0u8; table_len];
             let mut br = BufReader::with_capacity(256 << 10, &mut *f);
             br.read_exact(&mut table).ok()?;
             let lens: Vec<u32> = table.chunks_exact(entry).map(|e| if entry == 4 { be32(e) } else { be16(e) as u32 }).collect();
@@ -215,6 +226,9 @@ fn merged(f: &mut File, start: u64, hd: &Header, size: u32) -> Option<RgbaImage>
             if compression == 0 {
                 f.read_exact(&mut row).ok()?;
             } else {
+                if len as u64 > left {
+                    return None;
+                }
                 packed.resize(len, 0);
                 f.read_exact(&mut packed).ok()?;
                 unpack_bits(&packed, &mut row)?;
@@ -325,6 +339,28 @@ mod tests {
         let r = read(File::open(&dir).unwrap(), 512);
         let _ = std::fs::remove_file(&dir);
         r
+    }
+
+    #[test]
+    fn a_header_asking_for_huge_buffers_is_refused() {
+        // RGB, RLE, 8-bit; the header's numbers ask for tables of gigabytes, and the file holds a few dozen bytes
+        for (channels, height, width) in [(65_535u16, 1_000_000u32, 1u32), (56, 300_000, 300_000), (3, 1, 4_000_000_000)] {
+            let mut v = Vec::new();
+            v.extend_from_slice(b"8BPS");
+            v.extend_from_slice(&2u16.to_be_bytes());
+            v.extend_from_slice(&[0; 6]);
+            v.extend_from_slice(&channels.to_be_bytes());
+            v.extend_from_slice(&height.to_be_bytes());
+            v.extend_from_slice(&width.to_be_bytes());
+            v.extend_from_slice(&8u16.to_be_bytes());
+            v.extend_from_slice(&3u16.to_be_bytes());
+            v.extend_from_slice(&[0; 4]); // colour mode data
+            v.extend_from_slice(&[0; 4]); // image resources
+            v.extend_from_slice(&[0; 8]); // layers (PSB: 8 bytes)
+            v.extend_from_slice(&1u16.to_be_bytes()); // RLE
+            v.extend_from_slice(&[0; 16]);
+            assert!(decode(&v).is_none());
+        }
     }
 
     #[test]

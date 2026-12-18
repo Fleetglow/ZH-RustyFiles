@@ -1,0 +1,5 @@
+Repository: https://github.com/shoenot/witchesbrew.zed
+File: themes/witchesbrew-bright.json
+Commit: 732f17b8bb822db7034401f99131a1887113f549
+Zed extension: witchesbrew-theme
+Licence: MIT (Copyright (c) 2025 Shurjo Sakib Masood)

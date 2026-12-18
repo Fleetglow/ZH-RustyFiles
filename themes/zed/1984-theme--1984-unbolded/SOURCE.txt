@@ -1,0 +1,5 @@
+Repository: https://github.com/chenmijiang/zed-1984
+File: themes/1984.json
+Commit: 573e09cb6ec5b410cd671e97334b021aa431f8d4
+Zed extension: 1984-theme
+Licence: MIT (Copyright (c) 2025 chenmi)

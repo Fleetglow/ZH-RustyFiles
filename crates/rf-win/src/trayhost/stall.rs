@@ -12,8 +12,8 @@
 pub enum StallEvent {
     /// The beat has not moved for this many seconds (reported once per stall).
     Stalled { secs: u64 },
-    /// The beat moves again after a reported stall.
-    Recovered,
+    /// The beat moves again after a reported stall that lasted this many seconds.
+    Recovered { secs: u64 },
 }
 
 pub struct StallWatch {
@@ -31,9 +31,10 @@ impl StallWatch {
     /// `beat` is the counter now, `now_secs` any clock that only goes forward.
     pub fn observe(&mut self, beat: u64, now_secs: u64) -> Option<StallEvent> {
         if self.last_beat != Some(beat) {
+            let still = now_secs.saturating_sub(self.last_change_at);
             self.last_beat = Some(beat);
             self.last_change_at = now_secs;
-            return if std::mem::take(&mut self.reported) { Some(StallEvent::Recovered) } else { None };
+            return if std::mem::take(&mut self.reported) { Some(StallEvent::Recovered { secs: still }) } else { None };
         }
         let still = now_secs.saturating_sub(self.last_change_at);
         if still >= self.limit_secs && !self.reported {
@@ -72,7 +73,7 @@ mod tests {
         let mut w = StallWatch::new(10);
         w.observe(1, 0);
         assert!(matches!(w.observe(1, 10), Some(StallEvent::Stalled { .. })));
-        assert_eq!(w.observe(2, 15), Some(StallEvent::Recovered));
+        assert_eq!(w.observe(2, 15), Some(StallEvent::Recovered { secs: 15 }));
         assert_eq!(w.observe(3, 20), None);
         // and a second stall is reported again
         assert_eq!(w.observe(3, 30), Some(StallEvent::Stalled { secs: 10 }));

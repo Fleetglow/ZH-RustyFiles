@@ -27,6 +27,7 @@ pub fn settings_on(s: &Settings) -> Vec<String> {
         ("shell_own_switcher", crate::dock::parts::runs(s, Part::Switcher)),
         ("shell_tray_host", crate::dock::parts::runs(s, Part::TrayHost)),
         ("shell_hide_taskbar", crate::dock::parts::runs(s, Part::Taskbar)),
+        ("shell_volume_keys", crate::dock::parts::runs(s, Part::VolumeKeys)),
     ]
     .into_iter()
     .filter(|(_, on)| *on)

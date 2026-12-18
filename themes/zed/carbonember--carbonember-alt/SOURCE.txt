@@ -1,0 +1,5 @@
+Repository: https://github.com/HurrellT/CarbonEmber
+File: themes/CarbonEmber.json
+Commit: 870ddcd870b46f532432be69190c017ed775d549
+Zed extension: carbonember
+Licence: MIT (Copyright (c) 2021 James Simpson)

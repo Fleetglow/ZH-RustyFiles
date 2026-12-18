@@ -1,0 +1,5 @@
+Repository: https://github.com/evgenii-sergeev/zed-ep-133
+File: themes/ep-133.json
+Commit: 7c4ef0daa367d03f9bdf59142cb4cb65e814efa4
+Zed extension: ep-133-theme
+Licence: MIT (Copyright (c) 2026 Evgenii Sergeev)

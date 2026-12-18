@@ -1,0 +1,5 @@
+Repository: https://github.com/webhooked/oscura-zed
+File: themes/oscura.json
+Commit: fa0e50c90c9f0fbdce8171e9608e10db3c8ca8c9
+Zed extension: oscura
+Licence: MIT (Copyright (c) 2025 Webhooked)

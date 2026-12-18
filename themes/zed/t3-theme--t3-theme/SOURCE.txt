@@ -1,0 +1,5 @@
+Repository: https://github.com/stpn48/t3-zed-theme
+File: themes/t3-theme.json
+Commit: c65fa306758befc345aeb490f135e955405fbc8c
+Zed extension: t3-theme
+Licence: MIT (Copyright (c) 2025 stepan)

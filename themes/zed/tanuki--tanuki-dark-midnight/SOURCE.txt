@@ -1,0 +1,5 @@
+Repository: https://github.com/dylf/zed-tanuki
+File: themes/tanuki.json
+Commit: 7d8d8cce94ac0c1b6dd1bafa4733fdc4241cbe00
+Zed extension: tanuki
+Licence: MIT (Copyright (c) 2024 Dylan Fontaine)

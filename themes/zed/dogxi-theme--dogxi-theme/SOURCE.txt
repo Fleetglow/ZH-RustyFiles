@@ -1,0 +1,5 @@
+Repository: https://github.com/dogxii/dogxi-theme-zed
+File: themes/dogxi-theme.json
+Commit: 22a7cf3f82ec022b499431f2c5f81ca40280f22f
+Zed extension: dogxi-theme
+Licence: MIT (Copyright (c) 2025 Dogxi)

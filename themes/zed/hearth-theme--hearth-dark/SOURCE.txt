@@ -1,0 +1,5 @@
+Repository: https://github.com/ryanfurrer/hearth-theme
+File: zed/themes/hearth.json
+Commit: 5afac811abb8cb88993acf6d63a39c50c414e128
+Zed extension: hearth-theme
+Licence: MIT (Copyright (c) 2026 Ryan Furrer)

@@ -1,0 +1,5 @@
+Repository: https://github.com/0rtbo/0-protan-prism-theme
+File: themes/0.json
+Commit: df6de40c328a3f509440d5dce45b44b9d12d61dc
+Zed extension: 0-protan-prism-theme
+Licence: MIT (Copyright (c) 2026 Brian Ortega)

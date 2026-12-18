@@ -1,0 +1,5 @@
+Repository: https://github.com/kirqe/zed-ocean-dark-motifs-theme
+File: themes/ocean-dark-motifs.json
+Commit: 85601b4698201179c6dfcf8407a9489bbaf3dc21
+Zed extension: ocean-dark-motifs
+Licence: MIT (Copyright (c) 2024 kirqe)

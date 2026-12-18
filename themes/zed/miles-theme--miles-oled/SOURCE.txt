@@ -1,0 +1,5 @@
+Repository: https://github.com/imkarmona/miles-theme
+File: themes/miles.json
+Commit: 535d0f8490700df84c863090afc9950fda729b90
+Zed extension: miles-theme
+Licence: MIT (Copyright (c) 2026 imkarmona)

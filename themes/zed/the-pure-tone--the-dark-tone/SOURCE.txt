@@ -1,0 +1,5 @@
+Repository: https://github.com/hupeh/the-pure-tone
+File: themes/the-pure-tone.json
+Commit: 36d5dd70c4d120c756772ddd2573244102efb028
+Zed extension: the-pure-tone
+Licence: MIT (Copyright (c) 2025 Hupeh)

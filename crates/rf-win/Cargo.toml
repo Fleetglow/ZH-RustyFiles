@@ -48,7 +48,7 @@ cfb = "0.14"
 # SFTP (sftp.rs, issue 1379): pure Rust SSH on ring, which is already here through rustls; aws-lc-rs, the default, wants CMake and NASM
 russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-ctr", "cipher-aes-gcm", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1"] }
 russh-sftp = "4"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
 
 [dev-dependencies]
 # the glass_shot example reads and writes pictures

@@ -133,6 +133,9 @@ impl Core {
             // unknown here, the icon got the messages of version 0, and its menu never opened (issue 22). Told "yes", the program
             // goes on to `NIM_SETVERSION`, which Explorer accepts for the icon it holds, and both lists agree.
             Relayed::Done(Outcome::Delivered(0)) if own.is_some_and(|o| o.new_icon) && !self.cfg.answer_first_add_as_explorer => 1,
+            // A forward that did not wait (a message delivered while this thread already waited for Explorer) has no answer
+            // from Explorer: the sender gets what a tray of our own would say, as if there were no Explorer at all.
+            Relayed::Done(Outcome::Posted) => isize::from(own.is_some_and(|o| o.answer)),
             Relayed::Done(outcome) => reply_for(outcome),
             Relayed::NoTarget => isize::from(own.is_some_and(|o| o.answer)),
         }
@@ -600,6 +603,18 @@ mod tests {
             r.core.on_copydata(DW_NOTIFY_ICON, &block(&req(Nim::Modify, d)), raw());
             assert_eq!(r.core.shared.snapshot().icons[0].tip, "later", "{o:?}");
         }
+    }
+
+    #[test]
+    fn a_message_passed_on_without_waiting_is_answered_by_the_model() {
+        // A nested relay passes the message on without waiting (relay.rs), so Explorer's answer never comes back.
+        let r = rig(Some(200), CoreConfig::default());
+        r.relay.set_outcome(Outcome::Posted);
+        let add = icon_block(Nim::Add, 1, 1, nif::MESSAGE, 0);
+        assert_eq!(r.core.on_copydata(DW_NOTIFY_ICON, &add, raw()), 1, "a new icon: the add worked at this tray");
+        assert_eq!(r.core.on_copydata(DW_NOTIFY_ICON, &add, raw()), 0, "the same icon again");
+        assert_eq!(r.core.on_copydata(DW_NOTIFY_ICON, &icon_block(Nim::Modify, 1, 1, nif::TIP, 0), raw()), 1);
+        assert_eq!(r.core.on_copydata(DW_NOTIFY_ICON, &icon_block(Nim::Modify, 9, 9, nif::TIP, 0), raw()), 0);
     }
 
     #[test]

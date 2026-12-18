@@ -1,0 +1,5 @@
+Repository: https://github.com/frypan05/Lumin
+File: themes/Lumin.json
+Commit: f844ceedd2c27aa1d20f2a820396a9581d990cc1
+Zed extension: lumin-theme
+Licence: MIT (Copyright (c) 2026 Daksh Sharma)

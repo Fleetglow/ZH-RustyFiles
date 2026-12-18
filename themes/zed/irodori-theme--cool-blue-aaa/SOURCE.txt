@@ -1,0 +1,5 @@
+Repository: https://github.com/agrahamlincoln/irodori
+File: themes/irodori-cool.json
+Commit: eadfec7f301ddc24d33a60c8e32aa8baecb1a288
+Zed extension: irodori-theme
+Licence: MIT (Copyright (c) 2026 Graham Rounds)

@@ -152,14 +152,11 @@ fn undo_op(op: UndoOp, cx: &mut App) {
                 let r = rf_win::recycle::restore_moved(&pairs, &|| cancel.load(std::sync::atomic::Ordering::Relaxed));
                 // an item whose old place is taken goes to the shell's restore, which asks what to do
                 if !r.taken.is_empty() {
-                    let wanted: Vec<String> = r.taken.iter().map(|(_, bin)| bin.to_string_lossy().to_lowercase()).collect();
-                    let items: Vec<_> = rf_win::recycle::list()?
-                        .into_iter()
-                        .filter(|it| wanted.contains(&it.parsing_path.to_lowercase()))
-                        .collect();
-                    if !items.is_empty() {
-                        rf_win::recycle::restore(&items)?;
-                    }
+                    let wanted: Vec<String> = r.taken.iter().map(|(_, bin)| bin.to_string_lossy().into_owned()).collect();
+                    // (the items are found from the paths themselves; listing the whole bin asked the file system for every item, issue 2113)
+                    let items = rf_win::recycle::items_by_keys(&wanted)?;
+                    anyhow::ensure!(items.len() == wanted.len(), t!("öğeler geri dönüşüm kutusunda bulunamadı"));
+                    rf_win::recycle::restore(&items)?;
                 }
                 anyhow::ensure!(r.done > 0 || !r.taken.is_empty() || r.gone == 0, t!("öğeler geri dönüşüm kutusunda bulunamadı"));
                 Ok(true)

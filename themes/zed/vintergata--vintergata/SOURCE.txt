@@ -1,0 +1,5 @@
+Repository: https://github.com/webhooked/vintergata-zed
+File: themes/vintergata.json
+Commit: 15f254a1c2ffe21571dbcb5dbe71b37540c8b032
+Zed extension: vintergata
+Licence: MIT (Copyright (c) 2024 Webhooked)

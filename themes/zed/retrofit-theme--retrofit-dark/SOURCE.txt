@@ -1,0 +1,5 @@
+Repository: https://github.com/snapsnapturtle/retrofit-zed
+File: themes/retrofit.json
+Commit: 4a9b89ecb293cb9897e9f294836baf88c67e25ca
+Zed extension: retrofit-theme
+Licence: MIT (Copyright (c) 2025 Jonah Möller)

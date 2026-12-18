@@ -1,0 +1,5 @@
+Repository: https://github.com/RiverMatsumoto/zed-gruvbox-material-neovim
+File: themes/gruvbox-material-neovim.json
+Commit: 843104e23008ca834d42e91c9c91e62cd44b0442
+Zed extension: gruvbox-material-neovim
+Licence: MIT (Copyright (c) 2024 Jakob Beckmann (@f4z3r))

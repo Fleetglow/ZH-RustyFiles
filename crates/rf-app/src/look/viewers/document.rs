@@ -31,7 +31,11 @@ impl Render for DocView {
         match (&self.doc, &self.text) {
             (Some(Err(e)), _) => div().size_full().p_4().text_color(p.danger).child(crate::i18n::td(e)).into_any_element(),
             // (a document comes as Markdown: its right-to-left paragraphs are drawn by `rtl_markdown`, as a Markdown file's)
-            (_, Some(text)) => page.child(TextView::new(text).selectable(true).markdown_extensions(super::rtl_markdown::extensions())).into_any_element(),
+            (_, Some(text)) => page.child(TextView::new(text).selectable(true).markdown_extensions(super::rtl_markdown::extensions()).on_link_click(|url, ev, window, cx| {
+                    if super::rtl_markdown::click_opens(ev) {
+                        super::rtl_markdown::open_link(url, window, cx)
+                    }
+                })).into_any_element(),
             _ => div().size_full().p_6().text_sm().text_color(p.text_secondary).child(t!("Açılıyor…")).into_any_element(),
         }
     }

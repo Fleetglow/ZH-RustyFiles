@@ -6,11 +6,12 @@
 //! that; see `DesktopView::label_line`). Each copy is one more run of glyphs from the text system's cache: no blur, no offscreen
 //! pass, nothing that is worked out per frame (the view is drawn when something changed, not on a timer).
 //!
-//! WHY THESE COPIES. A pixel one step beside a stroke of a letter is covered by every copy whose shift points that way. Four copies
-//! at the diagonals cover each of the four sides of a stroke twice, and a lower copy (the drop) covers the pixels under it, so the
-//! least-covered side of a stroke is darkened by `1 - (1 - a)^2` with `a` the diagonal copies' opacity. At 0.55 that is 80 % black
-//! right beside the white strokes, which is what the contrast figures below are computed from. The first version had three copies
-//! below the text only (one pixel to each side and under it), which left the top of every letter on the bare picture.
+//! WHY THESE COPIES. Explorer's shadow is one blurred copy shifted right and down, so the dark is deepest at the bottom right
+//! and falls off on every side — a soft blob hugging the glyphs. GPUI has no blur, so the blob is nine copies at under a pixel
+//! of shift: a strong one in place, neighbours around it, the (1, 1) corner strongest of the shifted ones. A pixel under a
+//! stroke is covered by most of them, which is what the contrast figures below are computed from. A few *sharp* copies pushed a
+//! full pixel or more away (the first attempt here) left the top edge of the letters bare — on a light wallpaper the white tops
+//! melted into the picture — and threw a displaced ghost at the bottom right; the sub-pixel spread darkens the footprint itself.
 //!
 //! THEMES. The ink is the same in the light and the dark theme: the name sits on the user's picture, not on a surface of the theme.
 //! A selected name sits on the selection fill (the accent at a third of its strength over the picture), and the same shadow is under
@@ -25,14 +26,19 @@ pub struct Layer {
     pub alpha: f32,
 }
 
-/// The copies, drawn first (lowest first). The four diagonals do the work at the stroke's edges; the drop under the line gives the
-/// softer fall-off below.
-pub const LAYERS: [Layer; 5] = [
-    Layer { dx: 0.0, dy: 2.0, alpha: 0.30 },
-    Layer { dx: -1.0, dy: -1.0, alpha: 0.55 },
-    Layer { dx: 1.0, dy: -1.0, alpha: 0.55 },
-    Layer { dx: -1.0, dy: 1.0, alpha: 0.55 },
-    Layer { dx: 1.0, dy: 1.0, alpha: 0.55 },
+/// The copies, drawn first (lowest first if several share a spot). The blob in place, its neighbours at half a pixel, the
+/// bottom-right corner strongest. This is the same nine copies the view draws (`LABEL_HALO` in `view.rs`); the two lists are
+/// kept in step by hand.
+pub const LAYERS: [Layer; 9] = [
+    Layer { dx: 0.0, dy: 0.0, alpha: 0.50 },
+    Layer { dx: 0.5, dy: 0.5, alpha: 0.42 },
+    Layer { dx: -0.5, dy: 0.5, alpha: 0.22 },
+    Layer { dx: 0.5, dy: -0.5, alpha: 0.16 },
+    Layer { dx: -0.5, dy: -0.5, alpha: 0.10 },
+    Layer { dx: 0.8, dy: 0.8, alpha: 0.14 },
+    Layer { dx: 0.0, dy: 0.8, alpha: 0.20 },
+    Layer { dx: 0.8, dy: 0.0, alpha: 0.10 },
+    Layer { dx: -0.8, dy: 0.0, alpha: 0.06 },
 ];
 
 /// The opacity of the white text on top.
@@ -47,12 +53,12 @@ pub fn shifted(layer: Layer, unit: f32) -> (f32, f32) {
     (layer.dx * u, layer.dy * u)
 }
 
-/// How dark the pixel directly beside a stroke gets on its least-covered side (0 = untouched, 1 = black): the copies whose shift
-/// points at that side add up as `1 - product(1 - alpha)`.
+/// How dark the pixel under a stroke gets (0 = untouched, 1 = black): the copies sit within a pixel of the glyphs, so a pixel
+/// under the white letters is reached by nearly all of them and the darkness adds up as `1 - product(1 - alpha)`. It is an
+/// upper bound — a pixel at a glyph edge is missed by the copies shifted away from it — which is why the tests keep a margin
+/// over the contrast floor instead of meeting it exactly.
 pub fn edge_darkness() -> f32 {
-    // the four sides of a stroke: a pixel to its right is reached by every copy shifted right, and so on
-    let sides: [fn(&Layer) -> bool; 4] = [|l| l.dx >= 1.0, |l| l.dx <= -1.0, |l| l.dy >= 1.0, |l| l.dy <= -1.0];
-    sides.iter().map(|reaches| 1.0 - LAYERS.iter().filter(|l| reaches(l)).map(|l| 1.0 - l.alpha).product::<f32>()).fold(1.0, f32::min)
+    1.0 - LAYERS.iter().map(|l| 1.0 - l.alpha).product::<f32>()
 }
 
 fn linear(c: f32) -> f32 {
@@ -103,12 +109,16 @@ mod tests {
     const BLACK: (f32, f32, f32) = (0.0, 0.0, 0.0);
 
     #[test]
-    fn every_side_of_a_stroke_is_covered_at_least_80_percent() {
-        let d = edge_darkness();
-        assert!(d >= 0.79, "{d}");
-        // the drop alone would leave the top of a letter bare: the diagonals reach all four sides
-        let drop_only = 1.0 - (1.0 - LAYERS[0].alpha);
-        assert!(drop_only < 0.5, "the drop is the soft part, not the edge");
+    fn the_blob_under_the_text_is_dark_enough_and_stays_close_to_the_glyphs() {
+        // the copies sit within a pixel of the text, like Explorer's blurred drop: under a stroke nearly every copy lands, so
+        // the pixel there darkens by about 1 - product(1 - alpha); nothing is pushed a full pixel or more away, which is what
+        // threw a displaced ghost copy past the bottom-right edge and left the top edge bare
+        let under: f32 = 1.0 - LAYERS.iter().map(|l| 1.0 - l.alpha).product::<f32>();
+        assert!(under >= 0.55, "{under}");
+        assert!(LAYERS.iter().all(|l| l.dx.abs() <= 0.8 && l.dy.abs() <= 0.8), "sub-pixel shifts only: no displaced ghost");
+        let down_right: f32 = 1.0 - LAYERS.iter().filter(|l| l.dx >= 0.0 && l.dy >= 0.0).map(|l| 1.0 - l.alpha).product::<f32>();
+        let up_left: f32 = 1.0 - LAYERS.iter().filter(|l| l.dx < 0.0 && l.dy < 0.0).map(|l| 1.0 - l.alpha).product::<f32>();
+        assert!(down_right > up_left, "deepest to the bottom right, like Explorer's drop: {down_right} vs {up_left}");
     }
 
     #[test]
@@ -139,11 +149,13 @@ mod tests {
     }
 
     #[test]
-    fn the_old_shadow_was_not_enough_on_white() {
-        // one pixel to each side and under it, never above: what the first version drew
-        let old = [(0.0f32, 1.0f32, 0.55f32), (1.0, 1.0, 0.40), (-1.0, 1.0, 0.40), (0.0, 2.0, 0.25)];
-        let top_side: f32 = 1.0 - old.iter().filter(|l| l.1 <= -1.0).map(|l| 1.0 - l.2).product::<f32>();
-        assert_eq!(top_side, 0.0, "nothing above the strokes");
+    fn the_sharp_copies_pushed_a_pixel_away_left_the_top_edge_bare() {
+        // the previous attempt: three copies a full pixel or more right/down and none in place. Under a stroke they stack to
+        // the same darkness, so the contrast model cannot tell them apart — but they darken nothing at the glyphs' top and
+        // left edges, and on a light wallpaper the white tops melted into the picture there.
+        let sharp = [(1.0f32, 1.0f32, 0.62f32), (0.0, 1.0, 0.30), (2.0, 2.0, 0.20)];
+        assert!(sharp.iter().all(|l| l.0 >= 1.0 || l.1 >= 1.0), "nothing in place: the footprint itself stayed bare");
+        assert!(LAYERS.iter().any(|l| l.dx == 0.0 && l.dy == 0.0), "the blob now covers the footprint, top edge included");
     }
 
     #[test]
@@ -159,9 +171,10 @@ mod tests {
 
     #[test]
     fn the_shift_is_a_pixel_at_the_shown_scale_and_never_vanishes() {
-        assert_eq!(shifted(LAYERS[1], 1.0), (-1.0, -1.0));
-        assert_eq!(shifted(LAYERS[4], 1.0 / 1.5), (0.6666667, 0.6666667), "a 150 % display: a physical pixel is 2/3 of a logical one");
-        assert_eq!(shifted(LAYERS[0], 0.1), (0.0, 1.2), "a tiny preview still shifts by the floor");
+        assert_eq!(shifted(LAYERS[0], 1.0), (0.0, 0.0), "the centre copy stays in place at any scale");
+        assert_eq!(shifted(LAYERS[1], 1.0), (0.5, 0.5));
+        assert_eq!(shifted(LAYERS[1], 1.0 / 1.5), (0.33333334, 0.33333334), "a 150 % display: a physical pixel is 2/3 of a logical one");
+        assert_eq!(shifted(LAYERS[5], 0.1), (0.48000002, 0.48000002), "a tiny preview still shifts by the floor");
         assert!(LAYERS.iter().all(|l| l.alpha > 0.0 && l.alpha < 1.0));
         assert_eq!(TEXT_ALPHA, 1.0);
     }

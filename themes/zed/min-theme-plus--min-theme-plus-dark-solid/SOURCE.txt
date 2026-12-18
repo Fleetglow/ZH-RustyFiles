@@ -1,0 +1,5 @@
+Repository: https://github.com/NiFate/zed-min-theme-plus
+File: themes/min-theme-plus.json
+Commit: 045559afb5144efbe7402309e34ef2a2b717392a
+Zed extension: min-theme-plus
+Licence: MIT (Copyright (c) 2025 NiFate)

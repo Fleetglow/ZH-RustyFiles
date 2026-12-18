@@ -45,6 +45,37 @@ pub const RESTORE_RETRY_MAX_MS: u64 = 30_000;
 /// After this many retries the host stops trying; the guard, which was not told it can go, is what is left.
 pub const RESTORE_RETRY_LIMIT: u32 = 12;
 
+/// A taskbar window that was hidden by us and is visible again is hidden again at the next tick: nothing in
+/// Windows announces that Explorer re-showed it. When Explorer re-shows it FASTER than the tick can hold it
+/// down, the hide and the show fight for ever: a flickering taskbar and an Explorer busy at idle (issue 2842,
+/// on a Windows 10 22H2 machine). Like the dock windows' minimize budget (`rf_win::stayup`), the fight is
+/// bounded: after [`FIGHT_MOST`] re-hides of one window within [`FIGHT_WINDOW_MS`] the window is left visible
+/// for good. The budget starts fresh when the screens change or Explorer restarts: those re-shows are the
+/// ordinary ones, and a taskbar made again is not the old one's fight.
+pub const FIGHT_MOST: u32 = 12;
+pub const FIGHT_WINDOW_MS: u64 = 10_000;
+
+/// The re-hides of one window within the stretch that began at `since`.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Fight {
+    since: u64,
+    count: u32,
+}
+
+impl Fight {
+    /// May the window be hidden again at `now` (ms on any clock that only goes forward)? Counts the re-hide when it may.
+    fn may(&mut self, now: u64) -> bool {
+        if now.saturating_sub(self.since) >= FIGHT_WINDOW_MS {
+            *self = Fight { since: now, count: 0 };
+        }
+        if self.count >= FIGHT_MOST {
+            return false;
+        }
+        self.count += 1;
+        true
+    }
+}
+
 /// How long the dock may take to let go of its desktop-toolbar band (Explorer answers the removal and recomputes the work area). After
 /// that the dock gets its band back and nothing is set.
 pub const EDGE_DOCK_WAIT_MS: u64 = 3_000;
@@ -77,10 +108,17 @@ pub trait HideWorld {
     fn monitors(&mut self) -> Vec<MonitorGeom>;
     /// Explorer may park taskbars on other monitors while any display is in full screen.
     fn any_fullscreen(&mut self) -> bool { false }
+    /// The rectangles of the monitors that have a full-screen program in front. The default says "all of them" while
+    /// [`HideWorld::any_fullscreen`] is true: a world that cannot tell the monitors apart leaves every taskbar alone, as before.
+    fn fullscreen_rects(&mut self) -> Vec<[i32; 4]> {
+        if self.any_fullscreen() { self.monitors().into_iter().map(|m| m.rect).collect() } else { Vec::new() }
+    }
     /// Does Explorer's taskbar hide itself (its own auto-hide is on)? Then it reserves no strip, and a band that is registered with
     /// Explorer is the whole reservation - kept by Explorer through every recomputation of the work area. (A work area set behind
     /// Explorer's back is lost at each of them: measured, it came back seconds to a minute later, and never on a second monitor.)
     fn explorer_keeps_bands(&mut self) -> bool { false }
+    /// Whether Explorer's taskbar hides itself now (`None`: not known), for putting the work areas back.
+    fn taskbar_autohides(&mut self) -> Option<bool> { None }
     /// The docks on the other monitors register these bands with Explorer themselves (monitor id, thickness in device px), as the
     /// dock on the primary monitor does with its own. An empty list: none, the registrations are given back. Does not wait.
     fn dock_other_bands(&mut self, bands: &[(String, i32)]) {
@@ -194,6 +232,10 @@ pub struct Controller {
     restore_pending: bool,
     restore_attempts: u32,
     next_restore_ms: u64,
+    /// The re-show fight budget of each window that was hidden by us and came back (see [`FIGHT_MOST`]).
+    fights: Vec<(isize, Fight)>,
+    /// Handles whose fight is over: the window is left visible and is not asked again, until it is gone.
+    given_up: Vec<isize>,
 }
 
 impl Controller {
@@ -230,6 +272,8 @@ impl Controller {
             restore_pending: false,
             restore_attempts: 0,
             next_restore_ms: 0,
+            fights: Vec::new(),
+            given_up: Vec::new(),
         }
     }
 
@@ -319,6 +363,8 @@ impl Controller {
             self.next_guard_try_ms = 0;
             self.guard_fault = None;
             self.refusal = None;
+            self.fights.clear();
+            self.given_up.clear();
             self.reconcile(w);
         } else {
             self.leave(w);
@@ -338,6 +384,9 @@ impl Controller {
     /// and unaccounted for, since only a VISIBLE window is ever hidden again. After a real restart the old windows are gone or
     /// foreign (new process, new start time) and are dropped; the new taskbar is hidden by the pass that follows.
     pub fn explorer_restarted(&mut self, w: &mut dyn HideWorld) {
+        // A taskbar made again has handles of its own: the old windows' fights say nothing about it.
+        self.fights.clear();
+        self.given_up.clear();
         if self.want
             && !self.hidden.is_empty()
             && let Ok(live) = w.list_taskbars()
@@ -381,7 +430,10 @@ impl Controller {
 
     /// `WM_DISPLAYCHANGE`: the screens were given new work areas. That is not Explorer taking ours back, so the sets it needs are
     /// not refused for the ones before it (a monitor switched off and on would otherwise wait up to a minute for the strip).
+    /// A taskbar re-shown around the change is the ordinary kind: the fight budgets start fresh.
     pub fn screens_changed(&mut self, w: &mut dyn HideWorld) {
+        self.fights.clear();
+        self.given_up.clear();
         self.throttle.reset();
         self.displays_changed(w);
     }
@@ -464,11 +516,14 @@ impl Controller {
                 self.guard_failures = 0;
             }
         }
-        // Do not re-hide or take work areas while Explorer is handling full screen on ANY monitor.
+        // Do not take work areas while Explorer is handling full screen on ANY monitor.
         if w.any_fullscreen() {
             if matches!(self.edge, Edge::Releasing { .. }) {
                 self.edge = Edge::Releasing { since_ms: w.now_ms() };
             }
+            // (Discord report of 2026-12-16, 1.3.0-beta.1: a taskbar of ANOTHER monitor that Explorer shows meanwhile is hidden again; leaving all of them alone
+            // made it come up at the bottom edge or at a notification for as long as the video played)
+            self.rehide_beside_fullscreen(w);
             return;
         }
         // 2. Is there an Explorer taskbar at all? (Nothing is started for a session where there is none.)
@@ -493,6 +548,7 @@ impl Controller {
         self.refresh_bars(&live);
         self.adopt_late_hides(w, &live);
         let to_hide = tbmodel::windows_to_hide(&live);
+        let to_hide = self.cap_fights(w, &live, to_hide);
         if to_hide.is_empty() {
             if self.hidden.is_empty() {
                 self.refusal = Some(Refusal::NothingToHide);
@@ -504,6 +560,30 @@ impl Controller {
         }
         self.hide_pass(w, &live, to_hide);
         self.release_unheld_edge(w);
+    }
+
+    /// While a program is full screen on one monitor: hides again the taskbar windows of the OTHER monitors that Explorer showed
+    /// (its secondary taskbar waits below the edge and slides up at a notification or when the pointer reaches the edge). Only the
+    /// hide: the edge, the work areas and the dock's band stay as they are while anything is full screen (issue 777). The window
+    /// of the full-screen monitor itself is not touched.
+    fn rehide_beside_fullscreen(&mut self, w: &mut dyn HideWorld) {
+        if self.hidden.is_empty() || self.guard != GuardStatus::Confirmed {
+            return;
+        }
+        let fs = w.fullscreen_rects();
+        if fs.is_empty() {
+            return;
+        }
+        let Ok(live) = w.list_taskbars() else { return };
+        let mons: Vec<[i32; 4]> = w.monitors().into_iter().map(|m| m.rect).collect();
+        let to_hide: Vec<Target> = tbmodel::windows_to_hide(&live)
+            .into_iter()
+            .filter(|t| live.iter().find(|l| l.handle == t.handle).is_some_and(|l| !tbmodel::on_monitor_of(l.rect, &mons, &fs)))
+            .collect();
+        let to_hide = self.cap_fights(w, &live, to_hide);
+        if !to_hide.is_empty() {
+            self.hide_pass(w, &live, to_hide);
+        }
     }
 
     /// The edge is ours but no taskbar of ours is hidden any more (Explorer restarted and its new taskbar could not be hidden, or was
@@ -595,6 +675,55 @@ impl Controller {
             self.refusal = None;
             w.log(&format!("taskbar: {adopted} taskbar window(s) hidden a moment late are taken on as ours"));
         }
+    }
+
+    /// Windows hidden by us that are visible again are counted as re-shows of Explorer (see [`FIGHT_MOST`]); a window whose budget
+    /// is used up is left visible: it is taken out of `hidden`, `late` and the bars, and out of the record on disk, so nothing
+    /// counts it as ours any more — its strip is Explorer's again (`release_unheld_edge`, or the plan of the next pass).
+    fn cap_fights(&mut self, w: &mut dyn HideWorld, live: &[LiveWindow], to_hide: Vec<Target>) -> Vec<Target> {
+        let now = w.now_ms();
+        let mut kept = Vec::with_capacity(to_hide.len());
+        for t in to_hide {
+            if self.given_up.contains(&t.handle) {
+                continue;
+            }
+            // A first hide is never a fight: only a window we already asked for (hidden, or asked and still visible) is one.
+            let ours = self.hidden.iter().any(|h| h.handle == t.handle) || self.late.iter().any(|(x, _)| x.handle == t.handle);
+            if !ours {
+                kept.push(t);
+                continue;
+            }
+            let ix = match self.fights.iter().position(|(h, _)| *h == t.handle) {
+                Some(i) => i,
+                None => {
+                    self.fights.push((t.handle, Fight::default()));
+                    self.fights.len() - 1
+                }
+            };
+            if self.fights[ix].1.may(now) {
+                kept.push(t);
+                continue;
+            }
+            w.warn("taskbar: a taskbar window keeps coming back although it is hidden; it is left visible");
+            self.hidden.retain(|h| h.handle != t.handle);
+            self.late.retain(|(x, _)| x.handle != t.handle);
+            self.fights.retain(|(h, _)| *h != t.handle);
+            self.given_up.push(t.handle);
+            self.refresh_bars(live);
+            // and out of the record on disk: the window is visible, and a later restore must not count it as ours
+            let mut st = w.load_state();
+            if let Some(mut rec) = st.hidden_taskbar() {
+                let before = rec.windows.len();
+                rec.windows.retain(|x| x.handle != t.handle);
+                if rec.windows.len() != before {
+                    st.set_hidden_taskbar(&rec);
+                    if let Err(e) = w.save_state(&st) {
+                        w.warn(&format!("taskbar: the record could not be updated: {e}"));
+                    }
+                }
+            }
+        }
+        kept
     }
 
     fn hide_pass(&mut self, w: &mut dyn HideWorld, live: &[LiveWindow], to_hide: Vec<Target>) {
@@ -975,7 +1104,7 @@ impl Controller {
         let originals = st.original_work_areas();
         if st.pending_restore() {
             let bars: Vec<[i32; 4]> = w.list_taskbars().unwrap_or_else(|_| live.clone()).iter().filter(|b| b.explorer && b.visible).map(|b| b.rect).collect();
-            let back = tbwork::work_restore(&originals, &w.monitors(), &bars);
+            let back = tbwork::work_restore(&originals, &w.monitors(), &bars, w.taskbar_autohides());
             if back.refreshed > 0 || back.dropped > 0 {
                 w.warn(&format!("taskbar: the screen changed while the taskbar was hidden; {} work area(s) worked out again, {} left to Explorer", back.refreshed, back.dropped));
             }

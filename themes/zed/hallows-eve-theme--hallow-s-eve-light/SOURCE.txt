@@ -1,0 +1,5 @@
+Repository: https://github.com/fredmarques/hallows-eve-theme
+File: themes/hallows-eve.json
+Commit: 24a2722873fe16838e2f754e695e36d852b815e9
+Zed extension: hallows-eve-theme
+Licence: MIT (Copyright (c) 2026 Fred Marques)

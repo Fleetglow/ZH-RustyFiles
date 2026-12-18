@@ -1,0 +1,5 @@
+Repository: https://github.com/kdubrovsky/kiselevka
+File: themes/kiselevka.json
+Commit: 0fe47f94bbfdf91fc9436c4113792d03b2f7a150
+Zed extension: kiselevka
+Licence: MIT (Copyright (c) 2024 Constantine Tereschenkov)

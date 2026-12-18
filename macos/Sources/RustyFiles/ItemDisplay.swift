@@ -3,7 +3,8 @@ import UniformTypeIdentifiers
 
 /// What a row shows besides its name. Icons are the system's own (as the Windows app shows the
 /// shell's icons); types, sizes and dates are worded as in the Windows app, sizes and dates by
-/// rf-core itself. Nothing here touches the disk except a package's icon, cached per path.
+/// rf-core itself. Nothing here touches the disk except a package's icon and a folder's own icon
+/// (a look at its attributes), both cached per path.
 @MainActor
 final class ItemDisplay {
     private var iconByExt: [String: NSImage] = [:]
@@ -15,6 +16,16 @@ final class ItemDisplay {
         return c
     }()
     private lazy var folderIcon = NSWorkspace.shared.icon(for: .folder)
+    /// Folders given an icon of their own in Finder, by path and change time: the icon, or NSNull
+    /// for a plain folder (issue 2343).
+    private let ownFolderIcons: NSCache<NSString, AnyObject> = {
+        let c = NSCache<NSString, AnyObject>()
+        c.countLimit = 5000
+        return c
+    }()
+    /// Whether a folder's items lie on a local disk: on a network share every folder's attributes
+    /// would be a round trip, so there folders keep the plain icon.
+    private var localParents: [String: Bool] = [:]
 
     /// Extension from the name (the core leaves it empty for folders, but a package's matters).
     private func ext(_ item: FileItem) -> String {
@@ -63,12 +74,43 @@ final class ItemDisplay {
             packageIcons.setObject(image, forKey: path as NSString)
             return image
         }
-        if item.isDir { return folderIcon }
+        if item.isDir { return ownFolderIcon(item, path: path) ?? folderIcon }
         if let cached = iconByExt[item.ext] { return cached }
         let type = item.ext.isEmpty ? UTType.data : (UTType(filenameExtension: item.ext) ?? .data)
         let image = NSWorkspace.shared.icon(for: type)
         iconByExt[item.ext] = image
         return image
+    }
+
+    /// A folder's own icon, as Finder shows it (issue 2343), or nil for a plain folder. Windows'
+    /// list shows a folder's desktop.ini icon the same way.
+    private func ownFolderIcon(_ item: FileItem, path: String) -> NSImage? {
+        guard !path.isEmpty else { return nil }
+        let key = "\(path)\u{0}\(item.modifiedMs)" as NSString
+        if let hit = ownFolderIcons.object(forKey: key) { return hit as? NSImage }
+        let parent = (path as NSString).deletingLastPathComponent
+        let local = localParents[parent] ?? {
+            let l = (try? URL(fileURLWithPath: parent).resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) != false
+            localParents[parent] = l
+            return l
+        }()
+        let icon = local && Self.hasOwnIcon(path) ? NSWorkspace.shared.icon(forFile: path) : nil
+        ownFolderIcons.setObject(icon ?? NSNull(), forKey: key)
+        return icon
+    }
+
+    /// Finder marks a folder with an icon of its own in its attributes: the custom-icon flag of
+    /// its FinderInfo (Get Info, a picture pasted on the icon), or an icon attribute of its own
+    /// (Customize Folder: a colour, a symbol or an emoji).
+    nonisolated static func hasOwnIcon(_ path: String) -> Bool {
+        var info = [UInt8](repeating: 0, count: 32)
+        // finderFlags is big-endian at bytes 8-9; kHasCustomIcon is 0x0400
+        if getxattr(path, "com.apple.FinderInfo", &info, 32, 0, XATTR_NOFOLLOW) == 32, info[8] & 0x04 != 0 { return true }
+        let size = listxattr(path, nil, 0, XATTR_NOFOLLOW)
+        guard size > 0 else { return false }
+        var names = [CChar](repeating: 0, count: size)
+        guard listxattr(path, &names, size, XATTR_NOFOLLOW) == size else { return false }
+        return names.split(separator: 0).contains { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self).hasPrefix("com.apple.icon.folder") }
     }
 
     /// The Type column, worded as on Windows (icons.rs `type_label_of`): "File folder",

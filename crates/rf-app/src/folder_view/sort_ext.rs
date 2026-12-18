@@ -324,7 +324,8 @@ impl FolderView {
         match self.cloud_cache.get() {
             Some((g, any)) if g == self.entries_gen => any,
             _ => {
-                let any = self.entries.iter().any(|e| e.is_cloud_placeholder() || e.attrs & PINNED != 0);
+                // (the Cloud Files tag too, as in `visible_cols`: issue 1719)
+                let any = self.entries.iter().any(|e| e.is_cloud_placeholder() || e.cloud || e.attrs & PINNED != 0);
                 self.cloud_cache.set(Some((self.entries_gen, any)));
                 any
             }
@@ -353,7 +354,6 @@ impl FolderView {
             .w(px(width))
             .flex_shrink_0()
             .overflow_hidden()
-            .rounded(theme::RADIUS_SM)
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
             .text_color(if active { p.text } else { p.text_secondary })

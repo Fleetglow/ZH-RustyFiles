@@ -1,0 +1,5 @@
+Repository: https://github.com/mnojz/Aesthetic-zed-theme
+File: themes/aesthetic.json
+Commit: b66dfe1b2737e72f688ba0c6f50bcd62fe40a6f6
+Zed extension: aesthetic-theme
+Licence: MIT (Copyright (c) 2025 Manoj Joshi)

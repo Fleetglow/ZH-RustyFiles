@@ -1,0 +1,5 @@
+Repository: https://github.com/lazyanubis/zed-graphite
+File: themes/graphite.json
+Commit: 91d49b5af8dfc283f690ed05172e87d94da9da59
+Zed extension: graphite-theme
+Licence: MIT (Copyright (c) 2026 Anubis)

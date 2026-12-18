@@ -1,0 +1,5 @@
+Repository: https://github.com/Bushenzie/triumph
+File: themes/triumph.json
+Commit: 3bb374ad0e68a4f9a416daca40da089af5fbeaaa
+Zed extension: triumph-theme
+Licence: MIT (Copyright (c) 2026 Daniel Buchal)

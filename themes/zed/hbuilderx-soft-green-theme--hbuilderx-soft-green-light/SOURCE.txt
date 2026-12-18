@@ -1,0 +1,5 @@
+Repository: https://github.com/qinains/hbuilderx-soft-green
+File: zed/themes/hbuilderx-soft-green.json
+Commit: 544824cb9eb15596ba616467db5f5c2ee829e775
+Zed extension: hbuilderx-soft-green-theme
+Licence: MIT (Copyright (c) 2019 qinains)

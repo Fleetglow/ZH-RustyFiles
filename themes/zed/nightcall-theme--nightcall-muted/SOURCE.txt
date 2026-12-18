@@ -1,0 +1,5 @@
+Repository: https://github.com/bpat86/nightcall-vscode-theme
+File: zed/themes/nightcall.json
+Commit: 3c362323f0590780926d3b79493912e8be856b98
+Zed extension: nightcall-theme
+Licence: MIT (Copyright (c) 2021 Bobby Patterson)

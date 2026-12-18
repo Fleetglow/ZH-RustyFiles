@@ -1,0 +1,5 @@
+Repository: https://github.com/lucianoratamero/panda-plus-theme-zed
+File: themes/panda-plus.json
+Commit: 9d0f21c1bf82d4aee0fb7536e229b7d2591a50ba
+Zed extension: panda-plus-theme
+Licence: MIT (Copyright (c) 2024 lucianoratamero)

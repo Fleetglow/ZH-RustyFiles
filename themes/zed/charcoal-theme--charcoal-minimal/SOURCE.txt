@@ -1,0 +1,5 @@
+Repository: https://github.com/ignasius-j-s/charcoal-theme
+File: themes/charcoal.json
+Commit: b79df810d56a847a6f2fa2c7e772135a31c1edd0
+Zed extension: charcoal-theme
+Licence: MIT (Copyright (c) 2025 Ignasius)

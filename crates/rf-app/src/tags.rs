@@ -17,9 +17,14 @@ pub fn load() -> Tags {
 }
 
 pub fn update(cx: &mut App, f: impl FnOnce(&mut TagStore)) {
+    static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     cx.update_global::<Tags, _>(|t, _| f(&mut t.0));
     let snapshot = cx.global::<Tags>().0.clone();
+    let seq = GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
+        if GEN.load(std::sync::atomic::Ordering::SeqCst) != seq {
+            return;
+        }
         if let Some(p) = path() {
             if let Err(e) = snapshot.save(&p) {
                 log::warn!("tags save: {e}");
@@ -45,6 +50,36 @@ pub fn forget_deleted(cx: &mut App, paths: Vec<PathBuf>) {
         }
     })
     .detach();
+}
+
+/// Tagged items that are gone from the disk leave the tags, once, a while after the file manager starts, off the interface thread.
+/// Issue 1722: items deleted outside rustyfiles, or before 1.2.0, stayed in the tags and Home kept counting them. Network paths are
+/// not looked at (a share that is away can hold a call for seconds), nor an item whose drive is not there at the moment (a drive that
+/// is only unplugged keeps its tags).
+pub fn prune_gone(cx: &mut App) {
+    let paths = cx.global::<Tags>().0.all_paths();
+    if paths.is_empty() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
+        let gone: Vec<PathBuf> = cx.background_spawn(async move { paths.into_iter().filter(|p| is_gone(p)).collect() }).await;
+        if !gone.is_empty() {
+            log::info!("tags: {} tagged item(s) no longer on the disk were forgotten", gone.len());
+            let _ = cx.update(|cx| update(cx, |t| t.forget(&gone)));
+        }
+    })
+    .detach();
+}
+
+/// Gone for good: not there, on a local drive whose root is there.
+fn is_gone(p: &std::path::Path) -> bool {
+    let s = p.to_string_lossy();
+    if s.starts_with("\\\\") || s.starts_with("//") || rf_win::drives::is_network_path(p) {
+        return false;
+    }
+    let root: PathBuf = p.components().take(2).collect();
+    root.exists() && std::fs::symlink_metadata(p).is_err()
 }
 
 pub fn color(c: u32) -> Hsla {
@@ -189,5 +224,29 @@ mod tests {
         // a name no tag has: nothing with AND, no change with OR / NOT
         assert!(run("kırmızı and yok").is_empty());
         assert_eq!(run("kırmızı or yok"), vec![p("a"), p("b")]);
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::is_gone;
+
+    /// Issue 1722: a tagged item deleted from a drive that is there is gone; one that exists, one on a share, and one on a drive that
+    /// is not there now are kept.
+    #[test]
+    fn only_an_item_missing_from_a_present_drive_is_gone() {
+        let dir = std::env::temp_dir().join(format!("rf-tags-prune-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("etiketli.txt");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(!is_gone(&file));
+        std::fs::remove_file(&file).unwrap();
+        assert!(is_gone(&file));
+        assert!(!is_gone(std::path::Path::new(r"\\server\share\yok.txt")));
+        let absent = ('D'..='Z').map(|l| format!("{l}:\\")).find(|r| !std::path::Path::new(r).exists());
+        if let Some(root) = absent {
+            assert!(!is_gone(&std::path::Path::new(&root).join("yok.txt")), "an unplugged drive keeps its tags");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

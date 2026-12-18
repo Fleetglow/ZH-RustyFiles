@@ -39,6 +39,31 @@ pub fn is_in_use(start: u64, stop: u64) -> bool {
     start != 0 && stop == 0
 }
 
+/// The file name of a classic program's consent-store key ("C:#Program Files#Discord#app#Discord.exe": "discord.exe"), lower case.
+fn key_file_name(key: &str) -> String {
+    key.rsplit('#').next().unwrap_or(key).to_lowercase()
+}
+
+/// The file names of the programs running now, lower case.
+fn running_file_names() -> std::collections::HashSet<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let mut out = std::collections::HashSet::new();
+    // SAFETY: the snapshot handle is used and closed here; `dwSize` is set as the API asks.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            let n = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+            out.insert(String::from_utf16_lossy(&e.szExeFile[..n]).to_lowercase());
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
 fn users_of(capability: &str) -> Vec<String> {
     let path = format!(r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{capability}");
     let Ok(root) = windows_registry::CURRENT_USER.open(&path) else { return Vec::new() };
@@ -50,12 +75,15 @@ fn users_of(capability: &str) -> Vec<String> {
         }
     };
     let Ok(names) = root.keys() else { return Vec::new() };
+    // A program that ended without Windows writing its stop (it crashed, or was killed) keeps "in use" in the store for good: the
+    // Control Centre then said "Microphone: Discord" with no Discord running (issue 2746). A classic program counts only while it runs.
+    let mut running: Option<std::collections::HashSet<String>> = None;
     for name in names {
         let Ok(key) = root.open(&name) else { continue };
         if name == "NonPackaged" {
             let Ok(apps) = key.keys() else { continue };
             for app in apps {
-                if key.open(&app).is_ok_and(|k| using(&k)) {
+                if key.open(&app).is_ok_and(|k| using(&k)) && running.get_or_insert_with(running_file_names).contains(&key_file_name(&app)) {
                     add(app_name(&app, false));
                 }
             }
@@ -84,6 +112,13 @@ mod tests {
         assert_eq!(app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe", true), "WindowsCamera");
         assert_eq!(app_name("MSTeams_8wekyb3d8bbwe", true), "MSTeams");
         assert_eq!(app_name("5319275A.WhatsAppDesktop_cv1g1gvanyjgm", true), "WhatsAppDesktop");
+    }
+
+    #[test]
+    fn a_classic_programs_key_gives_its_file_name() {
+        // issue 2746: a stale record counts only while its program runs, matched by this name
+        assert_eq!(key_file_name(r"C:#Users#me#AppData#Local#Discord#app-1.0.9#Discord.exe"), "discord.exe");
+        assert!(running_file_names().iter().any(|n| n.ends_with(".exe")), "this test's own process is listed");
     }
 
     #[test]

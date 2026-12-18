@@ -1,0 +1,5 @@
+Repository: https://github.com/yuzukq/zed-theme-Resonance-with-HatsuneMiku
+File: themes/resonance-with-hatsune-miku.json
+Commit: 46098270cce01c28b0742e5cfeb18f2a0c75d489
+Zed extension: resonance-with-hatsune-miku-theme
+Licence: MIT (Copyright (c) 2026 yuzu)

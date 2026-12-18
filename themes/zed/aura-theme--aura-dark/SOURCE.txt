@@ -1,0 +1,5 @@
+Repository: https://github.com/daltonmenezes/aura-theme
+File: packages/zed/themes/aura-dark.json
+Commit: 3f7557a75955d29d9edad1808453ab9adaf8faec
+Zed extension: aura-theme
+Licence: MIT (Copyright (c) 2021 - * Dalton Menezes)

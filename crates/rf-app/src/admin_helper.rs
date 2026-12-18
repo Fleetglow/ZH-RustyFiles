@@ -29,6 +29,33 @@ static NOTE: Mutex<Option<SharedString>> = Mutex::new(None);
 /// While Windows' prompt is open or the helper is being set up (the switch is not turned again meanwhile).
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+/// The helper set up for this user is older than this build's: the window's notice strip asks to update it (`notices`).
+///
+/// WHY: the helper is a copy in Program Files that a scheduled task runs; an update of rustyfiles does not touch it. A helper with a
+/// fault fixed in a newer build (version 4: a shortcut's command changed without asking, a file table sent whole to any program of
+/// the user, reported privately) stays registered and answers any program of the user until it is set up again, which takes
+/// Windows' prompt. So the app asks, once per start, and says so until it is done or the switch is turned off.
+pub static OUTDATED: AtomicBool = AtomicBool::new(false);
+
+/// Asks the helper its version when the switch is on (blocking: it starts the helper's task; not on the interface's thread).
+pub fn check_version() {
+    refresh_state();
+    if !ON.load(Ordering::Relaxed) {
+        OUTDATED.store(false, Ordering::Relaxed);
+        return;
+    }
+    match rf_elevate::win::call(&rf_elevate::Request::Version).map(|a| rf_elevate::parse_version_answer(&a)) {
+        Ok(Some((v, _))) if v < rf_elevate::HELPER_VERSION => {
+            log::warn!("admin helper: version {v} is set up, this build needs {}; the window asks to update it", rf_elevate::HELPER_VERSION);
+            OUTDATED.store(true, Ordering::Relaxed);
+        }
+        // (a helper too old to answer a version at all is older still)
+        Ok(None) => OUTDATED.store(true, Ordering::Relaxed),
+        Ok(Some(_)) => OUTDATED.store(false, Ordering::Relaxed),
+        Err(e) => log::info!("admin helper: no answer to the version question ({e:?})"),
+    }
+}
+
 /// Reads whether the switch is on (off the interface's thread: it asks the task service).
 pub fn refresh_state() {
     let on = rf_elevate::win::user_sid().is_some_and(|sid| rf_elevate::win::task_exists(&sid));
@@ -194,6 +221,98 @@ pub fn save_shortcut(path: &std::path::Path, d: &rf_win::shortcut::Details) -> R
     }
 }
 
+/// How a delete of Public Desktop items through the helper ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SharedDelete {
+    Done,
+    /// The user said no in the helper's own question.
+    Declined,
+    /// The helper refused the items or left some.
+    Failed,
+    /// No helper to ask (the switch is off, the helper is older than version 6, or it did not answer): the caller asks Windows instead.
+    Unavailable,
+}
+
+/// Deletes items of the Public Desktop through the helper when the switch is on: the helper asks the user itself (any program of the
+/// user can reach it, so the yes is never the caller's to give) and Windows asks nothing. Blocking: not on the interface's thread.
+pub fn delete_shared(paths: &[std::path::PathBuf]) -> SharedDelete {
+    if !ON.load(Ordering::Relaxed) {
+        return SharedDelete::Unavailable;
+    }
+    let req = rf_elevate::Request::DeleteShared(paths.iter().map(|p| p.to_string_lossy().into_owned()).collect());
+    match rf_elevate::win::call(&req) {
+        Ok(ans) if ans == "ok" => SharedDelete::Done,
+        Ok(ans) if ans == "declined" => SharedDelete::Declined,
+        // (a helper older than version 6 does not know the request)
+        Ok(ans) if ans == "refused" => SharedDelete::Unavailable,
+        Ok(ans) => {
+            log::warn!("admin helper: shared delete answered {ans}");
+            SharedDelete::Failed
+        }
+        Err(e) => {
+            log::info!("admin helper: no answer to a shared delete ({e:?})");
+            SharedDelete::Unavailable
+        }
+    }
+}
+
+/// Whether the demo hook is on (`RUSTYFILES_EJECT_FAKE=1`): a made-up removable `Z:` drive stands in for a USB drive, so the
+/// force-stop and reconnect paths can be tried without real hardware. One place for the switch, so every caller agrees.
+pub(crate) fn eject_fake() -> bool {
+    std::env::var_os("RUSTYFILES_EJECT_FAKE").is_some()
+}
+
+/// Force-stops the USB device behind drive `letter` through the administrator helper (#3065): the helper disables the disk's
+/// USB parent node, only after checking that its id starts with `USB\`. Returns that parent's device id, which
+/// [`usb_resume`] later enables again. Blocking: not on the interface's thread.
+pub fn usb_stop(letter: char) -> Result<String, String> {
+    if eject_fake() {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        return Ok("USB\\VID_FAKE\\RF3020".to_string());
+    }
+    if !ON.load(Ordering::Relaxed) {
+        return Err(t!("Zorla durdurmak için yönetici yardımcısı gerekli: Ayarlar → Gelişmiş").to_string());
+    }
+    let req = rf_elevate::Request::UsbStop(letter.to_ascii_uppercase());
+    match rf_elevate::win::call(&req) {
+        Ok(ans) => match ans.strip_prefix("ok ") {
+            Some(id) if !id.is_empty() => Ok(id.to_string()),
+            _ => {
+                log::warn!("admin helper: usb stop failed: {ans}");
+                Err(t!("Aygıt zorla durdurulamadı").to_string())
+            }
+        },
+        Err(e) => {
+            log::warn!("admin helper: usb stop call failed: {e:?}");
+            Err(t!("Aygıt zorla durdurulamadı").to_string())
+        }
+    }
+}
+
+/// Enables again the USB device node with `device_id` (as returned by [`usb_stop`]) through the administrator helper. Blocking:
+/// not on the interface's thread.
+pub fn usb_resume(device_id: &str) -> Result<(), String> {
+    if eject_fake() {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        return Ok(());
+    }
+    if !ON.load(Ordering::Relaxed) {
+        return Err(t!("Zorla durdurmak için yönetici yardımcısı gerekli: Ayarlar → Gelişmiş").to_string());
+    }
+    let req = rf_elevate::Request::UsbResume(device_id.to_string());
+    match rf_elevate::win::call(&req) {
+        Ok(ans) if ans == "ok" => Ok(()),
+        Ok(ans) => {
+            log::warn!("admin helper: usb resume failed: {ans}");
+            Err(t!("Aygıt yeniden bağlanamadı").to_string())
+        }
+        Err(e) => {
+            log::warn!("admin helper: usb resume call failed: {e:?}");
+            Err(t!("Aygıt yeniden bağlanamadı").to_string())
+        }
+    }
+}
+
 /// Turns the switch: `on` is what the user asked for.
 pub fn toggle(on: bool, cx: &mut App) {
     if BUSY.swap(true, Ordering::Relaxed) {
@@ -206,6 +325,10 @@ pub fn toggle(on: bool, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let o = work.await;
+        // set up again (or removed): whatever was old is gone; a prompt that was declined leaves it for the next start to ask again
+        if matches!(o, Outcome::Ready | Outcome::Limited | Outcome::Removed) {
+            OUTDATED.store(false, Ordering::Relaxed);
+        }
         *NOTE.lock() = Some(words(o));
         BUSY.store(false, Ordering::Relaxed);
         cx.update(|cx| cx.refresh_windows());

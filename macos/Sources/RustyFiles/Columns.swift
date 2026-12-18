@@ -97,6 +97,9 @@ final class MillerColumn: NSScrollView {
         let url = dir.appendingPathComponent(item.name)
         if item.isDir && !isPackage(item) {
             onOpenFolder?(url)
+        } else if let target = FinderAlias.folder(url) {
+            // a Finder alias of a folder opens that folder (issue 2344)
+            onOpenFolder?(target)
         } else if double || (AppSettings.singleClick == .always && modifiers.intersection([.command, .shift, .control]).isEmpty) {
             // Files › Open items with a single click, for files in side columns (issue 1511)
             NSWorkspace.shared.open(url)

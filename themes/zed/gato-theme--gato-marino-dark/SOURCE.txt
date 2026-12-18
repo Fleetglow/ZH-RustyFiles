@@ -1,0 +1,5 @@
+Repository: https://github.com/DCCXXV/gato-zed
+File: themes/gato-dark.json
+Commit: e3a4fd05aeba9a15076362fa6c0794c28a058076
+Zed extension: gato-theme
+Licence: MIT (Copyright (c) 2025 DCCXXV)

@@ -93,15 +93,21 @@ pub struct Spec {
     pub rim_edges: [f32; 4],
     /// Overall opacity `0.0..=1.0` (shader opacity for GPU glass backdrops, hardware layered alpha for [`Style::Solid`] and fallback).
     pub alpha: f32,
+    /// Optional RustyFiles theme RGB `(fill_rgb, border_rgb)` for [`Style::Solid`] (None: default system dark/light gradient).
+    pub solid_theme: Option<(u32, u32)>,
     /// Lowest Dock island HWND on this monitor, so the backdrop sits strictly behind all islands while remaining above maximised windows.
     pub behind_hwnd: isize,
 }
 
-/// Pure decision: whether the backdrop should be active on a monitor right now.
+/// Pure decision: whether the backdrop should be active on a monitor right now. Auto hide alone does not stop it. The bar stands
+/// while the dock is up and goes while the dock is tucked away (issue 2508).
 /// With `always` on ("Always one bar", issue 984), `maximized` is ignored so the bar stays merged even without a maximised window
 /// while still hiding in full screen and while tucked.
-pub fn wanted(reserve: bool, autohide: bool, fullscreen: bool, tucked: bool, maximized: bool, always: bool) -> bool {
-    reserve && !autohide && !fullscreen && !tucked && (always || maximized)
+/// With `hide_maximized` on the taskbar behaviour of TranslucentTB's dynamic modes is kept on the dock's band: the islands alone are
+/// the translucent look over the desktop, and the full-width bar is there (opaque, the islands too) while a window is maximised,
+/// whatever `always` says.
+pub fn wanted(reserve: bool, fullscreen: bool, tucked: bool, maximized: bool, always: bool, hide_maximized: bool) -> bool {
+    reserve && !fullscreen && !tucked && if hide_maximized { maximized } else { always || maximized }
 }
 
 /// Smooth S-curve cubic ease-in-out (`0.0..=1.0` -> `0.0..=1.0`).
@@ -451,10 +457,29 @@ fn lerp_u8(a: u8, b: u8, num: usize, den: usize) -> u8 {
     (a + ((b - a) * num as i32) / den as i32).clamp(0, 255) as u8
 }
 
-/// Pure pixel renderer for [`Style::Solid`] (painted once at full opacity; borderless seamless gradient from the inner edge out).
+/// Pure pixel renderer for [`Style::Solid`] (painted once at full opacity; borderless seamless gradient from the inner edge out,
+/// or RustyFiles theme fill with a 1 px hairline inner border when `solid_theme` is `Some((fill_rgb, border_rgb))`).
 pub fn render_solid_pixels(width: usize, height: usize, edge: DockEdge, dark: bool) -> Vec<u32> {
+    render_solid_pixels_themed(width, height, edge, dark, None)
+}
+
+pub fn render_solid_pixels_themed(width: usize, height: usize, edge: DockEdge, dark: bool, solid_theme: Option<(u32, u32)>) -> Vec<u32> {
     if width == 0 || height == 0 {
         return Vec::new();
+    }
+    if let Some((fill_rgb, border_rgb)) = solid_theme {
+        let fill = premul_bgra(((fill_rgb >> 16) & 0xFF) as u8, ((fill_rgb >> 8) & 0xFF) as u8, (fill_rgb & 0xFF) as u8, 255);
+        let border = premul_bgra(((border_rgb >> 16) & 0xFF) as u8, ((border_rgb >> 8) & 0xFF) as u8, (border_rgb & 0xFF) as u8, 255);
+        let mut pixels = vec![fill; width * height];
+        match edge {
+            DockEdge::Bottom => pixels[0..width].fill(border),
+            DockEdge::Right => {
+                for y in 0..height {
+                    pixels[y * width] = border;
+                }
+            }
+        }
+        return pixels;
     }
     let (start, end) = if dark {
         ((18, 19, 24, 255), (14, 15, 19, 255))
@@ -510,6 +535,23 @@ struct Win {
 
 static WINDOWS: Mutex<Vec<Win>> = Mutex::new(Vec::new());
 
+/// The monitors whose glass bar was refused a moment after it was made, for as long as this process runs.
+///
+/// WHY (issue 3324). The glass refuses a monitor that hangs on another graphics card than the one it draws with (a laptop's own
+/// screen beside an external one), and says so only after the window exists. `create` fell back to the plain bar only when the glass
+/// failed at once, so here the bar was destroyed and made as glass again at every look, every two seconds, and never showed:
+/// three islands with nothing between them on that screen, and a new log line each time. A monitor in this list gets the plain bar.
+static GLASS_REFUSED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// The surface a monitor's bar is drawn on: the style's own, or the plain one where the glass was refused before. Pure.
+fn kind_for(style: Style, use_glass: bool, refused: bool) -> SurfaceKind {
+    if refused { SurfaceKind::Layered } else { style.surface_kind(use_glass) }
+}
+
+fn glass_refused(mon: u32) -> bool {
+    GLASS_REFUSED.lock().is_ok_and(|r| r.contains(&mon))
+}
+
 fn list() -> MutexGuard<'static, Vec<Win>> {
     WINDOWS.lock().unwrap_or_else(|p| p.into_inner())
 }
@@ -564,8 +606,14 @@ pub fn sync(want: &[Spec]) {
     let mut keep = Vec::new();
     for w in have {
         let still = want.iter().find(|s| s.mon == w.mon);
-        let same_kind = still.is_some_and(|s| s.style.surface_kind(s.use_glass) == w.kind);
         let glass_failed = w.kind == SurfaceKind::Glass && matches!(crate::glass::state(w.hwnd), GlassState::Failed(_));
+        if glass_failed && !glass_refused(w.mon) {
+            log::warn!("dock: the glass bar was refused on monitor {}; a plain bar is drawn there until the Dock starts again", w.mon);
+            if let Ok(mut r) = GLASS_REFUSED.lock() {
+                r.push(w.mon);
+            }
+        }
+        let same_kind = still.is_some_and(|s| kind_for(s.style, s.use_glass, glass_refused(s.mon)) == w.kind);
         if same_kind && !glass_failed && crate::window::exists(w.hwnd) {
             keep.push(w);
         } else {
@@ -628,7 +676,8 @@ fn update_existing(existing: Win, spec: Spec) {
             let content_changed = rect_changed
                 || existing.spec.edge != spec.edge
                 || existing.spec.style != spec.style
-                || existing.spec.dark != spec.dark;
+                || existing.spec.dark != spec.dark
+                || existing.spec.solid_theme != spec.solid_theme;
             let alpha_changed = (existing.spec.alpha - spec.alpha).abs() > 0.002;
             let shape_changed = existing.spec.shape != spec.shape || (existing.spec.radius_px - spec.radius_px).abs() > 0.05;
             if content_changed {
@@ -655,7 +704,7 @@ fn update_existing(existing: Win, spec: Spec) {
 }
 
 fn create(spec: Spec) -> Option<Win> {
-    match spec.style.surface_kind(spec.use_glass) {
+    match kind_for(spec.style, spec.use_glass, glass_refused(spec.mon)) {
         SurfaceKind::Glass => create_glass(spec).or_else(|| create_layered(spec)),
         SurfaceKind::Layered => create_layered(spec),
     }
@@ -783,7 +832,7 @@ fn update_layered_alpha(h: HWND, alpha: f32) {
 fn paint_layered_full(h: HWND, spec: Spec) {
     let w = spec.rect.width().max(1) as usize;
     let ht = spec.rect.height().max(1) as usize;
-    let pixels = render_solid_pixels(w, ht, spec.edge, spec.dark);
+    let pixels = render_solid_pixels_themed(w, ht, spec.edge, spec.dark, spec.solid_theme);
     if pixels.is_empty() {
         return;
     }
@@ -860,20 +909,38 @@ mod tests {
 
     const MON: Rect = Rect::new(0, 0, 2560, 1440);
 
+    /// Issue 3324: where the glass was refused the bar is the plain one, whatever the style asks for; elsewhere nothing changes.
+    #[test]
+    fn a_monitor_whose_glass_was_refused_gets_the_plain_bar() {
+        assert_eq!(kind_for(Style::MergeBar, true, false), SurfaceKind::Glass);
+        assert_eq!(kind_for(Style::Blur, true, false), SurfaceKind::Glass);
+        assert_eq!(kind_for(Style::MergeBar, true, true), SurfaceKind::Layered);
+        assert_eq!(kind_for(Style::Blur, true, true), SurfaceKind::Layered);
+        assert_eq!(kind_for(Style::Solid, true, false), SurfaceKind::Layered);
+        assert_eq!(kind_for(Style::MergeBar, false, false), SurfaceKind::Layered);
+    }
+
     #[test]
     fn wanted_requires_reserve_visible_and_maximized() {
+        assert!(wanted(true, false, false, true, false, false));
+        assert!(!wanted(false, false, false, true, false, false));
+        assert!(!wanted(true, true, false, true, false, false));
+        assert!(!wanted(true, false, true, true, false, false));
+        assert!(!wanted(true, false, false, false, false, false));
+        // Always one bar stays merged while the dock is up with auto hide on. It goes only while tucked or in full screen.
         assert!(wanted(true, false, false, false, true, false));
         assert!(!wanted(false, false, false, false, true, false));
         assert!(!wanted(true, true, false, false, true, false));
         assert!(!wanted(true, false, true, false, true, false));
-        assert!(!wanted(true, false, false, true, true, false));
-        assert!(!wanted(true, false, false, false, false, false));
-        // "Always one bar" (issue 984): active even without a maximised window, still gone in full screen and while tucked
-        assert!(wanted(true, false, false, false, false, true));
-        assert!(!wanted(false, false, false, false, false, true));
-        assert!(!wanted(true, true, false, false, false, true));
-        assert!(!wanted(true, false, true, false, false, true));
-        assert!(!wanted(true, false, false, true, false, true));
+        // The islands alone without a maximised window while that switch is on. The bar with one. Still gone in full screen and
+        // while tucked.
+        assert!(!wanted(true, false, false, false, false, true));
+        assert!(!wanted(true, false, false, false, true, true));
+        assert!(wanted(true, false, false, true, false, true));
+        assert!(wanted(true, false, false, true, true, true));
+        assert!(!wanted(false, false, false, true, false, true));
+        assert!(!wanted(true, true, false, true, true, true));
+        assert!(!wanted(true, false, true, true, true, true));
     }
 
     #[test]
@@ -897,6 +964,17 @@ mod tests {
         let (lc, _, rc) = progressive_wipe_clips(true, [0.0, 1380.0, 2560.0, 1440.0], Some(lw), Some(mw), Some(rw), DockEdge::Bottom);
         assert_eq!(lc, Some([0.0; 4]));
         assert_eq!(rc, Some([0.0; 4]));
+    }
+
+    #[test]
+    fn a_themed_solid_bar_is_the_theme_fill_with_a_hairline_on_its_inner_edge() {
+        let (fill, border) = (0x202020, 0x404040);
+        let px = render_solid_pixels_themed(8, 4, DockEdge::Bottom, true, Some((fill, border)));
+        assert!(px[..8].iter().all(|&p| p == premul_bgra(0x40, 0x40, 0x40, 255)), "the top row is the border");
+        assert!(px[8..].iter().all(|&p| p == premul_bgra(0x20, 0x20, 0x20, 255)), "the rest is the fill");
+        let px = render_solid_pixels_themed(8, 4, DockEdge::Right, true, Some((fill, border)));
+        assert!((0..4).all(|y| px[y * 8] == premul_bgra(0x40, 0x40, 0x40, 255) && px[y * 8 + 1] == premul_bgra(0x20, 0x20, 0x20, 255)));
+        assert_eq!(render_solid_pixels_themed(8, 4, DockEdge::Bottom, true, None), render_solid_pixels(8, 4, DockEdge::Bottom, true));
     }
 
     #[test]

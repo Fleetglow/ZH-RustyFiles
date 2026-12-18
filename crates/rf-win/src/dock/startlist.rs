@@ -125,6 +125,20 @@ pub fn rows(sorted: &[App], turkish: bool) -> Vec<Row> {
     out
 }
 
+/// Index cells point to actual list rows, including the first non-Latin group.
+pub fn jump_index(rows: &[Row], turkish: bool) -> Vec<(char, Option<usize>)> {
+    let letters = if turkish { "ABCÇDEFGĞHIİJKLMNOÖPRSŞTUÜVYZ" } else { "ABCDEFGHIJKLMNOPQRSTUVWXYZ" };
+    let mut cells: Vec<_> = "&#".chars().chain(letters.chars()).chain(['🌐']).map(|c| (c, None)).collect();
+    let other = cells.len() - 1;
+    for (i, row) in rows.iter().enumerate() {
+        if let Row::Header(header) = row {
+            let slot = cells[..other].iter().position(|(c, _)| header.starts_with(*c)).unwrap_or(other);
+            cells[slot].1.get_or_insert(i);
+        }
+    }
+    cells
+}
+
 /// The row an app has in [`rows`]' output (for scrolling it into view).
 pub fn row_of_app(rows: &[Row], app: usize) -> Option<usize> {
     rows.iter().position(|r| *r == Row::App(app))
@@ -234,6 +248,20 @@ pub fn step_results(selected: usize, up: bool, n: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn jump_index_uses_existing_headers_and_disables_empty_letters() {
+        use super::*;
+        let rows = vec![Row::Header("#".into()), Row::App(0), Row::Header("C".into()), Row::App(1),
+            Row::Header("安".into()), Row::App(2), Row::Header("微".into()), Row::App(3)];
+        let cells = jump_index(&rows, false);
+        let cell = |letter| cells.iter().find(|(c, _)| *c == letter).unwrap().1;
+        assert_eq!(cell('#'), Some(0));
+        assert_eq!(cell('C'), Some(2));
+        assert_eq!(cell('A'), None);
+        assert_eq!(cell('🌐'), Some(4));
+        let cells = jump_index(&[Row::Header("I".into()), Row::App(0), Row::Header("İ".into()), Row::App(1)], true);
+        assert!(cells.contains(&('I', Some(0))) && cells.contains(&('İ', Some(2))));
+    }
     use super::*;
 
     fn apps(names: &[&str]) -> Vec<App> {

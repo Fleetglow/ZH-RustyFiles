@@ -1,0 +1,5 @@
+Repository: https://github.com/jarith/forest-night-zed
+File: themes/forest-night.json
+Commit: b38697dac6df3123e47bb46d96225644c7bfb1fc
+Zed extension: forest-night
+Licence: MIT (Copyright (c) 2025 Evgenii Gorodilov)

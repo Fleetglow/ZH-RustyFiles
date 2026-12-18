@@ -1,0 +1,5 @@
+Repository: https://github.com/isaiah-hamilton/zedbox
+File: themes/zedbox.json
+Commit: 572f9dada3e04383f9c2078ce907bfba1c030955
+Zed extension: zedbox
+Licence: MIT (Copyright (c) 2025 Isaiah Hamilton)

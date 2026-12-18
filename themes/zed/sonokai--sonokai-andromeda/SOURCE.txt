@@ -1,0 +1,5 @@
+Repository: https://github.com/ciathefed/zed-sonokai
+File: themes/sonokai.json
+Commit: dc844540e610150c42068d3a59daaab1ef043331
+Zed extension: sonokai
+Licence: MIT (Copyright (c) 2025 ciathefed)

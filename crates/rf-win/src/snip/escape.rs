@@ -163,6 +163,8 @@ impl EscapeGrab {
         PRESSED.store(false, Ordering::Release);
         let (tx, rx) = std::sync::mpsc::channel::<Option<u32>>();
         let spawned = std::thread::Builder::new().name("rf-snip-esc".into()).spawn(move || {
+            // (a hook that answers late holds up the keys of every hook after it in the chain, the key layer's too)
+            crate::switcher::hook::hook_thread_priority();
             let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), None, 0) };
             let Ok(hook) = hook else {
                 let _ = tx.send(None);

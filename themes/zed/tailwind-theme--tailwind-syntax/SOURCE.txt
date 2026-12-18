@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/tailwind-theme-zed
+File: themes/tailwind.json
+Commit: b05dc0980cae86922afeda8f410b9967879636ee
+Zed extension: tailwind-theme
+Licence: MIT (Copyright © 2024 blaqat)

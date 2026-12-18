@@ -1,0 +1,5 @@
+Repository: https://github.com/meocoder31099/Serendipity-Theme-Zed
+File: themes/serendipity.json
+Commit: 8cea2e53f503b7f80a5b36772c5aa2294b515c6e
+Zed extension: serendipity
+Licence: MIT (Copyright (c) 2022 Serendipity)

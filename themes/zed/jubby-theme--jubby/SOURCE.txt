@@ -1,0 +1,5 @@
+Repository: https://github.com/zeke-john/jubby-theme
+File: themes/jubby.json
+Commit: ac522e407ae7e50f20bc9df8924ccd7bd52a754f
+Zed extension: jubby-theme
+Licence: MIT (Copyright (c) 2026 Zeke John)

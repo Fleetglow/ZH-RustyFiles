@@ -150,6 +150,37 @@ pub fn repeated(p: &IconBitmap, k: u32) -> Option<IconBitmap> {
     IconBitmap::new(w, h, out)
 }
 
+/// The picture `k` times larger, drawn smoothly (Catmull-Rom), for a badge shown on an icon that has grown. Repeating pixels (`repeated`)
+/// keeps a 16 px badge crisp only at its own size: twice or more, the digits were blocks, which a user called pixelated when the
+/// pointer grew the icon (issue 3051). The colours are weighed with their alpha (premultiplied) so that a soft edge does not get a dark
+/// or light rim, and the result is straight again. `None` when that would be larger than a kept picture may be.
+pub fn enlarged(p: &IconBitmap, k: u32) -> Option<IconBitmap> {
+    if k <= 1 {
+        return repeated(p, 1);
+    }
+    let (w, h) = (p.width.checked_mul(k)?, p.height.checked_mul(k)?);
+    let mut pre = p.bgra.clone();
+    for px in pre.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        for c in &mut px[..3] {
+            *c = ((*c as u32 * a + 127) / 255) as u8;
+        }
+    }
+    let src = image::RgbaImage::from_raw(p.width, p.height, pre)?;
+    let mut out = image::imageops::resize(&src, w, h, image::imageops::FilterType::CatmullRom).into_raw();
+    for px in out.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        if a == 0 {
+            px[..3].fill(0);
+        } else {
+            for c in &mut px[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    IconBitmap::new(w, h, out)
+}
+
 /// The badge of the first of `windows` that has one.
 pub fn of(windows: &[isize]) -> Option<Badge> {
     let guard = BADGES.lock().unwrap_or_else(|e| e.into_inner());
@@ -215,6 +246,31 @@ mod tests {
         assert_eq!(drawn(32, 37.0, 1), (0, 25.0), "two thirds of the icon");
         assert_eq!(drawn(16, 0.0, 4), (1, 16.0), "no icon size: as it is");
         assert_eq!(drawn(0, 44.0, 4), (1, 0.0));
+    }
+
+    #[test]
+    fn an_enlarged_badge_is_smooth_not_blocks_and_keeps_its_colour_and_see_through_corners() {
+        // a red disc's edge: opaque red on the left, nothing on the right
+        let (red, none) = ([0u8, 0, 255, 255], [0u8, 0, 0, 0]);
+        let p = IconBitmap::new(4, 1, [red, red, none, none].concat()).unwrap();
+        let e = enlarged(&p, 2).unwrap();
+        assert_eq!((e.width, e.height), (8, 2));
+        let px = |x: usize| e.bgra[x * 4..x * 4 + 4].to_vec();
+        assert_eq!(px(0), red.to_vec(), "deep inside: as it was");
+        assert_eq!(px(7)[3], 0, "far outside: still see-through");
+        // across the edge the alpha goes down by steps smaller than the whole drop, where repeating pixels dropped it at once
+        let alphas: Vec<u8> = (0..8).map(|x| px(x)[3]).collect();
+        assert!(alphas.windows(2).all(|w| w[0] >= w[1]), "{alphas:?}");
+        assert!(alphas.iter().any(|a| *a > 0 && *a < 255), "{alphas:?}");
+        // where it is partly see-through it is still red, not darkened by the nothing next to it
+        for x in 0..8 {
+            if px(x)[3] > 40 {
+                assert!(px(x)[2] > 200 && px(x)[0] < 40, "x {x}: {:?}", px(x));
+            }
+        }
+        assert_eq!(enlarged(&p, 1).unwrap().bgra, p.bgra, "once: the same picture");
+        let big = IconBitmap::new(16, 16, vec![0; 16 * 16 * 4]).unwrap();
+        assert!(enlarged(&big, 5).is_none(), "80 px is beyond what is kept");
     }
 
     #[test]

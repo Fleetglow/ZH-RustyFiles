@@ -1,0 +1,5 @@
+Repository: https://github.com/tokiory/beanseeds-pro
+File: themes/beanseeds-pro.json
+Commit: 33615cfb8195f43db3f6460f060d74797e169699
+Zed extension: beanseeds-pro
+Licence: MIT (Copyright (c) 2025 Daniil Shilo)

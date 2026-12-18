@@ -1,0 +1,5 @@
+Repository: https://github.com/timdang/tech49_theme
+File: zed/themes/tech49.json
+Commit: 1b5de2639ae2d8fbc4e30a7bb90b180fe8c8080b
+Zed extension: tech49-theme
+Licence: MIT (Copyright (c) 2026 Tim Dang)

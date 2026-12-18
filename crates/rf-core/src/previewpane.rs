@@ -132,6 +132,9 @@ pub const WIDE_GAP: f32 = 16.;
 /// From this pane width on the actions (hash) stand in a column at the right; narrower, under the properties.
 pub const ACTIONS_RIGHT_FROM_W: f32 = 1100.;
 pub const ACTIONS_W: f32 = 200.;
+/// The narrowest and the widest the actions (hash) column may be dragged (issue 784: the second splitter of the wide pane).
+pub const ACTIONS_MIN_W: f32 = 96.;
+pub const ACTIONS_MAX_W: f32 = 400.;
 const VISUAL_MIN_W: f32 = 96.;
 /// An audio file's picture box also holds the player bar (button, seek line, time), which needs about this much.
 pub const AUDIO_MIN_W: f32 = 220.;
@@ -185,6 +188,76 @@ pub fn inner(w: f32, h: f32, kind: VisualKind) -> Inner {
         props_w -= a + WIDE_GAP;
     }
     Inner { visual_w, visual_h: content_h, props_w: props_w.max(0.), props_h: content_h, actions_w }
+}
+
+/// The share of the room the box at the left keeps when the user drags the line between it and the details (issue 784: the
+/// splitters inside the wide pane), and the least and the most it may be.
+pub const SPLIT_MIN: f32 = 0.15;
+pub const SPLIT_MAX: f32 = 0.70;
+
+/// A share as stored in the settings, made safe: `None` when it was never set or is not a number, else the share inside
+/// [`SPLIT_MIN`]..=[`SPLIT_MAX`] (a hand-edited file may hold anything).
+pub fn stored_split(share: f32) -> Option<f32> {
+    share.is_finite().then(|| share.clamp(SPLIT_MIN, SPLIT_MAX))
+}
+
+/// The share under the pointer at `pointer_x` while the line is dragged in a pane `w` wide (the pane starts at x = 0): the
+/// pointer's distance from the pane's left padding, over the room the picture and the properties share. `actions_w` is the
+/// width of the actions column at the right, which is not room for either of them.
+pub fn split_from_drag(w: f32, pointer_x: f32, actions_w: Option<f32>) -> f32 {
+    let room = (w - 2. * WIDE_PAD - actions_w.map_or(0., |a| a + WIDE_GAP)).max(1.);
+    stored_split((pointer_x - WIDE_PAD) / room).unwrap_or(SPLIT_MIN)
+}
+
+/// The width the box at the left takes when the line is dragged to `share` of the room: kept so the box itself (at least
+/// `min`, which an audio bar makes wider) and the column of properties beside it both stay usable.
+fn visual_from_share(w: f32, share: f32, actions_w: Option<f32>, min: f32) -> f32 {
+    let room = (w - 2. * WIDE_PAD - actions_w.map_or(0., |a| a + WIDE_GAP)).max(0.);
+    let most = (room - WIDE_GAP - PROP_MIN_COL_W).max(min);
+    (room * stored_split(share).unwrap_or(SPLIT_MIN)).clamp(min, most)
+}
+
+/// [`inner`], with the width of the box at the left following a dragged `share` of the room when one is given: neither box
+/// goes under its minimum width. `None`: exactly [`inner`].
+pub fn inner_split(w: f32, h: f32, kind: VisualKind, share: Option<f32>) -> Inner {
+    let mut i = inner(w, h, kind);
+    let Some(s) = share.and_then(stored_split) else { return i };
+    let min = match kind {
+        VisualKind::Audio => AUDIO_MIN_W,
+        _ => VISUAL_MIN_W,
+    };
+    i.visual_w = visual_from_share(w, s, i.actions_w, min);
+    i.props_w = (w - 2. * WIDE_PAD - i.visual_w - WIDE_GAP - i.actions_w.map_or(0., |a| a + WIDE_GAP)).max(0.);
+    i
+}
+
+/// A width of the actions column as stored in the settings, made safe: `None` when it was never set or is not a number,
+/// else the width inside [`ACTIONS_MIN_W`]..=[`ACTIONS_MAX_W`] (a hand-edited file may hold anything).
+pub fn stored_actions_w(w: f32) -> Option<f32> {
+    w.is_finite().then(|| w.clamp(ACTIONS_MIN_W, ACTIONS_MAX_W))
+}
+
+/// The width of the actions column under the pointer at `pointer_x` while the line between the properties and the actions is
+/// dragged in a pane `w` wide (the pane starts at x = 0), the box at the left taking `visual_w`: the distance from the pointer to
+/// the pane's right padding, kept so the properties keep their column and the column stays inside its own limits.
+pub fn actions_from_drag(w: f32, pointer_x: f32, visual_w: f32) -> f32 {
+    let room = (w - 2. * WIDE_PAD - visual_w - WIDE_GAP).max(0.);
+    let most = (room - WIDE_GAP - PROP_MIN_COL_W).max(ACTIONS_MIN_W).min(ACTIONS_MAX_W);
+    ((w - WIDE_PAD) - pointer_x).clamp(ACTIONS_MIN_W, most)
+}
+
+/// [`inner_split`] with the actions column at a width of its own (`None`: the default [`ACTIONS_W`], as [`inner`] gives it):
+/// the second splitter of the wide pane (issue 784). Without an actions column (a pane narrower than [`ACTIONS_RIGHT_FROM_W`])
+/// the width is ignored, as there is no line to drag.
+pub fn inner_split_actions(w: f32, h: f32, kind: VisualKind, share: Option<f32>, actions: Option<f32>) -> Inner {
+    let mut i = inner_split(w, h, kind, share);
+    let (Some(_), Some(want)) = (i.actions_w, actions) else { return i };
+    let room = (w - 2. * WIDE_PAD - i.visual_w - WIDE_GAP).max(0.);
+    let most = (room - WIDE_GAP - PROP_MIN_COL_W).max(ACTIONS_MIN_W).min(ACTIONS_MAX_W);
+    let a = stored_actions_w(want).unwrap_or(ACTIONS_W).clamp(ACTIONS_MIN_W, most);
+    i.actions_w = Some(a);
+    i.props_w = (room - WIDE_GAP - a).max(0.);
+    i
 }
 
 /// The width of the name-and-properties block when a text / archive / shortcut block stands after it (`has_block`): about half of the
@@ -530,5 +603,114 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_stored_split_is_made_safe() {
+        assert_eq!(stored_split(f32::NAN), None);
+        assert_eq!(stored_split(f32::INFINITY), None);
+        assert_eq!(stored_split(0.01), Some(SPLIT_MIN));
+        assert_eq!(stored_split(0.99), Some(SPLIT_MAX));
+        assert_eq!(stored_split(0.4), Some(0.4));
+    }
+
+    #[test]
+    fn a_drag_gives_the_share_under_the_pointer() {
+        // the middle of a 1000 px pane: (500 - 12) / 976
+        let mid = split_from_drag(1000., 500., None);
+        assert!((mid - 0.5).abs() < 0.01, "{mid}");
+        assert_eq!(split_from_drag(1000., 0., None), SPLIT_MIN);
+        assert_eq!(split_from_drag(1000., 1000., None), SPLIT_MAX);
+        // the actions column is not room for the picture, so the same pointer asks for a larger share
+        assert!(split_from_drag(1400., 700., Some(ACTIONS_W)) > split_from_drag(1400., 700., None));
+    }
+
+    #[test]
+    fn a_dragged_split_keeps_both_boxes_usable() {
+        // the share decides: half the room is not what the content would ask for by itself here
+        assert_ne!(inner_split(1400., 240., VisualKind::Picture, Some(0.5)).visual_w, inner(1400., 240., VisualKind::Picture).visual_w);
+        // a share at the top still leaves the properties their column (and the actions their own width)
+        let big = inner_split(1400., 240., VisualKind::Wide, Some(0.99));
+        assert!(big.props_w >= PROP_MIN_COL_W, "{big:?}");
+        assert_eq!(big.actions_w, Some(ACTIONS_W));
+        // a share at the bottom still leaves the picture its box, an audio one room for its bar
+        assert!(inner_split(1400., 240., VisualKind::Picture, Some(0.)).visual_w >= VISUAL_MIN_W);
+        assert!(inner_split(1400., 240., VisualKind::Audio, Some(0.)).visual_w >= AUDIO_MIN_W);
+        // no share is exactly today's layout
+        for kind in [VisualKind::Picture, VisualKind::Wide, VisualKind::Compact, VisualKind::Audio] {
+            for (w, h) in [(560., 120.), (900., 200.), (1400., 300.), (1920., 520.)] {
+                assert_eq!(inner_split(w, h, kind, None), inner(w, h, kind), "{kind:?} {w}x{h}");
+            }
+        }
+        // whatever the share, the parts never add up to more than the pane
+        for share in [0., 0.15, 0.35, 0.5, 0.7, 0.95, f32::NAN] {
+            let i = inner_split(1200., 300., VisualKind::Picture, Some(share));
+            let used = 2. * WIDE_PAD + i.visual_w + WIDE_GAP + i.props_w + i.actions_w.map_or(0., |a| a + WIDE_GAP);
+            assert!(used <= 1200. + 0.01, "share {share}: {i:?}");
+        }
+    }
+
+    #[test]
+    fn the_actions_column_follows_its_own_drag() {
+        // no actions width given: exactly the layout the first splitter gives
+        for share in [None, Some(0.3), Some(0.7)] {
+            assert_eq!(
+                inner_split_actions(1400., 240., VisualKind::Wide, share, None),
+                inner_split(1400., 240., VisualKind::Wide, share)
+            );
+        }
+        // the two lines are independent: moving the second leaves the picture where the first put it
+        let a = inner_split_actions(1400., 240., VisualKind::Wide, Some(0.4), Some(300.));
+        let b = inner_split_actions(1400., 240., VisualKind::Wide, Some(0.4), Some(120.));
+        assert_eq!(a.visual_w, b.visual_w);
+        assert_eq!(a.actions_w, Some(300.));
+        assert_eq!(b.actions_w, Some(120.));
+        assert!(a.props_w < b.props_w);
+        // even the narrowest actions column leaves the properties their column
+        assert!(a.props_w >= PROP_MIN_COL_W && b.props_w >= PROP_MIN_COL_W);
+        // without an actions column (a narrower pane) the width changes nothing
+        assert_eq!(
+            inner_split_actions(900., 240., VisualKind::Picture, None, Some(300.)),
+            inner_split(900., 240., VisualKind::Picture, None)
+        );
+    }
+
+    #[test]
+    fn an_actions_drag_stays_between_its_limits_and_inside_the_pane() {
+        for share in [None, Some(0.2), Some(0.5), Some(0.9)] {
+            for want in [0., 1., 96., 200., 500., 5000., f32::NAN] {
+                for w in [BOTTOM_MIN_W, 1100., 1400., 2200.] {
+                    let i = inner_split_actions(w, 240., VisualKind::Wide, share, Some(want));
+                    if let Some(a) = i.actions_w {
+                        assert!(a >= ACTIONS_MIN_W - 0.01 && a <= ACTIONS_MAX_W + 0.01, "w {w} want {want}: {i:?}");
+                        assert!(i.props_w >= PROP_MIN_COL_W - 0.01, "w {w} want {want}: {i:?}");
+                    }
+                    let used = 2. * WIDE_PAD + i.visual_w + WIDE_GAP + i.props_w + i.actions_w.map_or(0., |a| a + WIDE_GAP);
+                    assert!(used <= w + 0.01, "w {w} want {want}: {i:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_drag_gives_the_actions_width_under_the_pointer() {
+        // the pointer at 1400 - 12 - 200 leaves the actions column its 200 px
+        assert_eq!(actions_from_drag(1400., 1188., 400.), 200.);
+        // at the right edge: the narrowest column
+        assert_eq!(actions_from_drag(1400., 1400., 400.), ACTIONS_MIN_W);
+        // far to the left: the widest the properties' column still allows
+        assert_eq!(actions_from_drag(1400., 400., 300.), ACTIONS_MAX_W);
+        // never wider than the room the picture and the properties leave
+        let a = actions_from_drag(1400., 0., 500.);
+        assert!(a <= 1400. - 2. * WIDE_PAD - 500. - 2. * WIDE_GAP - PROP_MIN_COL_W + 0.01, "{a}");
+    }
+
+    #[test]
+    fn a_stored_actions_width_is_made_safe() {
+        assert_eq!(stored_actions_w(f32::NAN), None);
+        assert_eq!(stored_actions_w(f32::INFINITY), None);
+        assert_eq!(stored_actions_w(0.), Some(ACTIONS_MIN_W));
+        assert_eq!(stored_actions_w(f32::MAX), Some(ACTIONS_MAX_W));
+        assert_eq!(stored_actions_w(240.), Some(240.));
     }
 }

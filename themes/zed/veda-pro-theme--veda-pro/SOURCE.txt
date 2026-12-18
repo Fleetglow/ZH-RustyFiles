@@ -1,0 +1,5 @@
+Repository: https://github.com/xqsit94/veda-pro-zed
+File: themes/veda-pro.json
+Commit: d29aa53f5ed0453b4470baae8fc1f32282bbf6de
+Zed extension: veda-pro-theme
+Licence: MIT (Copyright (c) 2026 Manikandan)

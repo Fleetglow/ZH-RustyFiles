@@ -1,0 +1,5 @@
+Repository: https://github.com/himattm/zed-islands-theme
+File: themes/islands.json
+Commit: 0a0f970f54b58dfb8ca46eac81ab9183b6327267
+Zed extension: islands-theme
+Licence: MIT (Copyright (c) 2026 Matt McKenna)

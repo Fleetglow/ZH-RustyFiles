@@ -1,0 +1,5 @@
+Repository: https://github.com/fermeridamagni/fluent-oled-for-zed
+File: themes/fluent-oled.json
+Commit: d1f4a139bf7acbf7b5148a1bfba1013667bc14d3
+Zed extension: fluent-oled-theme
+Licence: MIT (Copyright (c) 2026 fermeridamagni)

@@ -1,0 +1,5 @@
+Repository: https://github.com/DanielleMaywood/gleam-theme-zed
+File: themes/gleam.json
+Commit: fcdc8fa08ad58646956faef6fda8a1e4e0a99ea7
+Zed extension: gleam-theme
+Licence: MIT (Copyright (c) 2024 Danielle Maywood)

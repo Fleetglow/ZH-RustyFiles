@@ -132,9 +132,13 @@ pub fn bitlocker_unlock_prompt(letter: char) -> std::io::Result<()> {
     std::process::Command::new(system.join("System32").join("bdeunlock.exe")).arg(format!("{letter}:")).status().map(|_| ())
 }
 
-/// The removable drives that hold a volume now (a USB stick, a card in a reader): letter and label, in letter order. An empty card
-/// reader is left out. Blocks briefly (one call for each drive letter in use, one more for each removable one): off the UI thread.
-/// (A USB hard disk reports itself as a fixed drive and is not in this list yet.)
+/// The removable drives that hold a volume now (a USB stick, a card in a reader, an external hard disk or SSD): letter and label,
+/// in letter order. An empty card reader is left out. Blocks briefly (one call for each drive letter in use, one more for each
+/// removable or fixed one): off the UI thread.
+///
+/// WHY the fixed disks on an outside bus (issue 2737): a USB SSD or hard disk reports itself as FIXED, so the Dock's safe-removal
+/// button never showed for one, although `eject` below takes it (issue 622). The same rule as `may_eject`, without disc drives:
+/// an empty disc drive would keep the button up all the time.
 pub fn removable_drives() -> Vec<(char, String)> {
     let mask = unsafe { windows::Win32::Storage::FileSystem::GetLogicalDrives() };
     (0..26u32)
@@ -143,7 +147,8 @@ pub fn removable_drives() -> Vec<(char, String)> {
             let letter = (b'A' + i as u8) as char;
             let root = format!("{letter}:\\");
             let rw = wide(&root);
-            if unsafe { GetDriveTypeW(PCWSTR(rw.as_ptr())) } != 2 {
+            let t = unsafe { GetDriveTypeW(PCWSTR(rw.as_ptr())) };
+            if t != 2 && !(t == 3 && crate::drives::external_bus(letter)) {
                 return None;
             }
             volume_info(Path::new(&root)).ok().map(|v| (letter, v.label))
@@ -225,6 +230,18 @@ mod tests {
         assert!(!may_eject(3, false), "an internal disk");
         assert!(!may_eject(4, false) && !may_eject(4, true), "a network drive");
         assert!(!may_eject(0, true) && !may_eject(1, true));
+    }
+
+    /// On the PC the tests run on: every drive the Dock offers to remove is one `eject` takes, and the system disk is not
+    /// offered (issue 2737: the button and the eject disagreed about an external SSD).
+    #[test]
+    fn the_drives_offered_for_removal_are_the_ones_eject_takes() {
+        for (letter, _) in removable_drives() {
+            let rw = wide(&format!("{letter}:\\"));
+            let t = unsafe { GetDriveTypeW(PCWSTR(rw.as_ptr())) };
+            assert!(may_eject(t, t == 3 && crate::drives::external_bus(letter)), "{letter}: is offered but eject refuses it");
+            assert_ne!(letter, 'C', "the system disk is offered for removal");
+        }
     }
 
     #[test]

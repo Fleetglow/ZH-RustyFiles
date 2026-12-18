@@ -106,6 +106,10 @@ pub fn content_rect(grown: Rect, panel: Rect, corner: Corner) -> Rect {
     Rect::from_xywh(left, panel.top, panel.width(), panel.height())
 }
 
+pub fn content_rect_full_width(grown: Rect, panel: Rect) -> Rect {
+    Rect::from_xywh(grown.left, panel.top, grown.width(), panel.height())
+}
+
 /// [`content_rect`] for a panel whose content can take more room (every panel but the narrow overflow one, `fills`): a glass that is
 /// only a LITTLE wider than the panel gives the panel its whole width. The island grows by a few tray icons, and a 360 px control
 /// centre lined up with the corner of a 400 px glass left an empty band down its other side, which read as the content having
@@ -114,7 +118,7 @@ pub fn content_rect(grown: Rect, panel: Rect, corner: Corner) -> Rect {
 pub fn content_rect_in(grown: Rect, panel: Rect, corner: Corner, fills: bool) -> Rect {
     let spare = grown.width() - panel.width();
     if fills && spare > 0 && spare * 4 <= panel.width() {
-        return Rect::from_xywh(grown.left, panel.top, grown.width(), panel.height());
+        return content_rect_full_width(grown, panel);
     }
     content_rect(grown, panel, corner)
 }
@@ -184,6 +188,18 @@ mod tests {
         // a narrow panel in a much wider glass keeps its size at the island's corner
         assert_eq!(content_rect_in(Rect::from_xywh(2160, 900, 400, 300), Rect::from_xywh(2400, 900, 160, 230), Corner::BottomRight, true), Rect::from_xywh(2400, 900, 160, 230));
         assert_eq!(content_rect_in(Rect::from_xywh(0, 900, 400, 300), Rect::from_xywh(0, 900, 160, 230), Corner::BottomLeft, true), Rect::from_xywh(0, 900, 160, 230));
+    }
+
+    #[test]
+    fn the_control_centre_fills_its_grown_glass_at_each_monitor_scale() {
+        let cases = [(680, 1.25), (820, 1.25), (1088, 2.0), (1312, 2.0)];
+        for (glass_width, scale) in cases {
+            let panel_width = (360.0 * scale) as i32;
+            let grown = Rect::from_xywh(1000, 700, glass_width, 600);
+            let panel = Rect::from_xywh(grown.right - panel_width, 700, panel_width, 500);
+            let content = content_rect_full_width(grown, panel);
+            assert_eq!(content, Rect::from_xywh(grown.left, panel.top, glass_width, panel.height()));
+        }
     }
 
     use super::*;

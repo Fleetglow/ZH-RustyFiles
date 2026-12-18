@@ -6,9 +6,10 @@
 //! must act on the icon that was just chosen.
 //!
 //! A press on EMPTY space does not activate it (`MA_NOACTIVATE`): the press still reaches the view (it clears the selection and starts
-//! the rubber band) but the user's window keeps the foreground, so a click on the empty desktop never takes the keyboard from the
-//! program they were typing in. When the rubber band ends with icons selected the view activates the window then (the user has
-//! chosen icons by hand, and the keyboard now belongs to them): that is a call in the view, not a decision here.
+//! the rubber band) but the user's window keeps the foreground while the button is down, so starting a marquee or a drag never takes
+//! the keyboard from the program they were typing in. A completed background click does activate the cover, from the view on mouse-up:
+//! Explorer focuses its desktop on click, and Ctrl+A, Delete and F2 need that focus. Doing it on release keeps the keyboard with the
+//! other program for the whole gesture; the activation itself is a call in the view, not a decision here.
 
 use crate::desktop::geom::Rect;
 

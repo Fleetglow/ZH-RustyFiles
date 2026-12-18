@@ -1,0 +1,5 @@
+Repository: https://github.com/Slipstream-Max/jetbrains-dark-blur-theme
+File: themes/jetbrains-dark-blur.json
+Commit: 72ade16c4846f8a16ae79301d912edd12131d90e
+Zed extension: jetbrains-dark-blur-theme
+Licence: MIT (Copyright (c) 2025 Slipstream Max)

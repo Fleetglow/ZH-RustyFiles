@@ -1,0 +1,5 @@
+Repository: https://github.com/living-code-theme/zed
+File: themes/living-code.json
+Commit: ffeecdb963535defc4335b431df4e175f2aef53b
+Zed extension: living-code-theme
+Licence: MIT (Copyright (c) 2026 Elliot Luque)

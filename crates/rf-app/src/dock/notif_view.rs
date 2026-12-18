@@ -94,6 +94,12 @@ pub struct NotifView {
     /// The notifications on their way out, each with the moment its own leaving starts (see `leave`). One stays here, out of sight,
     /// until Windows' list no longer has it.
     leaving: Vec<(u32, Instant)>,
+    /// Windows' banners are off ("Do not disturb"), read when the panel opens and after each press of the mute button.
+    muted: bool,
+    /// Bumped on every open, hide and toggle so a stale background COM read cannot overwrite a newer state.
+    mute_gen: u64,
+    /// True while a `toggle_mute` COM call is in flight on the background executor.
+    mute_busy: bool,
 }
 
 /// What is removed when a leaving has been shown.
@@ -128,6 +134,9 @@ impl NotifView {
             pm: "PM".into(),
             reported: 0.0,
             leaving: Vec::new(),
+            muted: false,
+            mute_gen: 0,
+            mute_busy: false,
         }
     }
 
@@ -179,6 +188,19 @@ impl NotifView {
         self.groups.clear();
         self.order.clear();
         self.cursor = None;
+        self.mute_busy = false;
+        self.mute_gen = self.mute_gen.wrapping_add(1);
+        let mute_gen = self.mute_gen;
+        cx.spawn(async move |this, cx| {
+            let muted = cx.background_executor().spawn(async { !rf_win::toasts::mute::banners_enabled() }).await;
+            let _ = this.update(cx, |me, cx| {
+                if me.shown && me.mute_gen == mute_gen && !me.mute_busy {
+                    me.muted = muted;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         let f = clock::system_formats();
         (self.date_pattern, self.am, self.pm) = (f.date, f.am, f.pm);
         self.reported = self.height(cx);
@@ -229,6 +251,8 @@ impl NotifView {
         self.order = Vec::new();
         self.cursor = None;
         self.leaving.clear();
+        self.mute_busy = false;
+        self.mute_gen = self.mute_gen.wrapping_add(1);
         // (the programs' pictures are small and kept, but not for ever)
         self.icons.retain(|k| k.starts_with("n:"));
         notif_state::panel_open(false, cx);
@@ -304,7 +328,13 @@ impl NotifView {
         self.closing = true;
         cx.background_executor()
             .spawn(async move {
-                if let Err(e) = startapps::launch(&app) {
+                // A program that is running comes to the front instead of being started again: started again, Chrome opened a new
+                // tab for every notification clicked (Discord, 2026-12-14). The notification's own action (the page it is about) is
+                // the program's to run, and Windows offers no way to run it from another program's list.
+                let groups = rf_win::dock::identity::running_groups();
+                if let Some(hwnd) = window_of(&groups, &app.id) {
+                    rf_win::dock::launch::activate(hwnd);
+                } else if let Err(e) = startapps::launch(&app) {
                     log::debug!("notifications: a program could not be started: {e:#}");
                 }
             })
@@ -316,6 +346,36 @@ impl NotifView {
         if self.live_now() && self.can_remove() && !self.is_leaving(id) {
             self.leave(vec![id], Gone::One(id), cx);
         }
+    }
+
+    /// The mute button: Windows' own "Do not disturb" (banners and sounds off; the notifications still collect in the list).
+    fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        if !self.live_now() || self.mute_busy {
+            return;
+        }
+        self.mute_busy = true;
+        self.mute_gen = self.mute_gen.wrapping_add(1);
+        let mute_gen = self.mute_gen;
+        let banners_on = self.muted;
+        cx.spawn(async move |this, cx| {
+            let muted = cx
+                .background_executor()
+                .spawn(async move {
+                    if !rf_win::toasts::mute::set_banners_enabled(banners_on) {
+                        log::warn!("notifications: the \"do not disturb\" value could not be changed");
+                    }
+                    !rf_win::toasts::mute::banners_enabled()
+                })
+                .await;
+            let _ = this.update(cx, |me, cx| {
+                if me.mute_gen == mute_gen {
+                    me.mute_busy = false;
+                    me.muted = muted;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn clear_all(&mut self, cx: &mut Context<Self>) {
@@ -531,6 +591,8 @@ impl NotifView {
 
     fn render_header(&self, look: &Look, show_clear: bool, cx: &mut Context<Self>) -> AnyElement {
         let focus = self.stop("notif-clear", 0, cx);
+        let mute_focus = self.stop("notif-mute", 0, cx);
+        let muted = self.muted;
         let (hover, pressed, ring) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla(), look.accent);
         h_flex()
             .h(px(notif_model::HEADER_H))
@@ -538,6 +600,28 @@ impl NotifView {
             .items_center()
             .px(px(4.))
             .child(div().flex_1().min_w_0().truncate().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).child(t!("Bildirimler")))
+            .child(
+                div()
+                    .id("notif-mute")
+                    .h(px(30.))
+                    .px(px(10.))
+                    .mr(px(4.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(8.))
+                    .border_2()
+                    .border_color(transparent_black())
+                    .cursor_pointer()
+                    .text_sm()
+                    .track_focus(&mute_focus)
+                    .focus_visible(move |s| s.border_color(ring))
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(pressed))
+                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Rahatsız etmeyin")).build(w, cx))
+                    // only the bell: crossed out while the notifications are muted
+                    .child(Icon::new(if muted { L::BellOff } else { L::Bell }).size(px(16.)))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx))),
+            )
             .when(show_clear, |d| {
                 d.child(
                     div()
@@ -690,5 +774,29 @@ impl Render for NotifView {
                 None => body.into_any_element(),
             })
             .into_any_element()
+    }
+}
+
+/// The window to bring forward for a notification of `app_id`: the first (frontmost) window of the running app with that id.
+fn window_of(groups: &[(String, Vec<rf_win::tasklist::Task>)], app_id: &str) -> Option<isize> {
+    let id = app_id.trim();
+    groups.iter().find(|(g, _)| g.eq_ignore_ascii_case(id)).and_then(|(_, tasks)| tasks.first()).map(|t| t.hwnd)
+}
+
+#[cfg(test)]
+mod open_tests {
+    use super::window_of;
+    use rf_win::tasklist::Task;
+
+    fn task(hwnd: isize) -> Task {
+        Task { hwnd, title: String::new(), pid: 1, exe: None, app_id: None, minimized: false, relaunch: None }
+    }
+
+    #[test]
+    fn a_notification_brings_its_running_app_forward_and_starts_it_only_when_none_runs() {
+        let groups = vec![("Chrome".to_string(), vec![task(7), task(8)]), ("Discord".to_string(), vec![task(9)])];
+        assert_eq!(window_of(&groups, "chrome"), Some(7), "the frontmost window of the app, id in any case");
+        assert_eq!(window_of(&groups, "Spotify"), None, "not running: started");
+        assert_eq!(window_of(&[("Chrome".to_string(), Vec::new())], "Chrome"), None);
     }
 }

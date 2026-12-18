@@ -1,0 +1,5 @@
+Repository: https://github.com/ssaunderss/zed-gh-copilot-theme
+File: themes/gh-copilot.json
+Commit: ed924c4a7a2cf6cfd3623a11b3398772b3d30e37
+Zed extension: github-copilot-theme
+Licence: MIT (Copyright (c) 2024 Austin Saunders)

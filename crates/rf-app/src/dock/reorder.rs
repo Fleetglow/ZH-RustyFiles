@@ -62,19 +62,23 @@ pub fn kinds(items: &[DockItem]) -> Vec<Kind> {
         .collect()
 }
 
-/// How many pinned apps stand first, and how many running ones follow them.
-fn counts(kinds: &[Kind]) -> (usize, usize) {
+/// How many pinned apps stand first, how many fixed items (the divider between pinned and running apps, Settings › Dock) stand after
+/// them, and how many running ones follow. The divider is a slot of its own: counting the running apps from right behind the pinned
+/// ones found none while it was shown, and no running app could be picked up (issue 3277).
+fn counts(kinds: &[Kind]) -> (usize, usize, usize) {
     let pinned = kinds.iter().take_while(|k| **k == Kind::Pinned).count();
-    let running = kinds[pinned..].iter().take_while(|k| matches!(k, Kind::Running { .. })).count();
-    (pinned, running)
+    let gap = if pinned > 0 { kinds[pinned..].iter().take_while(|k| **k == Kind::Fixed).count().min(1) } else { 0 };
+    let running = kinds[pinned + gap..].iter().take_while(|k| matches!(k, Kind::Running { .. })).count();
+    (pinned, gap, running)
 }
 
 /// The slots (first, last, both included) the item `ix` may be carried to; `None` for an item that cannot be picked up.
 pub fn range(kinds: &[Kind], ix: usize) -> Option<(usize, usize)> {
-    let (np, nr) = counts(kinds);
+    let (np, gap, nr) = counts(kinds);
+    let first = np + gap;
     match kinds.get(ix)? {
         Kind::Pinned if ix < np => Some((0, np - 1)),
-        Kind::Running { can_pin } if ix >= np && ix < np + nr => Some((if *can_pin { 0 } else { np }, np + nr - 1)),
+        Kind::Running { can_pin } if ix >= first && ix < first + nr => Some((if *can_pin { 0 } else { first }, first + nr - 1)),
         _ => None,
     }
 }
@@ -119,11 +123,12 @@ pub fn drop_result(kinds: &[Kind], from: usize, to: usize, outside: bool) -> Lan
     if to < lo || to > hi {
         return Landing::Nothing;
     }
-    let (np, _) = counts(kinds);
+    let (np, gap, _) = counts(kinds);
     match kinds[from] {
         Kind::Pinned => Landing::MovePinned { from, to },
         Kind::Running { .. } if to < np => Landing::Pin { from, at: to },
-        Kind::Running { .. } => Landing::MoveRunning { from, to },
+        // (dropped on the divider's own slot: it stays a running app, the first of them)
+        Kind::Running { .. } => Landing::MoveRunning { from, to: to.max(np + gap) },
         Kind::Fixed => Landing::Nothing,
     }
 }
@@ -161,17 +166,19 @@ fn in_pin_list(landing: Landing, items: &[DockItem], pins: &[PinnedApp]) -> Land
 /// drawn. False when nothing could be changed (a drop of nothing, an app that cannot be pinned): the model is then as it was.
 pub fn apply_landing(landing: Landing, items: &[DockItem], pins: &mut Vec<PinnedApp>, seen: &mut Vec<String>) -> bool {
     let pinned = items.iter().take_while(|i| matches!(i, DockItem::App(a) if a.pinned)).count();
+    // (the divider between the pinned and the running apps is a slot too: the running ones are counted after it)
+    let first_running = pinned + usize::from(pinned > 0 && matches!(items.get(pinned), Some(DockItem::Separator)));
     match in_pin_list(landing, items, pins) {
         Landing::MovePinned { from, to } if from < pins.len() && to < pins.len() => {
             move_item(pins, from, to);
             true
         }
-        Landing::MoveRunning { from, to } if from >= pinned && to >= pinned => {
+        Landing::MoveRunning { from, to } if from >= first_running && to >= first_running => {
             let mut keys: Vec<String> = items.iter().skip(pinned).filter_map(|i| if let DockItem::App(a) = i { (!a.pinned).then(|| a.key.clone()) } else { None }).collect();
-            if from - pinned >= keys.len() || to - pinned >= keys.len() {
+            if from - first_running >= keys.len() || to - first_running >= keys.len() {
                 return false;
             }
-            move_item(&mut keys, from - pinned, to - pinned);
+            move_item(&mut keys, from - first_running, to - first_running);
             *seen = fill_slots(seen, &keys);
             true
         }
@@ -690,6 +697,36 @@ mod tests {
         let (mut p2, mut seen2) = (pins.clone(), seen.clone());
         assert!(!apply_landing(Landing::Nothing, &items, &mut p2, &mut seen2));
         assert_eq!((p2, seen2), (pins, seen));
+    }
+
+    /// With the divider between the pinned and the running apps shown (`P P | R R`), the running apps are picked up and dropped like
+    /// any other (issue 3277): they were counted from right behind the pinned ones, found none, and could not be picked up at all.
+    #[test]
+    fn running_apps_move_with_the_divider_shown() {
+        use rf_win::dock::model;
+        let pins = vec![pin_of("a"), pin_of("b")];
+        let mut seen: Vec<String> = Vec::new();
+        let mut items = model::merge(&pins, model::keep_order(&mut seen, vec![running("a", 1), running("x", 2), running("y", 3)]), 0);
+        items.insert(2, DockItem::Separator);
+        assert_eq!(names(&items), ["a*", "b*", "x", "y"]);
+        let k = kinds(&items);
+        assert_eq!(k[..5], [Kind::Pinned, Kind::Pinned, Kind::Fixed, Kind::Running { can_pin: true }, Kind::Running { can_pin: true }]);
+        assert_eq!(range(&k, 0), Some((0, 1)));
+        assert_eq!(range(&k, 2), None, "the divider is not picked up");
+        assert_eq!(range(&k, 3), Some((0, 4)), "a running app that can be pinned may go anywhere");
+        let cannot: Vec<Kind> = k.iter().map(|x| if let Kind::Running { .. } = x { Kind::Running { can_pin: false } } else { *x }).collect();
+        assert_eq!(range(&cannot, 4), Some((3, 4)), "one that cannot be pinned stays behind the divider");
+        // y dropped on x's slot: only the remembered order changes
+        let (mut p2, mut seen2) = (pins.clone(), seen.clone());
+        assert_eq!(drop_result(&k, 4, 3, false), Landing::MoveRunning { from: 4, to: 3 });
+        assert!(apply_landing(drop_result(&k, 4, 3, false), &items, &mut p2, &mut seen2));
+        assert_eq!(p2, pins);
+        let groups = || vec![running("a", 1), running("x", 2), running("y", 3)];
+        assert_eq!(names(&model::merge(&p2, model::keep_order(&mut seen2, groups()), 0)), ["a*", "b*", "y", "x"]);
+        // y dropped on the divider's own slot: still a running app, the first of them (no pin is made by accident)
+        assert_eq!(drop_result(&k, 4, 2, false), Landing::MoveRunning { from: 4, to: 3 });
+        // y dropped among the pinned ones is pinned there
+        assert_eq!(drop_result(&k, 4, 1, false), Landing::Pin { from: 4, at: 1 });
     }
 
     fn glass() -> [f32; 4] {

@@ -1,0 +1,5 @@
+Repository: https://github.com/bashln/zed-doom
+File: themes/doom-one.json
+Commit: 964b142e2fc953efd5f612b45aef97094427a928
+Zed extension: doom-one-theme
+Licence: MIT (Copyright (c) 2026 bashln)

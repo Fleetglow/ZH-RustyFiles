@@ -1,0 +1,5 @@
+Repository: https://github.com/mrcoolbay/seaglass-theme
+File: themes/seaglass.json
+Commit: 51cce4e25e5c3b349d7c1e52f154b3ddff221a02
+Zed extension: seaglass-theme
+Licence: MIT (Copyright (c) 2026 MrCoolBay)

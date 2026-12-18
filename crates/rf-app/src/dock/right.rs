@@ -232,6 +232,12 @@ impl RightIsland {
             .detach();
         }
         if now != self.lang {
+            // HyperIsland says the new keyboard language (Win+Space, the language bar): a change of the language itself, not of an
+            // IME's mode, and not the first reading
+            if !now.code.is_empty() && !self.lang.code.is_empty() && now.code != self.lang.code {
+                let code = now.code.clone();
+                cx.defer(move |cx| super::hyperisland::sources::push(rf_win::dock::hyperisland::Activity::Language { code }, cx));
+            }
             self.lang = now;
             // (the button comes and goes with the second layout: the island's width follows, as with the drives)
             self.drives_changed(cx);
@@ -276,8 +282,14 @@ impl RightIsland {
             Some(s) => status_order::drawn(&s.dock_status_order, &s.dock_status_hidden, removable, languages, mode, super::sysstate::has_battery(cx)),
             None => status_order::drawn(&[], &[], removable, languages, mode, super::sysstate::has_battery(cx)),
         };
-        // the tray strip leaves Windows Security's own icon out while this button is drawn (tray_feed: no second shield)
-        super::tray_feed::SECURITY_BUTTON_SHOWN.store(list.contains(&Status::Security), std::sync::atomic::Ordering::Relaxed);
+        // the tray strip leaves Windows' own icon out while its button is drawn here, and takes it back when the user hides the
+        // button, so the icon falls back to the strip and its ^ panel instead of vanishing from both (issue 2741)
+        let buttons = rf_win::trayhost::own_icons::OwnButtons {
+            volume: list.contains(&Status::Volume),
+            network: list.contains(&Status::Network),
+            power: list.contains(&Status::Battery),
+        };
+        super::tray_feed::set_buttons_shown(buttons, list.contains(&Status::Security));
         list
     }
 
@@ -415,13 +427,22 @@ impl RightIsland {
         if super::host::vertical(cx) {
             let buttons = self.status_buttons(cx).len();
             let status = plan::status_block(buttons);
-            return 2.0 * plan::SIDE_PAD + status + plan::CLOCK_H + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
+            // (the clock's length along the edge is its packed lines' height, never less than the horizontal block's, issue 1932)
+            let clock = plan::vertical_height(&self.lines, plan::vertical_room(super::host::side_height_on(self.mon, cx))).max(plan::CLOCK_H);
+            return 2.0 * plan::SIDE_PAD + status + clock + self.tray_extra + if self.content.bell { plan::RIGHT_GAP + plan::BUTTON } else { 0.0 } + if self.mon.is_home() && show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 };
         }
         if self.mon.is_home() {
             plan::right_width_for(&self.lines, self.status_buttons(cx).len()) + self.tray_extra + if show_desktop_on(cx) { plan::SHOW_DESKTOP_EXTRA } else { 0.0 }
         } else {
             plan::right_width_secondary(plan::clock_width(&self.lines), self.content.bell)
         }
+    }
+
+    /// The vertical clock block's length along the edge (dock units): its packed lines' height, never less than the horizontal
+    /// block's (issue 1932 — the block used to be [`plan::CLOCK_H`] whatever the lines needed, so the wrapped extra lines spilled
+    /// out of it).
+    fn vertical_clock_h(&self, cx: &App) -> f32 {
+        plan::vertical_height(&self.lines, plan::vertical_room(super::host::side_height_on(self.mon, cx))).max(plan::CLOCK_H)
     }
 
     /// The host's layout may have changed what this island holds (the bell, by the monitor's width): true when it did.
@@ -576,7 +597,7 @@ impl RightIsland {
 
     /// The boxes of the island's controls, dock units from its glass's top left corner (`empty.rs`).
     fn controls(&self, cx: &App) -> Vec<[f32; 4]> {
-        let clock_width = if super::host::vertical(cx) { plan::CLOCK_H } else { plan::clock_width(&self.lines) };
+        let clock_width = if super::host::vertical(cx) { self.vertical_clock_h(cx) } else { plan::clock_width(&self.lines) };
         if self.mon.is_home() {
             let mut c = super::empty::right_controls(clock_width, super::tray_strip::shape(cx), self.tray_extra, self.status_buttons(cx).len());
             // the "Show desktop" strip after the bell (the last box), the island's full height
@@ -616,7 +637,7 @@ impl RightIsland {
     fn own_anchor(&self, which: OwnTip, cx: &App) -> Option<super::tray_tip::Anchor> {
         let glass = rf_win::dock::layout::edge_axes(super::host::current_glass_rect_on(self.mon, Kind::Right, cx)?, super::host::dock_edge(cx));
         let unit = super::host::side_unit_on(self.mon, cx)?;
-        let clock_w = if super::host::vertical(cx) { plan::CLOCK_H } else { plan::clock_width(&self.lines) };
+        let clock_w = if super::host::vertical(cx) { self.vertical_clock_h(cx) } else { plan::clock_width(&self.lines) };
         let (controls, first_button) = if self.mon.is_home() {
             let shape = super::tray_strip::shape(cx);
             let cells = shape.map_or(0, |s| s.visible + usize::from(s.chevron));
@@ -684,7 +705,8 @@ fn run_status(which: Status, cx: &mut App) {
         Status::Security => super::panel_parts::open_uri("windowsdefender:"),
         // (the island's own: `RightIsland::open_methods_menu`, `RightIsland::toggle_ime`)
         Status::Language | Status::ImeMode => {}
-        Status::Network | Status::Volume | Status::Battery => open_controls(cx),
+        Status::Volume => open_volume(cx),
+        Status::Network | Status::Battery => open_controls(cx),
     }
 }
 
@@ -705,6 +727,35 @@ fn icon_button(id: &'static str, icon: L, pal: Palette, k: f32) -> impl IntoElem
         .active(move |s| s.bg(pressed))
         // (18, not 16: the island's symbols looked small for its height, issue 455)
         .child(Icon::new(icon).size(px(STATUS_GLYPH * k)).text_color(pal.text().hsla()))
+}
+
+/// The network button. A Wi-Fi signal of fewer than full bars is drawn over the whole symbol in a faint tone, as Windows' taskbar
+/// does: the symbols of fewer bars have no top arcs, so alone they sat low in the button beside the others, and read as a weak
+/// signal even at two bars of three (#2376).
+fn network_button(icon: L, pal: Palette, k: f32) -> gpui::AnyElement {
+    if !matches!(icon, L::WifiZero | L::WifiLow | L::WifiHigh) {
+        return icon_button("dock-network", icon, pal, k).into_any_element();
+    }
+    let (hover, pressed) = (pal.hover_fill().hsla(), pal.press_plate().hsla());
+    let glyph = px(STATUS_GLYPH * k);
+    div()
+        .id("dock-network")
+        .size(px(plan::BUTTON * k))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8. * k))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .active(move |s| s.bg(pressed))
+        .child(
+            div()
+                .relative()
+                .size(glyph)
+                .child(Icon::new(L::Wifi).size(glyph).text_color(pal.text().hsla().opacity(0.3)))
+                .child(div().absolute().top_0().left_0().child(Icon::new(icon).size(glyph).text_color(pal.text().hsla()))),
+        )
+        .into_any_element()
 }
 
 /// The battery button: its symbol alone, or (`dock_battery_level`) a smaller symbol over the percentage, both coloured when the
@@ -927,11 +978,12 @@ fn badge_text(count: usize) -> String {
 
 impl RightIsland {
     /// The wheel was turned over the volume symbol: the system's volume goes 2 % up or down a notch, as over Windows' own symbol (issue
-    /// 136). Muting is not touched (Windows does not either).
+    /// 136). An upward turn lifts the mute so the level can grow (issue 3420). A downward turn leaves the mute as it is.
     fn volume_scrolled(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let lines = match ev.delta {
             ScrollDelta::Lines(p) => if p.y != 0.0 { p.y } else { p.x },
             ScrollDelta::Pixels(p) => f32::from(p.y) / 16.0,
+            // (a wheel set to one screen at a time: a page is one notch)
         };
         let notches = rf_win::appvolume::take_notches(&mut self.vol_rest, rf_win::appvolume::notches_of_lines(lines, rf_win::appvolume::wheel_lines()));
         let Some(now) = rf_win::sysstatus::audio::snapshot().filter(|s| s.available) else { return };
@@ -939,13 +991,19 @@ impl RightIsland {
             return;
         }
         let after = volume_after_notches(now.volume, notches);
+        let unmute = wheel_unmutes(now.muted, notches, after);
+        // (the user's own change: HyperIsland shows it, as it does for the volume keys)
+        super::hyperisland::sources::note_user_change();
         rf_win::sysstatus::audio::set_volume(after);
+        if unmute {
+            rf_win::sysstatus::audio::set_muted(false);
+        }
         cx.stop_propagation();
         // the tip above the symbol says the new level at once (the snapshot may not have it yet)
         if self.tip_on == Some(OwnTip::Status(Status::Volume))
             && let Some(mut anchor) = self.own_anchor(OwnTip::Status(Status::Volume), cx)
         {
-            anchor.text = volume_tip(Some((after, now.muted)));
+            anchor.text = volume_tip(Some((after, now.muted && !unmute)));
             // After this update, not inside it (issue 193, the dock crashed on a wheel turn over the volume): showing the tip reads
             // this island (its glass), and the toolkit stops the process for a read of an island that is being updated.
             cx.defer(move |cx| {
@@ -966,6 +1024,11 @@ fn volume_tip(level: Option<(f32, bool)>) -> String {
     }
 }
 
+/// Whether a wheel turn over the volume symbol lifts the mute: only upward to a level above nothing (issue 3420).
+fn wheel_unmutes(muted: bool, notches: i32, after: f32) -> bool {
+    muted && notches > 0 && after > 0.0
+}
+
 /// The volume after `notches` wheel notches from `volume` (0.0 to 1.0): 2 % a notch, as Windows' own symbol does.
 fn volume_after_notches(volume: f32, notches: i32) -> f32 {
     ((volume * 50.0).round() + notches as f32).clamp(0.0, 50.0) / 50.0
@@ -977,6 +1040,23 @@ fn open_controls(cx: &mut App) {
         super::panel::toggle_control_centre_on(MonId::HOME, cx);
     } else {
         rf_win::dock::triggers::quick_settings();
+    }
+}
+
+/// Whether a click on the volume symbol opens our control centre with its mixer open (the setting "Ses simgesi uygulama seslerini
+/// açsın"; off by default).
+fn volume_opens_mixer(cx: &App) -> bool {
+    cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.dock_volume_mixer)
+}
+
+/// What a click on the volume symbol does: as the network symbol's, or, with the setting above, the control centre with its mixer
+/// open: a user who had EarTrumpet for that wanted it in the one button he already clicks. The wheel over the symbol is the
+/// system's volume either way (`RightIsland::volume_scrolled`).
+fn open_volume(cx: &mut App) {
+    if own_control_centre(cx) && volume_opens_mixer(cx) {
+        super::panel::toggle_mixer_on(MonId::HOME, cx);
+    } else {
+        open_controls(cx);
     }
 }
 
@@ -1022,12 +1102,33 @@ impl Render for RightIsland {
 
         // the island's own buttons, in the user's order (none on a secondary monitor's island, and none when the user hid them all)
         let buttons = self.status_buttons(cx);
+        // (issue 1932: on the right edge the island is a narrow column, so the clock breaks at its separators into as many centred
+        // lines as the column holds — `plan::vertical_lines` — shrunk only when one piece alone is wider than the column; the
+        // block takes their height, `vertical_clock_h`)
+        let (clock_h, clock_lines): (f32, Vec<gpui::AnyElement>) = if vertical {
+            let room = plan::vertical_room(super::host::side_height_on(self.mon, cx));
+            let scale = plan::vertical_scale(&self.lines, room);
+            let lines = plan::vertical_lines(&self.lines, room)
+                .into_iter()
+                .map(|l| {
+                    let (size, line, color) = if l.time {
+                        (plan::CLOCK_TIME_SIZE * scale, plan::CLOCK_TIME_LINE * scale, pal.text().hsla())
+                    } else {
+                        (plan::CLOCK_DATE_SIZE * scale, plan::CLOCK_DATE_LINE * scale, pal.text_secondary().hsla())
+                    };
+                    div().text_size(px(size * k)).line_height(px(line * k)).text_color(color).text_center().child(l.text).into_any_element()
+                })
+                .collect();
+            (self.vertical_clock_h(cx), lines)
+        } else {
+            (plan::CLOCK_H, vec![])
+        };
         let clock = v_flex()
             .id("dock-clock")
             // (the gap after the separator that follows the buttons; without buttons there is no separator)
             .when(!vertical, |d| d.ml(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w(px(plan::clock_width(&self.lines) * k)))
             .when(vertical, |d| d.mt(px(if buttons.is_empty() { 0.0 } else { plan::RIGHT_SEP_GAP } * k)).w_full())
-            .h(px(plan::CLOCK_H * k))
+            .h(px(clock_h * k))
             .px(px(plan::CLOCK_PAD / 2.0 * k))
             .when(!vertical, |d| d.items_end()).when(vertical, |d| d.items_center())
             .justify_center()
@@ -1035,8 +1136,11 @@ impl Render for RightIsland {
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
-            .child(div().text_size(px(13. * k)).line_height(px(16. * k)).child(self.lines.time.clone()))
-            .child(div().text_size(px(12. * k)).line_height(px(15. * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+            .children(clock_lines)
+            .when(!vertical, |d| {
+                d.child(div().text_size(px(plan::CLOCK_TIME_SIZE * k)).line_height(px(plan::CLOCK_TIME_LINE * k)).child(self.lines.time.clone()))
+                    .child(div().text_size(px(plan::CLOCK_DATE_SIZE * k)).line_height(px(plan::CLOCK_DATE_LINE * k)).text_color(pal.text_secondary().hsla()).child(self.lines.date.clone()))
+            })
             .on_hover(cx.listener(|me, on: &bool, _, cx| me.own_hover(OwnTip::Clock, *on, cx)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| super::tray_tip::press(cx))
             .on_click(move |_, _, cx| open_calendar(mon, cx));
@@ -1056,7 +1160,7 @@ impl Render for RightIsland {
                     // (nothing to type in: a cross drawn as the other symbols are, as Windows' taskbar draws its own, not the letter)
                     Status::ImeMode if self.ime_off() => icon_button("dock-ime-mode", L::X, pal, k).into_any_element(),
                     Status::ImeMode => lang_button("dock-ime-mode", &self.lang.ime, pal, k),
-                    Status::Network => icon_button("dock-network", network_icon, pal, k).into_any_element(),
+                    Status::Network => network_button(network_icon, pal, k),
                     Status::Volume => icon_button("dock-volume", volume_icon, pal, k).into_any_element(),
                     Status::Battery => battery_button(cx, pal, k),
                 };
@@ -1100,7 +1204,7 @@ impl Render for RightIsland {
         // (keys are listened to, and focus tracked, only while a strip is drawn)
         let focus = tray.is_some().then(|| self.focus.get_or_insert_with(|| cx.focus_handle()).clone());
         // the New Year's snow on the island's glass (seasonal.rs; the box is exactly the glass), none while the merged bar has it
-        let snow = (crate::seasonal::on(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
+        let snow = (crate::seasonal::on_dock(cx) && !self.glass.borrow().merged() && !super::snow_strip::covers(self.mon, cx)).then(|| crate::seasonal::snow_cap(None, rf_win::dock::layout::radius() * k, pal.mix < 0.5));
         super::host::island_box(pal, fallback, k)
             .children(snow)
             // a right click: the island's menu for what is under the pointer (`island_menu`; Shift+Right-click always opens the full
@@ -1177,6 +1281,14 @@ mod tests {
         assert_eq!(super::volume_after_notches(0.01, -1), 0.0);
         // a level between steps comes to the nearest step first
         assert_eq!(super::volume_after_notches(0.411, 1), 0.44, "0.411 is taken as the step 0.42, one notch up");
+    }
+
+    #[test]
+    fn an_upward_wheel_turn_lifts_the_mute() {
+        assert!(super::wheel_unmutes(true, 1, 0.42));
+        assert!(!super::wheel_unmutes(true, -1, 0.38), "a downward turn leaves the mute as it is");
+        assert!(!super::wheel_unmutes(true, 1, 0.0));
+        assert!(!super::wheel_unmutes(false, 1, 0.42));
     }
 
     #[test]

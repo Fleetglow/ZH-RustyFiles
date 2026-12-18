@@ -8,7 +8,7 @@ use std::path::Path;
 use rf_core::Entry;
 use windows::Win32::Networking::WinInet::{
     FTP_TRANSFER_TYPE_BINARY, FtpCreateDirectoryW, FtpDeleteFileW, FtpFindFirstFileW, FtpGetFileW, FtpPutFileW, FtpRemoveDirectoryW,
-    FtpRenameFileW, INTERNET_DEFAULT_FTP_PORT,
+    FtpRenameFileW, FtpSetCurrentDirectoryW, INTERNET_DEFAULT_FTP_PORT,
     INTERNET_FLAG_NO_CACHE_WRITE, INTERNET_FLAG_PASSIVE, INTERNET_FLAG_RELOAD, INTERNET_OPEN_TYPE_PRECONFIG,
     INTERNET_SERVICE_FTP, InternetCloseHandle, InternetConnectW, InternetFindNextFileW, InternetOpenW,
 };
@@ -271,8 +271,27 @@ pub fn upload_tree(local: &Path, dir_url: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// What to hand WinINet to list the folder at `path`: the folder to change into first (if any) and the search pattern. A folder
+/// whose name has a space is listed through `FtpSetCurrentDirectoryW` and the pattern `*` (issue 3243: `"{path}/*"` with a space in
+/// it came back as ERROR_NO_MORE_FILES, which `list_on` took for an empty folder, though the server had the files).
+fn list_plan(path: &str) -> (Option<&str>, String) {
+    if path == "/" {
+        (None, "/*".to_string())
+    } else if path.contains(' ') {
+        (Some(path), "*".to_string())
+    } else {
+        (None, format!("{path}/*"))
+    }
+}
+
 fn list_on(conn: &Handle, path: &str) -> std::io::Result<Vec<Entry>> {
-    let pattern = wide(if path == "/" { "/*".to_string() } else { format!("{path}/*") });
+    let (cd, pattern) = list_plan(path);
+    // (if the change fails the old way is tried, so that a server that refuses CWD for this folder lists as it did before)
+    let pattern = match cd.map(|dir| wide(dir)) {
+        Some(dir) if unsafe { FtpSetCurrentDirectoryW(conn.0, PCWSTR(dir.as_ptr())) }.is_ok() => wide(pattern),
+        Some(_) => wide(format!("{path}/*")),
+        None => wide(pattern),
+    };
     let mut data = WIN32_FIND_DATAW::default();
     let find = Handle(unsafe {
         FtpFindFirstFileW(conn.0, PCWSTR(pattern.as_ptr()), Some(&mut data), INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE, None)
@@ -339,6 +358,14 @@ mod tests {
         assert_eq!(child_url("ftp://h/", "x"), "ftp://h/x");
         assert_eq!(join("/", "x"), "/x");
         assert_eq!(join("/a", "x"), "/a/x");
+    }
+
+    #[test]
+    fn a_folder_with_a_space_is_listed_from_inside_it() {
+        // issue 3243
+        assert_eq!(list_plan("/"), (None, "/*".to_string()));
+        assert_eq!(list_plan("/IMPRESSORAS"), (None, "/IMPRESSORAS/*".to_string()));
+        assert_eq!(list_plan("/_MODULOS/CAIXA TOTEM ANDROID"), (Some("/_MODULOS/CAIXA TOTEM ANDROID"), "*".to_string()));
     }
 
     #[test]

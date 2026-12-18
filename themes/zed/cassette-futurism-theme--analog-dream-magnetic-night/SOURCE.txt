@@ -1,0 +1,5 @@
+Repository: https://github.com/taotao7/cassette-futurism-theme
+File: themes/cassette-futurism.json
+Commit: 6e0f4b2db23b8c20d1cb6d64146b7b231703dd1e
+Zed extension: cassette-futurism-theme
+Licence: MIT (Copyright (c) 2026 taotao7)

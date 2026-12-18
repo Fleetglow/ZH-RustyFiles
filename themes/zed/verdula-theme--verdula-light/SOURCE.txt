@@ -1,0 +1,5 @@
+Repository: https://github.com/LucasSouza76/verdula-theme
+File: zed/themes/verdula.json
+Commit: a8365c34843788758f52f25513bea8325e0445e5
+Zed extension: verdula-theme
+Licence: MIT (Copyright (c) 2026 Lucas Souza)

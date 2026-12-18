@@ -1,0 +1,5 @@
+Repository: https://github.com/subframe7536/zed-theme-maple
+File: themes/maple.json
+Commit: 6e82206e627835eceaab1fb7d0e3e6f9d0ce53c9
+Zed extension: maple-theme
+Licence: MIT (Copyright (c) 2025 subframe7536)

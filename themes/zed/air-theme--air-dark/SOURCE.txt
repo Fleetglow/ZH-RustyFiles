@@ -1,0 +1,5 @@
+Repository: https://github.com/franzgollhammer/air-theme-zed
+File: themes/air.json
+Commit: db349b5ae1da8d31c167a4c06816a6995c45931a
+Zed extension: air-theme
+Licence: MIT (Copyright (c) 2026 Franz Gollhammer)

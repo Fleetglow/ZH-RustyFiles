@@ -12,7 +12,7 @@
 //! replaced or dropped are handed back to the toolkit (`retire`), which would otherwise keep them in its atlas for ever.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use gpui_kit::{App, RenderImage};
 use rf_win::dock::iconpick;
@@ -24,17 +24,30 @@ pub const LIMIT: usize = 64;
 pub struct Levels {
     sizes: Vec<u32>,
     images: Vec<Arc<RenderImage>>,
+    /// Each picture's shadow layer (`icon_shadow`), made when it is first asked for: only with the setting on.
+    shadows: Vec<OnceLock<Option<Arc<RenderImage>>>>,
 }
 
 impl Levels {
     /// The set for pictures of these sizes (ascending), or `None` when there is nothing to draw.
     pub fn new(sizes: Vec<u32>, images: Vec<Arc<RenderImage>>) -> Option<Self> {
-        (!sizes.is_empty() && sizes.len() == images.len()).then_some(Levels { sizes, images })
+        let shadows = images.iter().map(|_| OnceLock::new()).collect();
+        (!sizes.is_empty() && sizes.len() == images.len()).then_some(Levels { sizes, images, shadows })
+    }
+
+    fn at(&self, drawn_px: f32) -> usize {
+        iconpick::pick_level(&self.sizes, drawn_px).min(self.images.len() - 1)
     }
 
     /// The picture to draw an icon that is `drawn_px` device px wide with.
     pub fn pick(&self, drawn_px: f32) -> &Arc<RenderImage> {
-        &self.images[iconpick::pick_level(&self.sizes, drawn_px).min(self.images.len() - 1)]
+        &self.images[self.at(drawn_px)]
+    }
+
+    /// The shadow layer of the picture `pick` gives (made once).
+    pub fn shadow(&self, drawn_px: f32) -> Option<Arc<RenderImage>> {
+        let i = self.at(drawn_px);
+        self.shadows[i].get_or_init(|| super::icon_shadow::of(&self.images[i])).clone()
     }
 
     /// The largest picture (what a menu or a preview that draws the icon at its own size starts from).
@@ -49,7 +62,8 @@ impl Levels {
     }
 
     fn into_images(self) -> Vec<Arc<RenderImage>> {
-        self.images
+        let shadows = self.shadows.into_iter().filter_map(|s| s.into_inner().flatten());
+        self.images.into_iter().chain(shadows).collect()
     }
 }
 
@@ -126,6 +140,24 @@ mod tests {
         assert!(Arc::ptr_eq(l.pick(90.0), &l.images[2]), "bigger than all: the biggest");
         assert!(Arc::ptr_eq(l.top(), &l.images[2]));
         assert_eq!(l.bytes(), (44 * 44 + 55 * 55 + 69 * 69) * 4);
+    }
+
+    #[test]
+    fn a_picture_has_its_shadow_made_once_and_handed_back_with_it() {
+        let mut buf = image::RgbaImage::new(48, 48);
+        for p in buf.pixels_mut().skip(48 * 16).take(48 * 16) {
+            *p = image::Rgba([255, 255, 255, 255]);
+        }
+        let l = Levels::new(vec![48], vec![Arc::new(RenderImage::new(vec![image::Frame::new(buf)]))]).unwrap();
+        let a = l.shadow(48.0).expect("a shadow");
+        assert!(Arc::ptr_eq(&a, &l.shadow(40.0).expect("the same picture, the same shadow")));
+        assert_eq!(a.size(0), l.pick(48.0).size(0));
+        let px = a.as_bytes(0).unwrap();
+        assert!(px.chunks_exact(4).any(|p| p[3] > 0));
+        assert!(px.chunks_exact(4).all(|p| p[..3] == [0, 0, 0]), "the shadow, not a copy of the white picture");
+        assert_eq!(l.into_images().len(), 2, "the picture and its shadow");
+        let bare = set(&[44]);
+        assert_eq!(bare.into_images().len(), 1, "no shadow asked for, none to give back");
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Repository: https://github.com/Nicktriez/edgerunners-2-zed-editor-themes
+File: themes/edgerunners-2.json
+Commit: e906f65ffde8eb6c80f065b0a961f447f9ec55cd
+Zed extension: edgerunners-2-theme
+Licence: MIT (Copyright (c) 2026)

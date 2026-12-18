@@ -1,0 +1,5 @@
+Repository: https://github.com/jovi-j/kde-breeze-dark-zed
+File: themes/breeze-dark.json
+Commit: 5752f918d2f5b18b156099ca80e97b4ec67b97e4
+Zed extension: kde-breeze-dark-theme
+Licence: MIT (Copyright (c) 2026 João Victor (Jovi))

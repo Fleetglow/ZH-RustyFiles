@@ -1,0 +1,5 @@
+Repository: https://github.com/franbach/miramare-zed
+File: themes/miramare.json
+Commit: e6d95e7e271b4b8cd895b99881ad151f7a7ff47e
+Zed extension: miramare-theme
+Licence: MIT (Copyright (c) 2026 Francisco Bach)

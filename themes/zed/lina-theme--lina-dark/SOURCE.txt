@@ -1,0 +1,5 @@
+Repository: https://github.com/danilomcampos/lina-zed
+File: themes/lina.json
+Commit: 1415210ab9caff8e2e046e08460d47f42b60e369
+Zed extension: lina-theme
+Licence: MIT (Copyright (c) 2026 Danilo Campos)

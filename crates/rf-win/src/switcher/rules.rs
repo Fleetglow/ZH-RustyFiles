@@ -46,6 +46,16 @@ pub const CLOAKED_SHELL: u32 = 2;
 /// `DWM_CLOAKED_INHERITED`: its owner is cloaked.
 pub const CLOAKED_INHERITED: u32 = 4;
 
+/// The most a side of a helper window measures, in pixels (see [`is_speck`]).
+const SPECK: i32 = 8;
+
+/// A window too small to see or click: something a program keeps shown for its own use. WHY: Raycast, running in the background,
+/// keeps a visible 2 x 2 window with `WS_EX_APPWINDOW`, which the style rules alone list as an empty entry. Not asked of a
+/// minimized window, whose rectangle is not its own.
+pub fn is_speck(width: i32, height: i32) -> bool {
+    (1..=SPECK).contains(&width) && (1..=SPECK).contains(&height)
+}
+
 /// Window classes that are never switch targets.
 const NEVER_CLASSES: &[&str] = &[
     "Progman",
@@ -188,6 +198,9 @@ pub fn pre(f: &WindowFacts, index: &HashMap<isize, &WindowFacts>) -> Pre {
     // (a minimized window's rectangle is parked far away but is never empty; some helpers are 0 x 0)
     if !f.minimized && (f.width <= 0 || f.height <= 0) {
         return Pre::Skip(Why::ZeroSize);
+    }
+    if !f.minimized && is_speck(f.width, f.height) {
+        return Pre::Skip(Why::NeverListed);
     }
     if f.cloak & CLOAKED_APP != 0 {
         return Pre::Skip(Why::CloakedByApp);
@@ -343,6 +356,15 @@ mod tests {
         let mut both = win(2, "forced");
         both.ex_style = WS_EX_TOOLWINDOW | WS_EX_APPWINDOW;
         assert_eq!(list(&[tool, both]), vec![2]);
+    }
+
+    #[test]
+    fn a_window_of_a_few_pixels_is_not_listed_whatever_its_styles_ask() {
+        // Raycast's background window, as read from a running one
+        let mut speck = win(1, "Raycast");
+        speck.ex_style = 0x080C_0080;
+        (speck.width, speck.height) = (2, 2);
+        assert_eq!(list(&[speck, win(2, "a")]), vec![2]);
     }
 
     #[test]

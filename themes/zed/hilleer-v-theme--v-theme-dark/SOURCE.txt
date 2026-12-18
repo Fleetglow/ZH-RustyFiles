@@ -1,0 +1,5 @@
+Repository: https://github.com/hilleer/zed-v-theme
+File: themes/v-theme.json
+Commit: be8f7e973e10dc38b7a549c971c460c9df2148de
+Zed extension: hilleer-v-theme
+Licence: MIT (Copyright (c) 2025 nabinkhair42)

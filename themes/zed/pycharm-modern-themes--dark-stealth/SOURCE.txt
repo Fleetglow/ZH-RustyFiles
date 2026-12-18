@@ -1,0 +1,5 @@
+Repository: https://github.com/injirez/zed-pycharm-modern-themes
+File: themes/pycharm-modern.json
+Commit: 79cfd4fbbdcdb83de694f6268f359f7b11a2c857
+Zed extension: pycharm-modern-themes
+Licence: MIT (Copyright (c) 2026 injirez)

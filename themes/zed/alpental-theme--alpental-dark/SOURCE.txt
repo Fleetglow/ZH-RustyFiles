@@ -1,0 +1,5 @@
+Repository: https://github.com/ascarter/zed-alpental-theme
+File: themes/alpental.json
+Commit: 910ebcb010a1777bbc97d239819d8a659841ef8d
+Zed extension: alpental-theme
+Licence: MIT (Copyright (c) 2025 Andrew Carter)

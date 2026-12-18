@@ -64,6 +64,8 @@ pub struct IslandGlass {
     /// The dock's "solid background" (`look::plain`): no glass at all, the island paints its own opaque fill. Apart from `hidden`, which
     /// the magnification switches on and off.
     plain: bool,
+    /// When dock opacity is explicitly set to 0%, suppress the glass shape so the island is completely clear.
+    opacity_zero: bool,
     /// Handed off to the unified maximised-dock glass bar (`band_backdrop.rs`): the island draws neither glass nor fallback fill while
     /// absorbed into the merged bar, independent of panel `hidden` and `plain`.
     merged: bool,
@@ -88,7 +90,7 @@ fn adaptive() -> bool {
 
 impl IslandGlass {
     pub fn new() -> IslandGlass {
-        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), merged: false, effects: GlassEffects::default(), backdrop_dark: None }
+        IslandGlass { hwnd: 0, machine: Machine::default(), tone: Tone::new(true), scale: 1.0, shape: NO_SHAPE, sent_dark: true, sent_radius: rf_win::dock::layout::DEFAULT_RADIUS, attached: false, hidden: false, plain: super::look::plain(), opacity_zero: super::look::opacity() == Some(0), merged: false, effects: GlassEffects::default(), backdrop_dark: None }
     }
 
     /// Puts the glass away (`true`) or back: the engine is told at once, and only when something differs. The remembered shape is
@@ -124,6 +126,20 @@ impl IslandGlass {
 
     pub fn plain(&self) -> bool {
         self.plain
+    }
+
+    pub fn set_opacity_zero(&mut self, zero: bool) {
+        if zero == self.opacity_zero {
+            return;
+        }
+        self.opacity_zero = zero;
+        if self.attached {
+            rf_win::glass::set_options(self.hwnd, self.engine_options());
+        }
+    }
+
+    pub fn opacity_zero(&self) -> bool {
+        self.opacity_zero
     }
 
     /// Hand-off to the unified merged backdrop bar (`true`) or back (`false`). Returns `true` when the state actually changed.
@@ -181,7 +197,7 @@ impl IslandGlass {
     /// tint (`poll_tone`, `sync`) and the shape (`set_shape`) change the SAME options value: every change of one is sent with the
     /// current value of the other, so neither can undo the other.
     fn engine_options(&self) -> GlassOptions {
-        options(self.sent_dark, self.scale, if self.hidden || self.plain || self.merged { NO_SHAPE } else { self.shape })
+        options(self.sent_dark, self.scale, if self.hidden || self.plain || self.merged || self.opacity_zero { NO_SHAPE } else { self.shape })
     }
 
     /// Where the glass is in the window (device px: x, y, w, h). Before the glass runs this is only remembered (it is what the glass
@@ -193,7 +209,7 @@ impl IslandGlass {
             return;
         }
         self.shape = shape;
-        if self.attached && !self.hidden && !self.plain && !self.merged {
+        if self.attached && !self.hidden && !self.plain && !self.merged && !self.opacity_zero {
             rf_win::glass::set_options(self.hwnd, self.engine_options());
         }
     }
@@ -209,7 +225,7 @@ impl IslandGlass {
     }
 
     pub fn settled(&self) -> bool {
-        self.machine.settled()
+        self.opacity_zero || self.machine.settled()
     }
 
     /// The colours the island paints with at `now_ms`: the system's while the glass is not running, otherwise those that suit what
@@ -250,6 +266,13 @@ impl IslandGlass {
         // a glass that is put away or merged measures nothing (it has no area): the tone stays as it was until the glass is back
         if self.hidden || self.merged {
             return false;
+        }
+        if self.opacity_zero {
+            let changed = self.tone.feed(None, now_ms);
+            if changed {
+                self.send_tint();
+            }
+            return changed;
         }
         // a glass that is not running measures nothing: the system's theme decides, as for the fallback fill
         let luma = if self.attached && !self.machine.fallback() { rf_win::glass::backdrop_luma(self.hwnd) } else { None };
@@ -295,7 +318,7 @@ impl IslandGlass {
             return;
         }
         let dark = self.tone.glass_dark();
-        if rf_win::glass::attach_with(self.hwnd, options(dark, self.scale, if self.hidden || self.plain || self.merged { NO_SHAPE } else { self.shape })) {
+        if rf_win::glass::attach_with(self.hwnd, options(dark, self.scale, if self.hidden || self.plain || self.merged || self.opacity_zero { NO_SHAPE } else { self.shape })) {
             self.sent_dark = dark;
             self.sent_radius = rf_win::dock::layout::radius();
             self.attached = true;

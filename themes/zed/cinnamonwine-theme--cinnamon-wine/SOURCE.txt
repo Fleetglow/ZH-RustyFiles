@@ -1,0 +1,5 @@
+Repository: https://github.com/shoenot/cinnamonwine.zed
+File: themes/cinnamonwine.json
+Commit: 84aabf1b06f195267d9ac53b62f4351173466afc
+Zed extension: cinnamonwine-theme
+Licence: MIT (Copyright (c) 2025 Shurjo Sakib Masood)

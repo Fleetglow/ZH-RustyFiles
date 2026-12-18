@@ -1,0 +1,5 @@
+Repository: https://github.com/brunozalc/zed-chocolate
+File: themes/chocolate.json
+Commit: d269caa392465daf5dd1e5da8c92b23e26526179
+Zed extension: chocolate
+Licence: MIT (Copyright (c) 2025 Bruno Zalcberg)

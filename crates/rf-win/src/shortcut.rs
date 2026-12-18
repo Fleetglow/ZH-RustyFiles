@@ -71,6 +71,27 @@ pub fn create(link_path: &Path, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Creates (or overwrites) `link_path` pointing at a shell item that has no file of its own, named by its parsing name: an app of "All
+/// apps" (`shell:AppsFolder\<AppUserModelID>`, a packaged app such as Claude or Calculator). This is the shortcut Windows' own Start makes
+/// when such an app is dragged onto the desktop: it holds the item's ID list, and opening it starts the app.
+pub fn create_for_item(link_path: &Path, parsing_name: &str) -> anyhow::Result<()> {
+    use windows::Win32::UI::Shell::{Common::ITEMIDLIST, ILFree, SHParseDisplayName};
+    ensure_com();
+    unsafe {
+        let name = wide(Path::new(parsing_name));
+        let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+        SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut pidl, 0, None)?;
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let set = link.SetIDList(pidl);
+        ILFree(Some(pidl));
+        set?;
+        let file: IPersistFile = link.cast()?;
+        let l = wide(link_path);
+        file.Save(PCWSTR(l.as_ptr()), true)?;
+    }
+    Ok(())
+}
+
 /// What the Shortcut tab shows and edits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Details {

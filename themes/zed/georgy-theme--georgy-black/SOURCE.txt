@@ -1,0 +1,5 @@
+Repository: https://github.com/GeorgyDesign/georgy-themes-zed
+File: themes/georgy.json
+Commit: 47db82f9dccb7da3ddc230dc5ac01a8b3b8bbc59
+Zed extension: georgy-theme
+Licence: MIT (Copyright (c) 2026 Georgy)

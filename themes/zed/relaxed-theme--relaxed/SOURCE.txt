@@ -1,0 +1,5 @@
+Repository: https://github.com/Relaxed-Theme/zed-theme-relaxed
+File: themes/relaxed.json
+Commit: 9cfc2c6a554e0141119f8d540aa068b76bd4006f
+Zed extension: relaxed-theme
+Licence: MIT (Copyright (c) 2026 Stefan Cosma)

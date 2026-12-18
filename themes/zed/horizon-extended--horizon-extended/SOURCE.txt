@@ -1,0 +1,5 @@
+Repository: https://github.com/lancewilhelm/horizon-extended.zed
+File: themes/horizon-extended.json
+Commit: 38e3a05fd2c8e00d8495ae9b6857e279af34f4f5
+Zed extension: horizon-extended
+Licence: MIT (Copyright (c) 2025 lancewilhelm)

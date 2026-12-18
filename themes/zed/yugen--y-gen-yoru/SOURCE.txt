@@ -1,0 +1,5 @@
+Repository: https://github.com/frank-vdm/yugen
+File: themes/yugen.json
+Commit: 8219af9ecf5b1862e106fbc1ffa73011d947d952
+Zed extension: yugen
+Licence: MIT (Copyright (c) 2024 フランソワ)

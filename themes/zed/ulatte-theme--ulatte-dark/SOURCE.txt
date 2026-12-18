@@ -1,0 +1,5 @@
+Repository: https://github.com/ulatte-theme/zed
+File: themes/ulatte.json
+Commit: 7e0cccada117102f228112f2fb6adbc30a57a97e
+Zed extension: ulatte-theme
+Licence: MIT (Copyright (c) 2021 Catppuccin)

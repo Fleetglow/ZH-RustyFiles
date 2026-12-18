@@ -1,0 +1,5 @@
+Repository: https://github.com/leolorenzato/zed-pastel-night-theme
+File: themes/pastel-night.json
+Commit: dd048843fbce536816a0c3e185592a809c0800e4
+Zed extension: pastel-night-theme
+Licence: MIT (Copyright (c) 2026 leolorenzato)

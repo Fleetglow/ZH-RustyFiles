@@ -1,0 +1,5 @@
+Repository: https://github.com/regnull/palette-masters-zed
+File: themes/palette-masters-caravaggio.json
+Commit: 820682d5f0735a7469b027a86281ab233713f254
+Zed extension: palette-masters-theme
+Licence: MIT (Copyright (c) 2026 regnull)

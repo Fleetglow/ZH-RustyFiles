@@ -1,0 +1,5 @@
+Repository: https://github.com/aerendem/oasis-zed-theme
+File: themes/oasis.json
+Commit: c266f40f55bd48829f12a5ba4875880f7e8f9eef
+Zed extension: oasis
+Licence: MIT (Copyright (c) 2024 Ali Eren Demireller)

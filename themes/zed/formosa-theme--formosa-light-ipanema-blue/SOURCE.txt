@@ -1,0 +1,5 @@
+Repository: https://github.com/takeshiyu/formosa-zed-theme
+File: themes/formosa.json
+Commit: 6ff1026ed8c6a33c56b2f2d4873e91a54444d37d
+Zed extension: formosa-theme
+Licence: MIT (Copyright (c) 2025 Takeshi Yu)

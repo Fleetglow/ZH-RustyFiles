@@ -1,0 +1,5 @@
+Repository: https://github.com/tomopumipumi/sushi-theme
+File: themes/sushi.json
+Commit: 5052732d19051d2925ac2e8445a66e018f64028f
+Zed extension: sushi-theme
+Licence: MIT (Copyright (c) 2025 tomopumipumi)

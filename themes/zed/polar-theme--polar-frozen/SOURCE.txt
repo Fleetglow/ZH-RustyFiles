@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/polar-theme-zed
+File: themes/polar.json
+Commit: 9640cd6a07cb42590acfca7d2b307a3e5f6b0593
+Zed extension: polar-theme
+Licence: MIT (Copyright © 2024 blaqat)

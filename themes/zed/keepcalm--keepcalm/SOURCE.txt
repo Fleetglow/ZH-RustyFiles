@@ -1,0 +1,5 @@
+Repository: https://github.com/sgmonda/keepcalm-zed
+File: themes/keepcalm.json
+Commit: f0713c6b1b98f76b1aaffbd4d1f928cdddf069af
+Zed extension: keepcalm
+Licence: MIT (Copyright (c) 2025 Sergio García Mondaray)

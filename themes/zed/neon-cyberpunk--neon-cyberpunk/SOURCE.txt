@@ -1,0 +1,5 @@
+Repository: https://github.com/arunk140/neon-zed-theme
+File: themes/neon-cyberpunk.json
+Commit: 5357242d7a5a5f8f2edc45f1ca4c6ed7195cda36
+Zed extension: neon-cyberpunk
+Licence: MIT (Copyright (c) 2024 Arun K)

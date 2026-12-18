@@ -1,0 +1,5 @@
+Repository: https://github.com/Specy/zed-pruple-theme
+File: themes/specy-darkest.json
+Commit: 972c781bb480120033f6096bc591662f85c62bf8
+Zed extension: pruple-theme
+Licence: MIT (Copyright (c) 2026 Specy)

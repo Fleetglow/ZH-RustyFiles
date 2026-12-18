@@ -1,0 +1,5 @@
+Repository: https://github.com/igorgoroun/zed-zarcula-theme
+File: themes/zed-zarcula-theme.json
+Commit: 1dfc93f511c1046c2ae1a48883507de49e6d7810
+Zed extension: zarcula-theme
+Licence: MIT (Copyright (c) 2026 Ihor Horun)

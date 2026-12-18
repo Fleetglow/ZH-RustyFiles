@@ -112,7 +112,7 @@ pub fn load(folder: &Path, name: &str) -> Theme {
 
 /// The text of a theme file: UTF-8, or UTF-16 with its byte order mark, which Windows PowerShell's `>` writes. A byte order mark
 /// is dropped. Issue 997: a theme.toml written that way was read as no file at all, without a word in the log. Pure.
-fn toml_text(bytes: &[u8]) -> Option<String> {
+pub(crate) fn toml_text(bytes: &[u8]) -> Option<String> {
     let units = |be: bool| bytes[2..].chunks_exact(2).map(|c| if be { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) }).collect::<Vec<u16>>();
     match bytes {
         [0xFF, 0xFE, ..] => String::from_utf16(&units(false)).ok(),

@@ -1,0 +1,5 @@
+Repository: https://github.com/IgorAlexey/opaline-zed
+File: themes/opaline.json
+Commit: 3883d137f1ce616ed3dc72010a79325f8203669a
+Zed extension: opaline-theme
+Licence: MIT (Copyright (c) 2026 IgorAlexey)

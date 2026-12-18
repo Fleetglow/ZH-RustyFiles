@@ -1,0 +1,5 @@
+Repository: https://github.com/Hilrein/zed-Furina-vibe-theme
+File: themes/furina-vibe-theme.json
+Commit: 8b9f3b5294bd7614884e30de8349162fdff3ade8
+Zed extension: furina-vibe-theme
+Licence: MIT (Copyright (c) 2026 Sanzhar Turabaev)

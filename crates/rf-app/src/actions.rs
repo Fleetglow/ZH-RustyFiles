@@ -66,6 +66,8 @@ gpui_kit::actions!(
         DownloadFromLink,
         ShowContextMenu,
         CopyPath,
+        CopyName,
+        CopyNameWithoutExtension,
         OpenWith,
         SelectLeft,
         SelectRight,
@@ -86,6 +88,7 @@ gpui_kit::actions!(
         ToggleCommandPalette,
         SearchFolderHistory,
         SearchTabs,
+        QuickJump,
         GoSettings,
         GoRecycleBin,
         ViewColumns,
@@ -107,6 +110,7 @@ gpui_kit::actions!(
         ToggleFullscreen,
         ToggleAlwaysOnTop,
         ToggleCompactOverlay,
+        ToggleSingleClick,
         GoToFolderAlias,
         RotateRight,
         RotateLeft,
@@ -149,6 +153,8 @@ pub const TREE_CTX: &str = "FolderTree";
 /// The question dialog's key context: Tab and Shift+Tab move between its buttons there (bound here for the same reason as the
 /// tree's Tab: the root's Tab binding would take the key first).
 pub const DIALOG_CTX: &str = "Dialog";
+/// The Open / Save window's name box: Tab and Shift+Tab there (for the same reason).
+pub const PICK_NAME_CTX: &str = "PickName";
 
 /// Where our own bindings (the built-in ones and the user's) lie in the app's list of bindings: [`rebind`] takes exactly these
 /// out before it binds anew, and leaves the component library's alone.
@@ -310,8 +316,16 @@ fn bind(cx: &mut App) {
         KeyBinding::new("tab", FocusNextPane, Some(FOLDER_CTX)),
         KeyBinding::new("shift-tab", FocusPrevPane, Some(FOLDER_CTX)),
         KeyBinding::new("shift-tab", FocusPrevPane, Some(TREE_CTX)),
+        KeyBinding::new("tab", FocusNextPane, Some(PICK_NAME_CTX)),
+        KeyBinding::new("shift-tab", FocusPrevPane, Some(PICK_NAME_CTX)),
     ]);
     bind_defaults(cx, [KeyBinding::new("tab", DialogNext, Some(DIALOG_CTX)), KeyBinding::new("shift-tab", DialogPrev, Some(DIALOG_CTX))]);
+    // Issue 2037: the library binds Ctrl+C and Ctrl+V in text boxes but not the old Windows chords, so those fell through
+    // to the file list and copied or pasted files while the address bar, rename box or search box had the keyboard.
+    bind_defaults(cx, [
+        KeyBinding::new("ctrl-insert", gpui_kit::base::input::Copy, Some("Input")),
+        KeyBinding::new("shift-insert", gpui_kit::base::input::Paste, Some("Input")),
+    ]);
     bind_defaults(cx, [
         KeyBinding::new("alt-left", GoBack, None),
         KeyBinding::new("alt-right", GoForward, None),
@@ -388,6 +402,7 @@ fn bind(cx: &mut App) {
         KeyBinding::new("f1", ToggleCommandPalette, None),
         KeyBinding::new("ctrl-p", SearchFolderHistory, None),
         KeyBinding::new("ctrl-shift-a", SearchTabs, None),
+        KeyBinding::new("ctrl-g", QuickJump, None),
         KeyBinding::new("ctrl-,", GoSettings, None),
         KeyBinding::new("ctrl-t", NewTab, None),
         KeyBinding::new("ctrl-n", NewWindow, None),

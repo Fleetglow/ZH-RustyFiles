@@ -1,0 +1,5 @@
+Repository: https://github.com/segersniels/zed-smooth
+File: themes/smooth.json
+Commit: 04783e36aeef1b9008a1ccb1f8f38623bdaa4586
+Zed extension: smooth
+Licence: MIT (Copyright (c) 2025 Niels Segers)

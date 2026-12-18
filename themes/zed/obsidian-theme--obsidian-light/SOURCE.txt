@@ -1,0 +1,5 @@
+Repository: https://github.com/narcilee7/zed-obsidian-theme
+File: themes/obsidian.json
+Commit: 12122783041337f26c893085c4072655a93e0d15
+Zed extension: obsidian-theme
+Licence: MIT (Copyright (c) 2026 NarciLee)

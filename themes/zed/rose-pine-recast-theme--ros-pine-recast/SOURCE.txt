@@ -1,0 +1,5 @@
+Repository: https://github.com/ng-hai/zed-rose-pine-recast
+File: themes/rose-pine.json
+Commit: 9e3e29858eb3254f431abb8ef3c90a51453b6148
+Zed extension: rose-pine-recast-theme
+Licence: MIT (Copyright (c) 2026 Hai Nguyen)

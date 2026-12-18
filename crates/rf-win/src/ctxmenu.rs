@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use windows::Win32::Foundation::{E_INVALIDARG, E_NOINTERFACE, E_NOTIMPL, E_POINTER, HWND, LPARAM, LRESULT, POINT, RECT, S_FALSE, WPARAM};
-use windows::Win32::System::Com::{CoTaskMemFree, IServiceProvider, IServiceProvider_Impl, IStream};
+use windows::Win32::System::Com::{CoTaskMemFree, IDataObject, IServiceProvider, IServiceProvider_Impl, IStream};
 use windows::Win32::System::Ole::{IOleWindow_Impl, IObjectWithSite, OLEMENUGROUPWIDTHS};
 use windows::Win32::UI::Controls::{LPFNSVADDPROPSHEETPAGE, TBBUTTON};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
@@ -42,6 +42,10 @@ pub enum MenuOutcome {
     /// The shell's own command was NOT run: it opens File Explorer itself, which the Explorer catch then closes, so File Explorer
     /// flashed up for a moment before rustyfiles (Discord, 2026-12-07).
     OpenLocation(PathBuf),
+    /// "New > Folder" of the shell's own New menu, chosen in a folder's menu that the app has its own rows for. The shell's command
+    /// was NOT run: it makes the folder but has no list of ours to open a rename box in, so the app makes it (issue 2544: with the
+    /// classic Windows menu, a new folder from the right-click New menu came without its name box).
+    NewFolder,
 }
 
 /// App-provided entries shown above the shell's items. `id` is returned in `MenuOutcome::Custom`.
@@ -155,6 +159,13 @@ fn ui_object_for_items<T: Interface>(owner: HWND, items: &[PathBuf]) -> anyhow::
     let desktop = unsafe { windows::Win32::UI::Shell::SHGetDesktopFolder()? };
     let full: Vec<*const ITEMIDLIST> = abs.iter().map(|p| p.0 as *const _).collect();
     Ok(unsafe { desktop.GetUIObjectOf(owner, &full, None)? })
+}
+
+/// The shell's data object for `items` (their `CF_HDROP`, the shell's own formats): what an
+/// `IAssocHandler::Invoke` (see `crate::openwith`) and a context menu are built from. Call on a
+/// shell STA thread.
+pub fn data_object_for(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
+    ui_object_for_items(HWND::default(), items)
 }
 
 /// Bound through the item's real parent in the shell namespace, so drive roots (`C:\`,
@@ -681,6 +692,56 @@ unsafe fn init_submenu(
     }
 }
 
+/// Verbs of the rows that are greyed out for a reason of their own (nothing to paste, read-only…), not because their state is
+/// still to come: a menu with only those greyed rows is not waited for.
+const PLAIN_GREY_VERBS: &[&str] = &["cut", "copy", "paste", "pastelink", "delete", "rename", "undelete", "link"];
+
+/// Whether a greyed-out leaf row may be one whose state is still to come (see `build_ex`).
+fn needs_state_wait(items: &[ShellItem]) -> bool {
+    items.iter().any(|i| {
+        if i.separator {
+            return false;
+        }
+        if i.children.is_empty() && i.deferred.is_none() {
+            i.id != 0 && !i.enabled && !PLAIN_GREY_VERBS.contains(&i.verb.to_ascii_lowercase().as_str())
+        } else {
+            needs_state_wait(&i.children)
+        }
+    })
+}
+
+/// Copies the `enabled` of the rows of `fresh` (same menu read again) onto `items`, by command id.
+fn apply_states(items: &mut [ShellItem], fresh: &[ShellItem]) {
+    for i in items.iter_mut() {
+        if i.id != 0 {
+            if let Some(f) = fresh.iter().find(|f| f.id == i.id) {
+                i.enabled = f.enabled;
+            }
+        }
+        if !i.children.is_empty() {
+            let kids: Vec<&ShellItem> = fresh.iter().filter(|f| f.label == i.label).flat_map(|f| f.children.iter()).collect();
+            let kids: Vec<ShellItem> = kids.into_iter().cloned().collect();
+            apply_states(&mut i.children, &kids);
+        }
+    }
+}
+
+/// Lets the messages of this thread run for `ms` milliseconds, so handlers that post their work here can finish it.
+fn pump_messages_for(ms: u64) {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+    while std::time::Instant::now() < end {
+        unsafe {
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 fn trim_separators(items: &mut Vec<ShellItem>) {
     while items.first().is_some_and(|c| c.separator) {
         items.remove(0);
@@ -690,19 +751,31 @@ fn trim_separators(items: &mut Vec<ShellItem>) {
     }
 }
 
+/// Flags for `IContextMenu::QueryContextMenu`.
+///
+/// `CMF_ASYNCVERBSTATE` is only passed on Windows 11: Explorer asks for it so Windows omits commands registered for Windows 11's
+/// new menu (e.g. Bandizip's "Bandizip >" over its own classic rows). On Windows 10 there is no new menu, so omitting the flag
+/// lets `DefContextMenu` compute `IExplorerCommand` states synchronously without putting items in greyed out first.
+fn query_flags(can_rename: bool, extended: bool, is_win11: bool) -> u32 {
+    let mut flags = CMF_NORMAL | CMF_EXPLORE;
+    if is_win11 {
+        flags |= CMF_ASYNCVERBSTATE;
+    }
+    if can_rename {
+        flags |= CMF_CANRENAME;
+    }
+    if extended {
+        flags |= CMF_EXTENDEDVERBS;
+    }
+    flags
+}
+
 fn build_ex(owner: HWND, target: &ShellTarget, extended: bool, defer: bool) -> anyhow::Result<(u64, Vec<ShellItem>)> {
     let (cm, can_rename, site) = context_menu_for(owner, target)?;
     unsafe {
         let hmenu = CreatePopupMenu()?;
-        // CMF_ASYNCVERBSTATE as Explorer asks: without it, Windows also puts into the classic menu the commands a program registers
-        // for Windows 11's new menu (Bandizip's "Bandizip >" over its own classic rows), which the new menu's list already has
-        let mut flags = CMF_NORMAL | CMF_EXPLORE | CMF_ASYNCVERBSTATE;
-        if can_rename {
-            flags |= CMF_CANRENAME;
-        }
-        if extended {
-            flags |= CMF_EXTENDEDVERBS;
-        }
+        let is_win11 = crate::osver::is_win11();
+        let flags = query_flags(can_rename, extended, is_win11);
         if let Err(e) = cm.QueryContextMenu(hmenu, 0, 1, 0x7FFF, flags).ok() {
             let _ = DestroyMenu(hmenu);
             return Err(e.into());
@@ -716,6 +789,22 @@ fn build_ex(owner: HWND, target: &ShellTarget, extended: bool, defer: bool) -> a
         init_submenu(cm3.as_ref(), cm2.as_ref(), hmenu, 0);
         let mut deferred = Vec::new();
         let mut items = read_menu(&cm, cm3.as_ref(), cm2.as_ref(), hmenu, 0, defer.then_some(&mut deferred));
+        // A command asked for with CMF_ASYNCVERBSTATE is put in greyed out and gets its real state a moment later, from the
+        // handler's own thread, on the live menu: File Explorer shows the menu long enough to see it, a menu read once does not.
+        // Notepad++'s "Edit with Notepad++" stayed grey this way on some PCs (issues 1713, 1793, 2599). Poll in short steps and
+        // return as soon as all greyed-out async items have updated.
+        if is_win11 && !items.is_empty() && needs_state_wait(&items) {
+            const STEP_MS: u64 = 25;
+            // (a row that never leaves grey holds the whole menu back this long)
+            const MAX_WAIT_MS: u64 = 300;
+            let mut waited = 0;
+            while waited < MAX_WAIT_MS && needs_state_wait(&items) {
+                pump_messages_for(STEP_MS);
+                waited += STEP_MS;
+                let fresh = read_menu(&cm, cm3.as_ref(), cm2.as_ref(), hmenu, 0, None);
+                apply_states(&mut items, &fresh);
+            }
+        }
         let ext = open_with_ext(target);
         if let Some(ext) = &ext {
             unplate_app_icons(&mut items, ext);
@@ -743,7 +832,7 @@ fn invoke_session(owner: HWND, session: u64, id: u32, screen: (i32, i32), captur
     let Some(s) = take_session(session) else {
         anyhow::bail!("menu session expired");
     };
-    let run = || invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen);
+    let run = || invoke_offset(owner, &s.cm, s.dir.as_deref(), &s.items, id - 1, screen, false);
     let r = match &s.site {
         Some(site) => site.invoke_tracking_creation(capture_identity, run),
         None => run().map(|outcome| (outcome, None)),
@@ -805,7 +894,7 @@ pub fn invoke_default(owner: HWND, target: &ShellTarget) -> anyhow::Result<()> {
         let r = if id == u32::MAX || id == 0 {
             Err(anyhow::anyhow!("the shell menu has no default command"))
         } else {
-            invoke_offset(owner, &cm, dir.as_deref(), &[], id - 1, (0, 0)).map(|_| ())
+            invoke_offset(owner, &cm, dir.as_deref(), &[], id - 1, (0, 0), false).map(|_| ())
         };
         let _ = DestroyMenu(hmenu);
         crate::extpin::pin_loaded();
@@ -856,10 +945,18 @@ fn is_shortcut(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
 }
 
-fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32)) -> anyhow::Result<MenuOutcome> {
+/// Whether the shell's own "New > Folder" is the app's to carry out: a folder's menu (no items) that the app added its own rows to.
+fn new_folder_is_ours(verb: &str, items: &[PathBuf], own_rows: bool) -> bool {
+    own_rows && items.is_empty() && verb.eq_ignore_ascii_case("NewFolder")
+}
+
+fn invoke_offset(owner: HWND, cm: &IContextMenu, dir: Option<&Path>, items: &[PathBuf], offset: u32, (x, y): (i32, i32), own_rows: bool) -> anyhow::Result<MenuOutcome> {
     let verb = verb_of(cm, offset as usize);
     if verb.eq_ignore_ascii_case("rename") {
         return Ok(MenuOutcome::Rename);
+    }
+    if dir.is_some() && new_folder_is_ours(&verb, items, own_rows) {
+        return Ok(MenuOutcome::NewFolder);
     }
     // ("opencontaining" is the verb Windows gives a shortcut's "Open file location", measured on Windows 11 26300)
     if verb.eq_ignore_ascii_case("opencontaining")
@@ -1135,15 +1232,7 @@ fn run_menu(
 ) -> anyhow::Result<MenuOutcome> {
     unsafe {
         let hmenu = CreatePopupMenu()?;
-        // CMF_ASYNCVERBSTATE as Explorer asks: without it, Windows also puts into the classic menu the commands a program registers
-        // for Windows 11's new menu (Bandizip's "Bandizip >" over its own classic rows), which the new menu's list already has
-        let mut flags = CMF_NORMAL | CMF_EXPLORE | CMF_ASYNCVERBSTATE;
-        if can_rename {
-            flags |= CMF_CANRENAME;
-        }
-        if extended {
-            flags |= CMF_EXTENDEDVERBS;
-        }
+        let flags = query_flags(can_rename, extended, crate::osver::is_win11());
         if let Err(e) = cm.QueryContextMenu(hmenu, 0, 1, 0x7FFF, flags).ok() {
             let _ = DestroyMenu(hmenu);
             return Err(e.into());
@@ -1186,7 +1275,7 @@ fn run_menu(
         } else if id >= EXTRA_BASE {
             Ok(MenuOutcome::Custom(id - EXTRA_BASE))
         } else {
-            let run = || invoke_offset(owner, cm, dir, items, id - 1, (x, y));
+            let run = || invoke_offset(owner, cm, dir, items, id - 1, (x, y), !extra.is_empty());
             match site {
                 Some(site) => site.invoke(run),
                 None => run(),
@@ -1310,6 +1399,48 @@ pub fn show_simple(owner: HWND, screen: (i32, i32), items: &[ExtraItem]) -> Opti
 
 #[cfg(test)]
 mod tests {
+
+    /// Issue 2544: the shell's New > Folder is the app's only in a folder's menu (no items) where the app has rows of its own.
+    #[test]
+    fn the_shells_new_folder_is_ours_only_in_a_folders_own_menu() {
+        let none: [std::path::PathBuf; 0] = [];
+        assert!(super::new_folder_is_ours("NewFolder", &none, true));
+        assert!(super::new_folder_is_ours("newfolder", &none, true));
+        assert!(!super::new_folder_is_ours("NewFolder", &none, false), "a menu with no rows of the app's: the shell's stays");
+        assert!(!super::new_folder_is_ours("NewFolder", &[std::path::PathBuf::from("C:/a")], true), "an item's menu has no New");
+        assert!(!super::new_folder_is_ours("NewLink", &none, true));
+    }
+
+    fn leaf(id: u32, verb: &str, enabled: bool) -> ShellItem {
+        ShellItem { id, label: format!("row{id}"), hint: None, mnemonic: None, verb: verb.into(), icon: None, enabled, separator: false, children: Vec::new(), deferred: None }
+    }
+
+    #[test]
+    fn query_flags_uses_async_verb_state_only_on_win11() {
+        let win10 = super::query_flags(false, false, false);
+        assert_eq!(win10 & super::CMF_ASYNCVERBSTATE, 0);
+        assert_ne!(win10 & super::CMF_EXPLORE, 0);
+
+        let win11 = super::query_flags(true, true, true);
+        assert_ne!(win11 & super::CMF_ASYNCVERBSTATE, 0);
+        assert_ne!(win11 & super::CMF_CANRENAME, 0);
+        assert_ne!(win11 & super::CMF_EXTENDEDVERBS, 0);
+    }
+
+    #[test]
+    fn state_wait_only_for_unexplained_grey_rows() {
+        assert!(!needs_state_wait(&[leaf(1, "open", true), leaf(2, "paste", false)]));
+        assert!(needs_state_wait(&[leaf(1, "open", true), leaf(2, "", false)]));
+    }
+
+    #[test]
+    fn fresh_states_are_applied_by_id() {
+        let mut items = vec![leaf(1, "", false), leaf(2, "open", true)];
+        assert!(needs_state_wait(&items));
+        apply_states(&mut items, &[leaf(1, "", true), leaf(2, "open", true)]);
+        assert!(items[0].enabled && items[1].enabled);
+        assert!(!needs_state_wait(&items));
+    }
     #[test]
     fn only_a_single_shortcut_is_looked_into_for_open_file_location() {
         assert!(super::is_shortcut(std::path::Path::new("C:/Users/a/Desktop/Tool.lnk")));

@@ -12,7 +12,27 @@ pub const DIALOGS_KEY: &str = "open_save_dialogs";
 /// Settings that name a program rustyfiles starts, or a file or folder it loads from wherever the value points: a settings file from
 /// someone else must not change them without the user saying so (a private security report: an imported file set the Git program,
 /// which runs as soon as a Git folder is browsed). [`changed_programs`] finds them in a file; the import asks first.
-pub const PROGRAM_KEYS: &[&str] = &["git_path", "ide_path", "terminal_path", "text_editor_path", "open_rules", "toolbar_commands", "app_icon", "theme_folder"];
+///
+/// The picture behind the window and the Dock's Start icon are files read from wherever their value points (a path on another
+/// computer makes Windows sign in there), and Ferry's switches open a listener on the network and say whose files are taken without
+/// asking: the same kind of setting, added after the list was made (a second private report, 2026-12-15).
+pub const PROGRAM_KEYS: &[&str] = &[
+    "git_path",
+    "ide_path",
+    "terminal_path",
+    "terminal_arguments",
+    "text_editor_path",
+    "quicklook_path",
+    "open_rules",
+    "toolbar_commands",
+    "app_icon",
+    "theme_folder",
+    "background_image",
+    "dock_start_icon",
+    "ferry_enabled",
+    "ferry_visibility",
+    "ferry_auto_accept_trusted",
+];
 
 /// What this PC keeps to itself: the history of searches and of the folders open, the sessions, the folders apps' dialogs start in,
 /// the weather city, and Ferry's name and inbox. Left out of an export (a private security report: an exported file shared with others
@@ -27,9 +47,15 @@ pub const PRIVATE_KEYS: &[&str] = &[
     "saved_sessions",
     "dialog_folders",
     "dock_weather_city",
+    // (a calendar feed's address often carries the account's private token: it must not travel in a file meant to be shared)
+    "dock_calendar_url",
     "ferry_name",
     "ferry_inbox",
+    // (where the HyperDownload add-on saves what browsers hand it: a file must not send later downloads somewhere else)
+    "hd_downloads",
     "recent_cleared_ms",
+    "recent_hidden",
+    "recent_removed",
     "window",
 ];
 
@@ -92,15 +118,16 @@ pub fn export_text(settings: &toml::Table, dialogs_on: bool, profile: &str) -> R
 
 /// An exported file read back: the settings text with this PC's profile put in, and the Open / Save dialog choice when the file has
 /// one (files exported before 1.0.5 do not).
-pub fn import_text(text: &str, profile: &str) -> Result<(String, Option<bool>), toml::de::Error> {
-    let mut t: toml::Table = toml::from_str(text)?;
+pub fn import_text(text: &str, profile: &str) -> Result<(String, Option<bool>), String> {
+    let mut t: toml::Table = toml::from_str(text).map_err(|e| e.to_string())?;
     let dialogs = t.remove(DIALOGS_KEY).and_then(|v| v.as_bool());
     for k in PRIVATE_KEYS {
         t.remove(*k);
     }
     let mut v = toml::Value::Table(t);
     map_strings(&mut v, &|s| from_portable(s, profile));
-    Ok((toml::to_string(&v).unwrap_or_default(), dialogs))
+    // (a file that cannot be written back is an error the user hears about and not an empty text that imports as defaults: issue 2635)
+    Ok((toml::to_string(&v).map_err(|e| e.to_string())?, dialogs))
 }
 
 /// This PC's profile folder (`%USERPROFILE%`), or nothing to replace when it is not set.
@@ -118,52 +145,70 @@ fn import_icon(icon: Option<String>, text: &str, take_programs: bool) -> Option<
 /// Save dialogs off when they are off. This PC's window, session and private things always stay.
 ///
 /// [`PROGRAM_KEYS`]: crate::settings_transfer::PROGRAM_KEYS
-pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, window: Option<gpui_kit::AnyWindowHandle>, cx: &mut gpui_kit::App) {
+/// False when the text could not be read as settings at all so the caller can say so instead of leaving the old settings in
+/// place without a word (issue 2635).
+pub fn apply_import(text: String, dialogs: Option<bool>, take_programs: bool, window: Option<gpui_kit::AnyWindowHandle>, cx: &mut gpui_kit::App) -> bool {
     let classes = rf_win::dialog_reg::CLASSES;
     // the file's Open / Save dialog choice, when it has one (issue 432); switching them on only when the programs were taken
     if let Some(want) = dialogs
         && want != rf_win::dialog_reg::is_enabled(classes)
         && (!want || take_programs)
     {
-        let r = if want { crate::dialog_registration(crate::DialogReg::Enable).map(|_| ()) } else { rf_win::dialog_reg::disable(classes) };
+        let r = crate::set_file_dialogs(want);
         if let Err(e) = r {
             log::warn!("import: Open / Save dialogs: {e:#}");
         }
         crate::FILE_DIALOGS.store(rf_win::dialog_reg::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
     }
-    if let Ok(mut new) = crate::settings::Settings::parse_lenient_pub(&text) {
-        let icon = import_icon(new.app_icon.take(), &text, take_programs);
-        crate::app_icon::import_settings(icon, window, cx, move |s| {
-            let old = s.clone();
-            // A validated choice, if any, is applied to this same settings update.
-            new.app_icon = old.app_icon.clone();
-            new.app_icon_reset = old.app_icon_reset;
-            *s = new;
-            // this machine's window placement, session and private things
-            s.window = old.window;
-            s.session_tabs = old.session_tabs.clone();
-            s.session_panes = old.session_panes.clone();
-            s.session_tab_marks = old.session_tab_marks.clone();
-            s.session_active = old.session_active;
-            s.saved_sessions = old.saved_sessions.clone();
-            s.search_history = old.search_history.clone();
-            s.dialog_folders = old.dialog_folders.clone();
-            s.dock_weather_city = old.dock_weather_city.clone();
-            s.ferry_name = old.ferry_name.clone();
-            s.ferry_inbox = old.ferry_inbox.clone();
-            s.recent_cleared_ms = old.recent_cleared_ms;
-            if !take_programs {
-                s.git_path = old.git_path.clone();
-                s.ide_path = old.ide_path.clone();
-                s.terminal_path = old.terminal_path.clone();
-                // (the profile goes with its terminal)
-                s.terminal_profile = old.terminal_profile.clone();
-                s.text_editor_path = old.text_editor_path.clone();
-                s.open_rules = old.open_rules.clone();
-                s.toolbar_commands = old.toolbar_commands.clone();
-                s.theme_folder = old.theme_folder.clone();
-            }
-        });
+    match crate::settings::Settings::parse_lenient_pub(&text) {
+        Err(e) => {
+            log::warn!("import settings: the file could not be read as settings: {e}");
+            false
+        }
+        Ok(mut new) => {
+            let icon = import_icon(new.app_icon.take(), &text, take_programs);
+            crate::app_icon::import_settings(icon, window, cx, move |s| {
+                let old = s.clone();
+                new.app_icon = old.app_icon.clone();
+                *s = new;
+                s.app_icon_reset = old.app_icon_reset;
+                s.window = old.window;
+                s.session_tabs = old.session_tabs.clone();
+                s.session_panes = old.session_panes.clone();
+                s.session_tab_marks = old.session_tab_marks.clone();
+                s.session_active = old.session_active;
+                s.saved_sessions = old.saved_sessions.clone();
+                s.search_history = old.search_history.clone();
+                s.dialog_folders = old.dialog_folders.clone();
+                s.dock_weather_city = old.dock_weather_city.clone();
+                s.dock_calendar_url = old.dock_calendar_url.clone();
+                s.ferry_name = old.ferry_name.clone();
+                s.ferry_inbox = old.ferry_inbox.clone();
+                s.hd_downloads = old.hd_downloads.clone();
+                s.recent_cleared_ms = old.recent_cleared_ms;
+                s.recent_removed = old.recent_removed.clone();
+                s.recent_hidden = old.recent_hidden.clone();
+                if !take_programs {
+                    s.git_path = old.git_path.clone();
+                    s.ide_path = old.ide_path.clone();
+                    s.terminal_path = old.terminal_path.clone();
+                    s.terminal_profile = old.terminal_profile.clone();
+                    s.terminal_arguments = old.terminal_arguments.clone();
+                    s.text_editor_path = old.text_editor_path.clone();
+                    s.quicklook_path = old.quicklook_path.clone();
+                    s.open_rules = old.open_rules.clone();
+                    s.toolbar_commands = old.toolbar_commands.clone();
+                    s.app_icon = old.app_icon.clone();
+                    s.theme_folder = old.theme_folder.clone();
+                    s.background_image = old.background_image.clone();
+                    s.dock_start_icon = old.dock_start_icon.clone();
+                    s.ferry_enabled = old.ferry_enabled;
+                    s.ferry_visibility = old.ferry_visibility;
+                    s.ferry_auto_accept_trusted = old.ferry_auto_accept_trusted;
+                }
+            });
+            true
+        }
     }
 }
 
@@ -178,13 +223,83 @@ mod tests {
         assert_eq!(changed_programs(&imported, &current), ["git_path"]);
         let mut s = toml::Table::new();
         s.insert("search_history".into(), toml::Value::Array(vec!["secret".into()]));
+        s.insert("recent_hidden".into(), toml::Value::Array(vec!["secret-path".into()]));
         s.insert("show_hidden".into(), true.into());
         let text = export_text(&s, false, r"C:\Users\Me").unwrap();
-        assert!(!text.contains("secret") && text.contains("show_hidden"));
-        let (back, _) = import_text("search_history = [\"theirs\"]\nshow_hidden = true\n", r"C:\Users\Me").unwrap();
-        assert!(!back.contains("theirs"));
+        assert!(!text.contains("secret") && !text.contains("secret-path") && text.contains("show_hidden"));
+        let (back, _) = import_text("search_history = [\"theirs\"]\nrecent_hidden = [\"theirs-path\"]\nshow_hidden = true\n", r"C:\Users\Me").unwrap();
+        assert!(!back.contains("theirs") && !back.contains("theirs-path"));
         assert_eq!(from_portable("%USERPROFILE%x", r"C:\Users\Me"), "%USERPROFILE%x", "only as a whole path part");
         assert_eq!(from_portable(r"%USERPROFILE%\Docs", r"C:\Users\Me"), r"C:\Users\Me\Docs");
+    }
+
+    #[test]
+    fn every_private_setting_is_kept_from_this_pc_on_import() {
+        // a key left out of the file arrives as its default: without this line the import emptied it (the calendar feed did)
+        let src = include_str!("settings_transfer.rs");
+        for k in PRIVATE_KEYS {
+            let kept = [format!("s.{k} = old.{k}.clone();"), format!("s.{k} = old.{k};")];
+            assert!(kept.iter().any(|l| src.contains(l.as_str())), "{k} is not kept from this PC on import");
+        }
+    }
+
+    /// The second private report (2026-12-15): settings of the kind the question is for were added and not listed, so the file set
+    /// them even after "Keep mine". Every listed key has to be kept when the programs are not taken.
+    #[test]
+    fn every_program_setting_is_kept_from_this_pc_when_the_programs_are_not_taken() {
+        let src = include_str!("settings_transfer.rs");
+        for k in PROGRAM_KEYS {
+            let kept = [format!("s.{k} = old.{k}.clone();"), format!("s.{k} = old.{k};")];
+            assert!(kept.iter().any(|l| src.contains(l.as_str())), "{k} is not kept from this PC when the programs are not taken");
+        }
+        for k in ["background_image", "dock_start_icon", "ferry_enabled", "ferry_visibility", "ferry_auto_accept_trusted"] {
+            assert!(PROGRAM_KEYS.contains(&k), "{k}");
+        }
+        assert!(PRIVATE_KEYS.contains(&"hd_downloads"));
+        // and the question is asked for them
+        let current: toml::Table = toml::from_str("ferry_enabled = false").unwrap();
+        let imported: toml::Table = toml::from_str(
+            r"ferry_enabled = true
+background_image = '\\host\share\a.png'
+show_hidden = true",
+        )
+        .unwrap();
+        assert_eq!(changed_programs(&imported, &current), ["background_image", "ferry_enabled"]);
+        // the download folder neither leaves nor arrives
+        let (back, _) = import_text(
+            r"hd_downloads = 'C:\Users\Me\AppData\Startup'
+show_hidden = true",
+            r"C:\Users\Me",
+        )
+        .unwrap();
+        assert!(!back.contains("Startup"));
+    }
+
+    #[test]
+    fn the_calendar_feed_address_neither_leaves_nor_arrives() {
+        let mut s = toml::Table::new();
+        s.insert("dock_calendar_url".into(), "https://calendar.example/private-token/basic.ics".into());
+        let text = export_text(&s, false, r"C:\Users\Me").unwrap();
+        assert!(!text.contains("private-token"));
+        let (back, _) = import_text("dock_calendar_url = \"https://x.example/t.ics\"\n", r"C:\Users\Me").unwrap();
+        assert!(!back.contains("x.example"));
+    }
+
+    #[test]
+    fn other_terminal_arguments_require_import_confirmation() {
+        let imported: toml::Table = toml::from_str("terminal_arguments = '-d . some-program'").unwrap();
+        assert_eq!(changed_programs(&imported, &toml::Table::new()), ["terminal_arguments"]);
+        let current = toml::Table::try_from(crate::settings::Settings::default()).unwrap();
+        assert_eq!(changed_programs(&imported, &current), ["terminal_arguments"]);
+        // "Keep mine" keeps them
+        assert!(include_str!("settings_transfer.rs").lines().any(|l| l.trim() == "s.terminal_arguments = old.terminal_arguments.clone();"));
+    }
+
+    #[test]
+    fn a_different_quicklook_executable_requires_import_confirmation() {
+        let current = toml::Table::new();
+        let imported: toml::Table = toml::from_str(r"quicklook_path = 'C:\Portable\QuickLook\QuickLook.exe'").unwrap();
+        assert_eq!(changed_programs(&imported, &current), ["quicklook_path"]);
     }
 
     #[test]
@@ -243,6 +358,12 @@ mod tests {
         assert_eq!(import_icon(choice(), custom, false), None);
         assert_eq!(import_icon(None, "show_hidden = true", true), Some(None));
         assert_eq!(import_icon(None, "app_icon = false", true), None);
+    }
+
+    #[test]
+    fn a_file_that_is_not_toml_is_an_error_not_an_empty_import() {
+        // issue 2635: the caller tells the user instead of the import ending without a word
+        assert!(import_text("theme = ", r"C:\Users\x").is_err());
     }
 
     #[test]

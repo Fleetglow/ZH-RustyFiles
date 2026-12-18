@@ -1,0 +1,5 @@
+Repository: https://github.com/oryanm/darcula-forest-zed
+File: themes/darcula-forest.json
+Commit: 6d50bee007dfd6d4a15d46a899c0a8c59024db5a
+Zed extension: darcula-forest-theme
+Licence: MIT (Copyright (c) 2026 Oryan)

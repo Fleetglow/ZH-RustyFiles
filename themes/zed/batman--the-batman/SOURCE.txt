@@ -1,0 +1,5 @@
+Repository: https://github.com/devzaidi/batman-theme-zed
+File: themes/batman.json
+Commit: 853894cbe1f8d40ced25212b921bf7beb48e29e9
+Zed extension: batman
+Licence: MIT (Copyright (c) 2024 Hassan Zaidi)

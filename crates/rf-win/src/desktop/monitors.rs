@@ -1,7 +1,8 @@
 //! The connected monitors, for the wallpaper and the icon layout. Read-only.
 //!
-//! NEEDS A PER-MONITOR-DPI-AWARE PROCESS to see physical pixels: a process that is not aware is shown virtualised rectangles and a
-//! 96 dpi everywhere. The app and the dock are aware; a windowless probe calls [`make_process_per_monitor_aware`] first.
+//! Rectangles must be physical pixels. A thread that is not per monitor DPI aware is shown virtualised rectangles by Windows.
+//! [`list`] therefore enters that awareness for its own call and restores the thread context afterwards. This matters after a
+//! display switch. The system scale can otherwise turn a 1920 by 1080 monitor into a 1536 by 864 rectangle at 125 percent.
 //!
 //! THE DEVICE KEY. A layout is remembered per monitor, so the monitor needs a name that does not change between runs, between modes
 //! (beside Explorer or instead of it) or when another monitor is plugged in. `IDesktopWallpaper::GetMonitorDevicePathAt` gives such a
@@ -17,7 +18,9 @@ use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
 };
-use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext};
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext, SetThreadDpiAwarenessContext,
+};
 use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
 use windows::core::{BOOL, PCWSTR};
 
@@ -109,8 +112,26 @@ pub fn ensure_unique_keys(monitors: &mut [MonitorInfo]) {
     }
 }
 
+/// Per monitor DPI awareness for one call. The previous thread context comes back when this value is dropped.
+struct Aware(DPI_AWARENESS_CONTEXT);
+
+impl Aware {
+    fn enter() -> Aware {
+        Aware(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
+    }
+}
+
+impl Drop for Aware {
+    fn drop(&mut self) {
+        unsafe {
+            SetThreadDpiAwarenessContext(self.0);
+        }
+    }
+}
+
 /// The monitors, primary first, then left to right.
 pub fn list() -> Vec<MonitorInfo> {
+    let _aware = Aware::enter();
     let mut v: Vec<MonitorInfo> = Vec::new();
     unsafe {
         let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut v as *mut Vec<MonitorInfo> as isize));
@@ -141,6 +162,20 @@ mod tests {
             let s = m.spec();
             assert_eq!(s.work, m.work.offset(-m.rect.left, -m.rect.top), "work in monitor-local coordinates");
         }
+    }
+
+    #[test]
+    fn listing_monitors_restores_the_thread_dpi_context() {
+        use windows::Win32::UI::HiDpi::{AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_UNAWARE, GetThreadDpiAwarenessContext};
+        let before = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE) };
+        let ms = list();
+        let after = unsafe { GetThreadDpiAwarenessContext() };
+        unsafe {
+            SetThreadDpiAwarenessContext(before);
+        }
+        assert!(!ms.is_empty());
+        // Windows returns an encoded context so the equality call compares it.
+        assert!(unsafe { AreDpiAwarenessContextsEqual(after, DPI_AWARENESS_CONTEXT_UNAWARE) }.as_bool());
     }
 
     #[test]

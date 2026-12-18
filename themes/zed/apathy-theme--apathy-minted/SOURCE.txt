@@ -1,0 +1,5 @@
+Repository: https://github.com/coopmoney/apathy-theme
+File: packages/zed/themes/minted.json
+Commit: 14f99d6411a1d9fbfa25e0a4b6b708499803aa28
+Zed extension: apathy-theme
+Licence: MIT (Copyright (c) 2024 Cooper Maruyama)

@@ -678,7 +678,8 @@ final class PrimaryButton: HoverView {
 /// rustyfiles; then "Ferry settings…" (or "Turn on Ferry…" while it is off).
 @MainActor
 enum FerryMenu {
-    static func make(for urls: [URL]) -> NSMenuItem {
+    /// `airdrop`: false for the command bar's Ferry button, which has AirDrop as a button of its own beside it.
+    static func make(for urls: [URL], airdrop offersAirDrop: Bool = true) -> NSMenuItem {
         let item = NSMenuItem(title: String(localized: "Send with Ferry"), action: nil, keyEquivalent: "")
         item.image = Icons.menu("send")
         let sub = NSMenu()
@@ -700,7 +701,7 @@ enum FerryMenu {
             sub.addItem(.separator())
         }
         // Apple devices without rustyfiles: the system's own AirDrop window picks the device
-        if let airdrop = NSSharingService(named: .sendViaAirDrop), airdrop.canPerform(withItems: urls) {
+        if offersAirDrop, let airdrop = NSSharingService(named: .sendViaAirDrop), airdrop.canPerform(withItems: urls) {
             let i = ClosureMenuItem(title: "AirDrop…") { airdrop.perform(withItems: urls) }
             i.image = airdrop.image
             sub.addItem(i)

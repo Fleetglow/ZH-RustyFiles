@@ -39,6 +39,9 @@ fn probe_mft(letter: Option<&str>) {
     println!("helper version in this build: {}, asking for the file table of {letter}: ...", rf_elevate::HELPER_VERSION);
     println!("version question first: {:?}", rf_elevate::win::call(&rf_elevate::Request::Version));
     let (mut links, mut dirs, mut bytes, mut top) = (0u64, 0u64, 0u64, Vec::new());
+    // the top folder's folders and how many names came from inside each (a folder the user cannot list comes with none: helper 4+)
+    let mut top_dirs: Vec<(u32, String)> = Vec::new();
+    let mut inside: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
     let started = std::time::Instant::now();
     let mut last_report = started;
     let cancel = std::sync::atomic::AtomicBool::new(false);
@@ -53,6 +56,10 @@ fn probe_mft(letter: Option<&str>) {
             if l.parent == 5 && top.len() < 15 {
                 top.push(format!("{}{}", l.name, if l.dir { "\\" } else { "" }));
             }
+            if l.parent == 5 && l.dir {
+                top_dirs.push((l.record, l.name.to_string()));
+            }
+            *inside.entry(l.parent).or_default() += 1;
         },
         |n| {
             if last_report.elapsed().as_secs() >= 2 {
@@ -65,6 +72,9 @@ fn probe_mft(letter: Option<&str>) {
         Ok(n) => {
             println!("done in {:.2} s: {n} names, {dirs} of them folders, {:.2} GB in files (a hard-linked file once per name)", started.elapsed().as_secs_f32(), bytes as f64 / 1e9);
             println!("top folder: {}", top.join("  "));
+            for (record, name) in &top_dirs {
+                println!("  {name}\\: {} names directly inside", inside.get(record).copied().unwrap_or(0));
+            }
         }
         Err(e) => println!("no table after {:.2} s: {e:?}  (BadMagic = an old helper: turn the switch off and on to replace it; Helper(1) = not a fixed NTFS drive, Helper(2) = could not read it)", started.elapsed().as_secs_f32()),
     }

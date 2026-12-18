@@ -167,6 +167,15 @@ pub(crate) fn badge(mark: Mark, vi: usize) -> Stateful<Div> {
         .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(words).build(w, cx))
 }
 
+/// The two files DirectLook compares for an item with `mark` (issue 1912), the left (or top) pane's on the left whichever pane
+/// Space was pressed in, as the panes are laid out; none when the other side has no file of that name to compare it with.
+fn diff_pair(mark: Mark, here_is_left: bool, here: PathBuf, there: PathBuf) -> Option<(PathBuf, PathBuf)> {
+    match mark {
+        Mark::Newer | Mark::Older | Mark::Differs | Mark::ContentDiffers => Some(if here_is_left { (here, there) } else { (there, here) }),
+        Mark::Unique | Mark::KindDiffers => None,
+    }
+}
+
 /// The marks' counts for the status bar: one icon and number per kind of mark that is there; "the folders are the same" when none
 /// is.
 pub(crate) fn summary_chips(s: &panecompare::Summary, p: &Palette) -> Vec<AnyElement> {
@@ -263,6 +272,24 @@ impl FolderView {
             return None;
         }
         marks.get(&self.entries.get(ei as usize)?.name)
+    }
+
+    /// Space on a file the comparison marked as not the same (issue 1912): the file under the cursor and the other pane's file of
+    /// the same name, for DirectLook to show side by side. The marks said only *that* they differ; this is how one sees *what*
+    /// differs without copying one file next to the other. Nothing for a folder, an unmarked item, or a mark with no file of the
+    /// same kind on the other side. The other file is not looked at here: the panes may be on a slow drive, and DirectLook's
+    /// compare view already says when it cannot read one.
+    pub(crate) fn compare_pair_at_cursor(&self, cx: &App) -> Option<(PathBuf, PathBuf)> {
+        let link = self.compare.as_ref()?;
+        let ei = self.cursor_entry()?;
+        let e = self.entries.get(ei as usize)?;
+        if e.is_dir() {
+            return None;
+        }
+        let mark = self.compare_mark_of(&*self.compare_marks(cx)?, ei)?;
+        let here = self.path_of(ei)?;
+        let there = link.other.upgrade()?.read(cx).compared_folder()?.join(&*e.name);
+        diff_pair(mark, link.left, here, there)
     }
 
     /// "Farklı olanları seç": selects in this pane what is worth copying to the other one (missing there, newer here, or not the
@@ -370,4 +397,27 @@ pub(crate) fn check_contents(first: &Entity<FolderView>, second: &Entity<FolderV
         })),
     );
     id_cell.set(id);
+}
+
+#[cfg(test)]
+mod diff_pair_tests {
+    use super::diff_pair;
+    use rf_core::panecompare::Mark;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_differing_file_is_compared_with_the_other_panes_left_pane_first() {
+        let (l, r) = (PathBuf::from(r"C:\A\notes.txt"), PathBuf::from(r"D:\B\notes.txt"));
+        for mark in [Mark::Newer, Mark::Older, Mark::Differs, Mark::ContentDiffers] {
+            assert_eq!(diff_pair(mark, true, l.clone(), r.clone()), Some((l.clone(), r.clone())), "Space in the left pane: {mark:?}");
+            assert_eq!(diff_pair(mark, false, r.clone(), l.clone()), Some((l.clone(), r.clone())), "Space in the right pane: {mark:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_to_compare_with_when_the_other_side_has_no_file_of_that_name() {
+        let (l, r) = (PathBuf::from(r"C:\A\x"), PathBuf::from(r"D:\B\x"));
+        assert_eq!(diff_pair(Mark::Unique, true, l.clone(), r.clone()), None);
+        assert_eq!(diff_pair(Mark::KindDiffers, true, l, r), None, "a file against a folder");
+    }
 }

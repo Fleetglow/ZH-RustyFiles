@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/flat-theme-zed
+File: themes/flat.json
+Commit: 578990d840caf63d100ad1dfc70bfff683aa13d3
+Zed extension: flat-theme
+Licence: MIT (Copyright © 2024 blaqat)

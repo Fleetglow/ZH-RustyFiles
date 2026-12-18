@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/v0-theme-zed
+File: themes/v0.json
+Commit: 97f452a58aaa4013766fcee2440d3899134b3328
+Zed extension: v0-theme
+Licence: MIT (Copyright © 2024 blaqat)

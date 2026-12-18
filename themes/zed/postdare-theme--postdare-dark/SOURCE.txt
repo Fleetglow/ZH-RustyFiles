@@ -1,0 +1,5 @@
+Repository: https://github.com/postdare/zed-postdare
+File: themes/postdare.json
+Commit: adb680952e8f77e574162ede7fe30e3f1a02c887
+Zed extension: postdare-theme
+Licence: MIT (Copyright (c) 2026 kim)

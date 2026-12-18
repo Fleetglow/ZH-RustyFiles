@@ -1,0 +1,5 @@
+Repository: https://github.com/ibehren1/zed-newspaper-theme
+File: themes/newspaper.json
+Commit: d4a45fc4b4bafdc3edd6473759f53eb514d55cf6
+Zed extension: newspaper-theme
+Licence: MIT (Copyright (c) 2026 Isaac Behrens)

@@ -1,0 +1,5 @@
+Repository: https://github.com/leisure462/zed-claude-themes
+File: themes/claude-vellum.json
+Commit: 8f2d540f3cf86585acbcd2c32f39e4b8bec8cb5e
+Zed extension: claude-vellum-theme
+Licence: MIT (Copyright (c) 2026 leisure462)

@@ -1,0 +1,5 @@
+Repository: https://github.com/blacknpink/zed
+File: themes/blacknpink.json
+Commit: 4cb78cbb65b4bbc6dae4f495319718bd7c9204ba
+Zed extension: blacknpink-theme
+Licence: MIT (Copyright (c) 2026 Zied Yousfi <zied.essaber@gmail.com>)

@@ -1,0 +1,5 @@
+Repository: https://github.com/everdrone/zed-penumbra-plus
+File: themes/penumbra-plus.json
+Commit: 4cb376e1632eaf3f400f8e5e8e09195cd7379690
+Zed extension: penumbra-plus
+Licence: MIT (Copyright (c) 2025 everdrone)

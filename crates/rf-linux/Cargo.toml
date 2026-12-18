@@ -8,12 +8,18 @@ publish.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rf-core.workspace = true
+rf-convert.workspace = true
 anyhow.workspace = true
 log.workspace = true
 dirs.workspace = true
 parking_lot.workspace = true
 chrono.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "qoi"] }
+png = "0.18"
+md-5.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+crc32fast.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true

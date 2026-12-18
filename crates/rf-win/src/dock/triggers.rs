@@ -1,5 +1,5 @@
-//! Keystrokes the dock sends to Windows on the user's behalf: the Windows key (the Start menu), Win+A (quick settings) and Win+N
-//! (the notification centre and calendar).
+//! Keystrokes the dock sends to Windows on the user's behalf: the Windows key (the Start menu) and Win+A (quick settings and
+//! the Windows 10 Action Center) and Win+N (the Windows 11 notification centre and calendar).
 //!
 //! ONLY as the direct answer to the user's click on the element that stands for it. Never at start-up, never from a timer, never to
 //! "warm something up": a key that was not asked for is a surprise in whatever window is in front. Each press goes out in ONE
@@ -53,14 +53,25 @@ pub fn start_menu_steps() -> Vec<KeyStep> {
     win_chord(None)
 }
 
-/// Quick settings (network, sound, brightness): Win+A.
+/// Quick settings: Win+A. On Windows 10 the same chord opens Action Center and the quick action tiles live there.
 pub fn quick_settings_steps() -> Vec<KeyStep> {
     win_chord(Some(VK_A))
 }
 
-/// The notification centre and the calendar: Win+N.
+/// The notification centre and the calendar. Win+N on Windows 11. Win+A on Windows 10 where Win+N does not exist and the
+/// letter would fall through to the focused window as text (issue 2903). An unreadable build also sends Win+A because that
+/// chord opens a panel on both versions and never types a letter.
 pub fn notification_center_steps() -> Vec<KeyStep> {
-    win_chord(Some(VK_N))
+    notification_center_steps_for_build(crate::osver::build())
+}
+
+/// [`notification_center_steps`] for a build number. Pure.
+pub fn notification_center_steps_for_build(build: u32) -> Vec<KeyStep> {
+    if build >= crate::osver::WIN11_BUILD {
+        win_chord(Some(VK_N))
+    } else {
+        win_chord(Some(VK_A))
+    }
 }
 
 /// Sends the steps in one `SendInput` call. Whether all of them were accepted (a window of a higher integrity level can block the
@@ -120,7 +131,17 @@ mod tests {
     #[test]
     fn quick_settings_and_notifications_are_win_chords_released_in_reverse() {
         assert_eq!(quick_settings_steps(), vec![k(VK_LWIN, false), k(VK_A, false), k(VK_A, true), k(VK_LWIN, true)]);
-        assert_eq!(notification_center_steps(), vec![k(VK_LWIN, false), k(VK_N, false), k(VK_N, true), k(VK_LWIN, true)]);
+        assert_eq!(notification_center_steps_for_build(22631), vec![k(VK_LWIN, false), k(VK_N, false), k(VK_N, true), k(VK_LWIN, true)]);
+    }
+
+    #[test]
+    fn windows_10_gets_win_a_for_notifications_because_win_n_does_not_exist_there() {
+        let win_a = vec![k(VK_LWIN, false), k(VK_A, false), k(VK_A, true), k(VK_LWIN, true)];
+        let win_n = vec![k(VK_LWIN, false), k(VK_N, false), k(VK_N, true), k(VK_LWIN, true)];
+        assert_eq!(notification_center_steps_for_build(19045), win_a);
+        assert_eq!(notification_center_steps_for_build(21999), win_a);
+        assert_eq!(notification_center_steps_for_build(0), win_a);
+        assert_eq!(notification_center_steps_for_build(22000), win_n);
     }
 
     #[test]

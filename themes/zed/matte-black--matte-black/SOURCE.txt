@@ -1,0 +1,5 @@
+Repository: https://github.com/tahayvr/matte-black-zed
+File: themes/matte-black.json
+Commit: 333fc6ba24d7b85030ff5715827547f8cb3358d7
+Zed extension: matte-black
+Licence: MIT (Copyright (c) 2025 tahayvr)

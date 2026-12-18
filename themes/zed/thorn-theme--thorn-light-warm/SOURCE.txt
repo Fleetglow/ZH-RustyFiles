@@ -1,0 +1,5 @@
+Repository: https://github.com/celioreyes/thorn-zed-theme
+File: themes/thorn.json
+Commit: e1541b3f622bdaace319953f72773ec0525c08d3
+Zed extension: thorn-theme
+Licence: MIT (Copyright (c) 2025 Celio Reyes)

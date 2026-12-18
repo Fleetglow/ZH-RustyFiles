@@ -1,0 +1,5 @@
+Repository: https://github.com/RibbtDev/breadog-zed
+File: themes/breadog.json
+Commit: 306360768eb4b2d48c16a1de8d236f0dcb713a61
+Zed extension: breadog-theme
+Licence: MIT (Copyright (c) 2026 Rohit Kumar)

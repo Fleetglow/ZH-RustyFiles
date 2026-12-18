@@ -1,0 +1,5 @@
+Repository: https://github.com/samurmaykrr/cyberpunk-scarlet-zed
+File: themes/cyberpunk-scarlet-blur.json
+Commit: 22c214165c26cf99196cf13a4b07c9b334677a4d
+Zed extension: cyberpunk-scarlet
+Licence: MIT (Copyright (c) 2024 maykr)

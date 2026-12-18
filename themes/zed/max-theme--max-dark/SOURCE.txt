@@ -1,0 +1,5 @@
+Repository: https://github.com/nricardoba/zed-max-theme
+File: themes/max-theme.json
+Commit: d38f06a363b8e647555855f62c73b2415e38a97c
+Zed extension: max-theme
+Licence: MIT (Copyright (c) 2026 Ricardo Araújo)

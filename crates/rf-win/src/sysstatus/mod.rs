@@ -23,7 +23,8 @@
 //!
 //! Nothing here changes a setting by itself: the writes (`audio::set_volume`, `audio::set_muted`, `media::Transport`,
 //! `brightness::Screens::set`, `audio::set_default_output`, the microphone's three, `radio::set`, `wifi::connect`, `wifi::connect_with_password`,
-//! `wifi::disconnect`, `toggles::set_dark`, `toggles::set_awake`, `toggles::set_power_mode`, `btaudio::set_connected`, `appvolume::set_mixer_level`)
+//! `wifi::disconnect`, `toggles::set_dark`, `toggles::set_awake`, `toggles::set_power_mode`, `btaudio::set_connected`, `appvolume::set_mixer_level`,
+//! `appvolume::set_device_level`)
 //! are called only as the direct result of the user's click or drag in the panel.
 //!
 //! COM: the audio, WinRT and brightness threads are initialised as MTA (what these APIs and their callbacks want). None of them is
@@ -33,6 +34,7 @@ pub mod audio;
 pub mod bluetooth;
 pub mod brightness;
 pub mod btaudio;
+pub mod hyperwatch;
 pub mod media;
 pub mod network;
 pub mod inuse;

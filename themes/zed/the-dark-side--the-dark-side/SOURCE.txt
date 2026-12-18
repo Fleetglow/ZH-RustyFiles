@@ -1,0 +1,5 @@
+Repository: https://github.com/Imgkl/the-dark-side
+File: themes/the-dark-side.json
+Commit: 7bc55bb0ee395a300c22c801ade7dba48772a236
+Zed extension: the-dark-side
+Licence: MIT (Copyright (c) 2024 Sai Gokula Krishnan)

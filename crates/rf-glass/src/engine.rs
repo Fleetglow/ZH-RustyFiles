@@ -332,6 +332,7 @@ struct WinGeo {
     dpi: u32,
     /// Maximized, or covering its whole monitor: square corners.
     square: bool,
+    maximized: bool,
     /// The radius the system cuts this window's corners with, px at 100 % (0: it does not round, as on Windows 10).
     round: f32,
     hmon: isize,
@@ -341,6 +342,13 @@ struct WinGeo {
 }
 
 impl WinGeo {
+    fn window_look(&self, mut params: super::LookParams, flat_edges: bool) -> super::LookParams {
+        if self.maximized && flat_edges {
+            params.refraction = 0.0;
+        }
+        params
+    }
+
     fn scale(&self) -> f32 {
         self.dpi as f32 / 96.0
     }
@@ -436,7 +444,8 @@ unsafe fn measure(hwnd: isize, dwm: &mut BTreeMap<isize, DwmFacts>, now: Instant
         && origin.x + w as i32 >= mi.rcMonitor.right
         && origin.y + ht as i32 >= mi.rcMonitor.bottom;
     let also = monitors_also(RECT { left: origin.x, top: origin.y, right: origin.x + w as i32, bottom: origin.y + ht as i32 }, hmon.0 as isize);
-    Seen::Shown(WinGeo { x: origin.x, y: origin.y, w, h: ht, dpi, square: covers || IsZoomed(h).as_bool(), round: facts.round, hmon: hmon.0 as isize, also })
+    let maximized = IsZoomed(h).as_bool();
+    Seen::Shown(WinGeo { x: origin.x, y: origin.y, w, h: ht, dpi, square: covers || maximized, maximized, round: facts.round, hmon: hmon.0 as isize, also })
 }
 
 /// The monitors other than `main` that `r` (screen px) lies on, two at most.
@@ -792,6 +801,24 @@ enum Drawn {
     Skipped,
 }
 
+/// Applies the per-process tint opacity override (`0.0..=1.0`, anchored at `0.5` = shipped defaults).
+pub(crate) fn apply_tint_opacity_override(look: &mut Look, dark: bool, op: f32) {
+    let t = op.clamp(0.0, 1.0);
+    // Anchored on the shipped defaults at t = 0.5 (0.10 dark tint / 0.80 lum; 0.70 light tint) so 50% matches the shipped glass look.
+    if dark {
+        let (alpha, lum) = if t <= 0.5 {
+            (t * 0.20, 1.0 - t * 0.40)
+        } else {
+            (0.10 + (t - 0.5) * 0.90, 0.80 - (t - 0.5) * 0.50)
+        };
+        look.tint[3] = alpha;
+        look.lum = lum;
+    } else {
+        look.tint[3] = if t <= 0.5 { t * 1.40 } else { 0.70 + (t - 0.5) * 0.44 };
+        look.lum = 1.0;
+    }
+}
+
 unsafe fn draw(gfx: &Gfx, mon: &Monitor, others: &[&Monitor], w: &mut Win) -> Result<Drawn, Fail> {
     let geo = w.geo.ok_or_else(|| Fail::Window("drawn before it was measured".into()))?;
     let mirror = mon.mirror().ok_or_else(|| Fail::Window("no mirror of the monitor".into()))?;
@@ -833,7 +860,11 @@ unsafe fn draw(gfx: &Gfx, mon: &Monitor, others: &[&Monitor], w: &mut Win) -> Re
     // The settings' look; a shape below 160 CSS px (by the GLASS's short side, not the window's) gets its rim bounded by the shape
     // (a window never does, a dock island does). The look is part of what the loop guard compares, so a change of the settings (or of
     // the theme) is drawn.
-    let look = Look::regular(w.dark, &super::look()).sized(glass_w.min(glass_h) / geo.scale()).rim_capped(super::rim_cap(w.hwnd));
+    let params = geo.window_look(super::look(), super::FLAT_MAXIMIZED.load(std::sync::atomic::Ordering::Acquire));
+    let mut look = Look::regular(w.dark, &params).sized(glass_w.min(glass_h) / geo.scale()).rim_capped(super::rim_cap(w.hwnd));
+    if let Some(op) = super::tint_opacity_override() {
+        apply_tint_opacity_override(&mut look, w.dark, op);
+    }
     let lenses = w.lenses.draw_list();
     let t0 = Instant::now();
     let (mut prepared, hash) = match w.presented.map(|p| p.hash) {
@@ -1166,6 +1197,18 @@ impl Engine {
                 if let Some(w) = self.wins.get_mut(&hwnd) {
                     w.dark = dark;
                     w.restale();
+                }
+            }
+            Cmd::Shown { hwnd } => {
+                // A quick hide and show can fall between polls. Recheck the window and resend
+                // its capture exclusion before drawing the returning island (#2780).
+                if let Some(w) = self.wins.get_mut(&hwnd) {
+                    self.dwm.remove(&hwnd);
+                    self.excl.set_visible(hwnd, false);
+                    self.excl.set_visible(hwnd, true);
+                    w.restale();
+                    w.presented = None;
+                    self.cover_due = true;
                 }
             }
             Cmd::LookChanged => {
@@ -2063,7 +2106,7 @@ impl Engine {
             }
         }
         if self.mode == CaptureMode::Session
-            && let Some(why) = self.access_tick(now)
+            && let Some(why) = self.access_tick(now, wgc::access)
         {
             self.use_affinity(&format!("the permission was withdrawn: {why}"), true, false);
         }
@@ -2073,7 +2116,7 @@ impl Engine {
     /// which would be a stall of the draw loop every `ACCESS_CHECK_EVERY` (15 refreshes at 200 Hz, if a lens happens to be sliding then).
     /// Starts a check when one is due and none is running; returns the reason when a finished check says the permission is withdrawn.
     /// Only a definite "no" counts: a read that failed just now says nothing about the permission.
-    fn access_tick(&mut self, now: Instant) -> Option<String> {
+    fn access_tick(&mut self, now: Instant, check: impl FnOnce() -> Access + Send + 'static) -> Option<String> {
         if let Some(job) = &self.access_job {
             match job.try_recv() {
                 Ok(Access::Not(why)) => {
@@ -2089,7 +2132,7 @@ impl Engine {
             // WinRT needs the thread to be in an apartment; the check ends the thread, nothing is kept
             let spawned = std::thread::Builder::new().name("rf-glass-access".into()).spawn(move || {
                 let _apartment = Apartment::enter();
-                let _ = tx.send(wgc::access());
+                let _ = tx.send(check());
             });
             if spawned.is_ok() {
                 self.access_job = Some(rx);
@@ -2382,42 +2425,55 @@ mod tests {
     #[test]
     fn the_permission_check_is_not_made_on_the_engine_thread() {
         let mut e = idle_engine(CaptureMode::Session);
-        // not due yet: nothing starts
-        assert!(e.access_tick(Instant::now()).is_none());
+        let now = e.last_access_check;
+        let due = now + ACCESS_CHECK_EVERY;
+        let next_due = due + ACCESS_CHECK_EVERY;
+        let timeout = Duration::from_secs(10);
+        let unexpected = || panic!("a second permission check started");
+        assert!(e.access_tick(now, unexpected).is_none());
         assert!(e.access_job.is_none());
-        // due: a check starts and the call returns without its answer
-        e.last_access_check = Instant::now().checked_sub(ACCESS_CHECK_EVERY * 2).unwrap_or_else(Instant::now);
-        let t = Instant::now();
-        let first = e.access_tick(Instant::now());
-        let started_in = t.elapsed();
-        assert!(first.is_none(), "the answer cannot be there yet");
-        assert!(e.access_job.is_some(), "a check is running on its own thread");
-        // the same call made inline, for comparison
-        let t = Instant::now();
-        let inline = wgc::access();
-        let inline_took = t.elapsed();
-        let t = Instant::now();
-        let _ = wgc::access();
-        println!("starting the check took {started_in:?}; the same check inline took {inline_took:?} (first call of a process), then {:?}", t.elapsed());
-        // no second check is started while one runs; the answer arrives
-        let deadline = Instant::now() + Duration::from_secs(10);
+
+        // The reply must wait until the test has checked which thread is doing the work.
+        let (started, worker) = crossbeam_channel::bounded(1);
+        let (release, wait) = crossbeam_channel::bounded(1);
+        let check = move || {
+            started.send(std::thread::current().id()).unwrap();
+            wait.recv_timeout(timeout).unwrap();
+            Access::Not("withdrawn".into())
+        };
+        assert!(e.access_tick(due, check).is_none());
+        assert_ne!(worker.recv_timeout(timeout).unwrap(), std::thread::current().id());
+        assert!(e.access_job.is_some());
+        // Even a second deadline must not replace the check in flight.
+        assert!(e.access_tick(next_due, unexpected).is_none());
+        release.send(()).unwrap();
+
+        let deadline = Instant::now() + timeout;
+        let mut reason = None;
         while e.access_job.is_some() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
-            // a refusal is reported once, as the reason; anything else is dropped
-            if let Some(why) = e.access_tick(Instant::now()) {
-                assert!(matches!(inline, Access::Not(_)), "a refusal was reported but the inline check said {inline:?}: {why}");
-            }
+            reason = e.access_tick(next_due, unexpected);
         }
-        assert!(e.access_job.is_none(), "the check finished");
-        // and the next one is only due after ACCESS_CHECK_EVERY
-        assert!(e.access_tick(Instant::now()).is_none());
+        assert_eq!(reason.as_deref(), Some("withdrawn"));
         assert!(e.access_job.is_none());
+        assert_eq!(e.last_access_check, due);
     }
 
     // --- glass that is seen -----------------------------------------------------------------------------------------------------------
 
     fn geo_at(x: i32, y: i32, w: u32, h: u32, hmon: isize) -> WinGeo {
-        WinGeo { x, y, w, h, dpi: 96, square: false, round: 8.0, hmon, also: [0; 2] }
+        WinGeo { x, y, w, h, dpi: 96, square: false, maximized: false, round: 8.0, hmon, also: [0; 2] }
+    }
+
+    #[test]
+    fn only_maximized_windows_lose_refraction_and_keep_their_frost() {
+        let mut geo = geo_at(0, 0, 1920, 1080, 1);
+        geo.square = true;
+        let p = LookParams::DEFAULT;
+        assert_eq!(geo.window_look(p, true), p);
+        geo.maximized = true;
+        assert_eq!(geo.window_look(p, false), p);
+        assert_eq!(geo.window_look(p, true), LookParams { refraction: 0.0, ..p });
     }
 
     /// A window that is shown, measured, drawn and at rest.
@@ -2439,6 +2495,26 @@ mod tests {
         w.visible = true;
         w.geo = Some(geo_at(100, 1300, 720, 96, 1));
         w
+    }
+
+    #[test]
+    fn showing_an_island_between_visibility_polls_refreshes_its_frame_and_exclusion() {
+        let mut e = idle_engine(CaptureMode::Session);
+        for hwnd in [1, 2] {
+            e.wins.insert(hwnd, settled_window(hwnd, geo_at(0, 0, 400, 80, 1)));
+            e.excl.attach(hwnd);
+            e.excl.set_visible(hwnd, true);
+        }
+        let version = e.excl.version();
+        e.cover_due = false;
+        e.command(Cmd::Shown { hwnd: 1 });
+        let w = &e.wins[&1];
+        assert!(w.dirty && w.stale && w.presented.is_none());
+        assert!(e.cover_due);
+        assert!(!e.wins[&2].dirty && e.wins[&2].presented.is_some());
+        e.excl.set_visible(1, true);
+        e.excl.set_visible(2, true);
+        assert_eq!(e.excl.version(), version + 1);
     }
 
     /// A window that comes into view again is drawn at once from a fresh backdrop and presented whatever the loop guard remembers: the

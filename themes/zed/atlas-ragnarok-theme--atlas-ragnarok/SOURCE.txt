@@ -1,0 +1,5 @@
+Repository: https://github.com/AyoubTadlaoui/atlas-ragnarok
+File: editors/zed/themes/atlas-ragnarok.json
+Commit: d91d4b9f52a77cb343e51114fa858cf908ec72d9
+Zed extension: atlas-ragnarok-theme
+Licence: MIT (Copyright (c) 2026 Atlas Kaisar)

@@ -312,6 +312,13 @@ pub fn stands_on_band(monitor: isize, glass: Option<Rect>) -> bool {
 }
 
 pub fn stands_on_edge(monitor: isize, glass: Option<Rect>, position: super::layout::DockEdge) -> bool {
+    band_on_edge(monitor, glass, position).0
+}
+
+/// [`stands_on_edge`], and also whether the window that stands there is MAXIMISED: `.1` ignores a window that is only docked to the
+/// band's edge (snapped to a half or a quarter, or pushed against it), which the backdrop's "hide when maximized" switch must not
+/// count (an invisible Explorer frame docked to the work area hid the bar for good).
+pub fn band_on_edge(monitor: isize, glass: Option<Rect>, position: super::layout::DockEdge) -> (bool, bool) {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
     use windows::Win32::UI::WindowsAndMessaging::EnumWindows;
     use windows::core::BOOL;
@@ -321,7 +328,11 @@ pub fn stands_on_edge(monitor: isize, glass: Option<Rect>, position: super::layo
             && counts_as_maximized(&facts)
         {
             walk.found = true;
-            return BOOL(0);
+            walk.zoomed |= facts.zoomed;
+            // (a docked window may come before the maximised one: stop only when both answers are in)
+            if walk.zoomed {
+                return BOOL(0);
+            }
         }
         BOOL(1)
     }
@@ -330,11 +341,11 @@ pub fn stands_on_edge(monitor: isize, glass: Option<Rect>, position: super::layo
         let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         unsafe { GetMonitorInfoW(HMONITOR(monitor as *mut _), &mut mi) }.as_bool().then_some(Edge { work_bottom: if position == super::layout::DockEdge::Right { mi.rcWork.right } else { mi.rcWork.bottom }, glass: super::layout::edge_axes(glass, position), position })
     });
-    let mut walk = Walk { monitor, pid: std::process::id(), edge, found: false };
+    let mut walk = Walk { monitor, pid: std::process::id(), edge, found: false, zoomed: false };
     unsafe {
         let _ = EnumWindows(Some(each), LPARAM(&mut walk as *mut Walk as isize));
     }
-    walk.found
+    (walk.found, walk.zoomed)
 }
 
 /// The bottom of the monitor's work area and the middle island's full glass: what a docked window is measured against.
@@ -350,6 +361,8 @@ struct Walk {
     pid: u32,
     edge: Option<Edge>,
     found: bool,
+    /// A found window was maximised, not merely docked.
+    zoomed: bool,
 }
 
 /// Whether a window that is not maximised is docked to the edge under the dock (`thin::docked_under`). The cheap rejections first: no

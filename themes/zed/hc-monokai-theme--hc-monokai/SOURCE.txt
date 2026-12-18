@@ -1,0 +1,5 @@
+Repository: https://github.com/p404/zed-hc-monokai
+File: themes/hc-monokai.json
+Commit: 4fccc9b04e575fd72aee7a6016328abee522dc6f
+Zed extension: hc-monokai-theme
+Licence: MIT (Copyright (c) 2025 p404)

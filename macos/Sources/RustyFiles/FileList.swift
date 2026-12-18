@@ -32,6 +32,8 @@ final class CommandBarView: FlippedView {
     let extensions = IconButton(icon: "file-type", size: NSSize(width: 36, height: 32), tooltip: String(localized: "File extensions"))
     let dualPane = IconButton(icon: "columns-2", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Dual pane"))
     let shelf = IconButton(icon: "inbox", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Shelf"))
+    let ferry = IconButton(icon: "send", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Send with Ferry"))
+    let airdrop = IconButton(icon: "airdrop", size: NSSize(width: 36, height: 32), tooltip: "AirDrop")
     /// Folds every group or opens them all; only while the folder is shown in groups.
     let groups = IconButton(icon: "chevrons-down-up", size: NSSize(width: 36, height: 32), tooltip: String(localized: "Collapse all groups"))
     var showsGroups = false { didSet { if showsGroups != oldValue { needsLayout = true } } }
@@ -59,7 +61,7 @@ final class CommandBarView: FlippedView {
         new.chevron = true
         sort.chevron = true
         view.chevron = true
-        [new, sepLeft, newFolder, cut, copy, paste, rename, share, delete, properties, terminal, hiddenItems, refresh,
+        [new, sepLeft, newFolder, cut, copy, paste, rename, share, ferry, airdrop, delete, properties, terminal, hiddenItems, refresh,
          undo, redo, selectAll, selectNone, invertSelection, extensions, dualPane, shelf, groups, filter, sort, view, sepRight, preview]
             .forEach(addSubview)
     }
@@ -123,7 +125,7 @@ final class CommandBarView: FlippedView {
             x += 1 + 4 + 2
         }
         let left: [(T, IconButton)] = [
-            (.newFolder, newFolder), (.cut, cut), (.copy, copy), (.paste, paste), (.rename, rename), (.share, share), (.delete, delete),
+            (.newFolder, newFolder), (.cut, cut), (.copy, copy), (.paste, paste), (.rename, rename), (.share, share), (.ferry, ferry), (.airdrop, airdrop), (.delete, delete),
             (.properties, properties), (.terminal, terminal), (.hidden, hiddenItems), (.refresh, refresh),
             (.undo, undo), (.redo, redo), (.selectAll, selectAll), (.selectNone, selectNone), (.invertSelection, invertSelection),
             (.extensions, extensions), (.dualPane, dualPane), (.shelf, shelf),
@@ -769,6 +771,29 @@ final class StatusBarView: FlippedView {
     var progress = "" { didSet { needsDisplay = true } }
     var progressFraction: Double? { didSet { needsDisplay = true } }
     var performance = "" { didSet { needsDisplay = true } }
+    /// A search is still walking the folders: a small arc turns before the text at the right.
+    var searching = false {
+        didSet {
+            guard searching != oldValue else { return }
+            spin = 0
+            spinTimer?.invalidate()
+            spinTimer = nil
+            if searching {
+                let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.spin = (self.spin + 12).truncatingRemainder(dividingBy: 360)
+                        self.needsDisplay = true
+                    }
+                }
+                RunLoop.main.add(t, forMode: .common)
+                spinTimer = t
+            }
+            needsDisplay = true
+        }
+    }
+    private var spin: Double = 0
+    private var spinTimer: Timer?
     /// A downloaded update: "Restart to update" at the right, as on Windows.
     var update: String? { didSet { if update != oldValue { needsDisplay = true } } }
     var onUpdate: (() -> Void)?
@@ -819,6 +844,18 @@ final class StatusBarView: FlippedView {
         if !right.isEmpty {
             let rw = min(Draw.textWidth(right, font: Metrics.textXs), r.width * 0.6)
             var x = r.maxX - rw
+            if searching {
+                let d: CGFloat = 12
+                let box = NSRect(x: x - 8 - d, y: r.midY - d / 2, width: d, height: d).insetBy(dx: 1, dy: 1)
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: NSPoint(x: box.midX, y: box.midY), radius: box.width / 2,
+                              startAngle: CGFloat(spin), endAngle: CGFloat(spin + 270), clockwise: false)
+                arc.lineWidth = 1.5
+                arc.lineCapStyle = .round
+                p.accent.setStroke()
+                arc.stroke()
+                x = box.minX - 1
+            }
             if let f = progressFraction {
                 // a thin bar before the text
                 let bar = NSRect(x: x - 8 - 80, y: r.midY - 2, width: 80, height: 4)

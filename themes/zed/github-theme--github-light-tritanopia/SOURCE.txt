@@ -1,0 +1,5 @@
+Repository: https://github.com/PyaeSoneAungRgn/github-zed-theme
+File: themes/github_theme.json
+Commit: a6a28d366211b208251893f17fe2cf1a9fa9097a
+Zed extension: github-theme
+Licence: MIT (Copyright (c) 2025 Pyae Sone Aung)

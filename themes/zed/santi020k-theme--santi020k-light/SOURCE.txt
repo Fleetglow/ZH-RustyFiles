@@ -1,0 +1,5 @@
+Repository: https://github.com/santi020k/santi020k-theme
+File: packages/santi020k-zed-theme/themes/santi020k.json
+Commit: 65f32aea50ab91066e285bcd3b6fdff4dde17d46
+Zed extension: santi020k-theme
+Licence: MIT (Copyright (c) 2026 Santiago Molina (santi020k))

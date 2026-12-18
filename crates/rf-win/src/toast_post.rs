@@ -43,6 +43,25 @@ pub struct Toast<'a> {
 
 /// Shows a toast. `on_activate` (called on a thread of Windows') gets the argument of the button pressed, or `launch`.
 pub fn show(app_id: &str, toast: &Toast, on_activate: impl Fn(String) + Send + Sync + 'static) -> windows::core::Result<()> {
+    // The calls below go out to the notification service. Made from the interface's thread (a single-threaded apartment) COM waits
+    // for them in a loop that hands out that thread's window messages, and a GPUI window's frame requests arrived while the app was
+    // busy (inside its start, or a settings update) and were dropped with "RefCell already borrowed": 13 of them at a start that showed
+    // a notice, none at the same start without it. On a thread of its own, in the multithreaded apartment, nothing is handed out; the
+    // caller waits for the answer without taking messages. That apartment is not left again: the notifications kept in LIVE live in it.
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                unsafe {
+                    let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+                }
+                show_here(app_id, toast, on_activate)
+            })
+            .join()
+            .unwrap_or_else(|_| Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_UNEXPECTED)))
+    })
+}
+
+fn show_here(app_id: &str, toast: &Toast, on_activate: impl Fn(String) + Send + Sync + 'static) -> windows::core::Result<()> {
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))?;
     if notifier.Setting()? != NotificationSetting::Enabled {
         return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED));

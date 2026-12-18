@@ -187,8 +187,8 @@ impl DesktopView {
         });
     }
 
-    /// Alt+Enter. The window can rename and change attributes, so it opens LOCKED (everything shown, nothing applied) whenever
-    /// changing these files is not allowed: in the read-only preview, and for Public Desktop items.
+    /// Alt+Enter. The window can rename and change attributes, so it opens locked whenever changing these files is not allowed.
+    /// The preview locks every edit. A Public Desktop item locks the file alone and its Compatibility settings still save.
     pub(super) fn properties(&mut self, cx: &mut Context<Self>) {
         let ids = self.selection_ids();
         // a system icon has its own Properties (System for This PC, the bin's settings for the Recycle Bin ...), not the Desktop folder's
@@ -198,7 +198,11 @@ impl DesktopView {
             return self.virtual_properties(k, cx);
         }
         let origins: Vec<Origin> = ids.iter().map(|i| self.item(i).map_or(Origin::Public, |it| it.origin)).collect();
-        let locked = policy::change_items(self.read_only(), &origins).is_err();
+        let locked = match policy::change_items(self.read_only(), &origins) {
+            Ok(()) => crate::properties_view::Lock::Open,
+            Err(policy::Refusal::NotYours) => crate::properties_view::Lock::Shared,
+            Err(_) => crate::properties_view::Lock::ReadOnly,
+        };
         let mut paths = self.paths_of(&ids);
         if paths.is_empty() {
             paths.extend(self.backend.as_ref().and_then(|b| b.target_dir()));
@@ -230,9 +234,14 @@ impl DesktopView {
         if paths.is_empty() {
             return;
         }
+        // a cut is marked as in the file list, so Esc can cancel it and the lists draw the items faded (issue 1927)
+        crate::cut_marks::cutting((kind == Transfer::Move).then_some(paths.as_slice()));
+        cx.notify();
         // OpenClipboard can wait on other apps: never on the UI thread
-        rf_win::sta::run(move |owner| {
-            if let Err(e) = rf_win::clipboard::set_files(owner, &paths, kind) {
+        rf_win::sta::run_clipboard(move |owner| match rf_win::clipboard::set_files(owner, &paths, kind) {
+            Ok(_) => crate::cut_marks::written(&paths),
+            Err(e) => {
+                crate::cut_marks::cutting(None);
                 log::warn!("desktop clipboard: {e:#}");
             }
         });
@@ -254,7 +263,7 @@ impl DesktopView {
         let at = self.take_menu_point(via);
         // GetClipboardData can block on a slow source app
         let (tx, rx) = oneshot::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::get_files(owner).map_err(|e| log::warn!("desktop paste: {e:#}")).ok().flatten());
         });
         cx.spawn(async move |this, cx| {
@@ -264,7 +273,15 @@ impl DesktopView {
                 return;
             }
             cx.update(|cx| match clip {
-                Some((paths, kind)) => crate::status_center::transfer_then(cx, kind, paths, dir, move |arrived, cx| select_arrived(&this, arrived, at, cx)),
+                Some((paths, kind)) => {
+                    let cut = paths.clone();
+                    crate::status_center::transfer_then(cx, kind, paths, dir, move |arrived, cx| {
+                        if !arrived.is_empty() {
+                            crate::cut_marks::pasted(kind, &cut);
+                        }
+                        select_arrived(&this, arrived, at, cx)
+                    })
+                }
                 None => crate::status_center::paste_virtual(cx, dir, move |arrived, cx| select_arrived(&this, arrived, at, cx)),
             });
         })
@@ -291,11 +308,110 @@ impl DesktopView {
 
     pub(super) fn delete_selection(&mut self, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.selection_ids();
-        if ids.is_empty() || self.renaming.is_some() || !self.may_change(&ids, cx) {
+        if ids.is_empty() || self.renaming.is_some() {
             return;
         }
-        let paths = self.paths_of(&ids);
-        self.delete_paths(paths, permanent, window, cx);
+        // (an item the model no longer knows is not ours to change)
+        let origins: Vec<Origin> = ids.iter().map(|i| self.item(i).map_or(Origin::Virtual(rf_core::desktop::virtuals::VirtualKind::ThisPc), |it| it.origin)).collect();
+        match policy::delete_items(self.read_only(), self.is_scratch(), &origins) {
+            Err(why) => self.refuse(why, cx),
+            Ok(false) => {
+                let paths = self.paths_of(&ids);
+                self.delete_paths(paths, permanent, window, cx);
+            }
+            Ok(true) => {
+                let (shared, own): (Vec<PathBuf>, Vec<PathBuf>) = self.paths_of(&ids).into_iter().partition(|p| self.under_public(std::slice::from_ref(p)));
+                self.delete_shared(shared, own, permanent, window, cx);
+            }
+        }
+    }
+
+    /// Items of the Public Desktop (with the user's own `own` selected beside them): every account on the PC has them and only an
+    /// administrator may delete them. With the administrator switch on, the helper deletes them after its own question and Windows asks
+    /// nothing (`admin_helper::delete_shared`); without it (or with an older helper), [`Self::ask_shared`].
+    fn delete_shared(&mut self, shared: Vec<PathBuf>, own: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::admin_helper::ON.load(std::sync::atomic::Ordering::Relaxed) {
+            return self.ask_shared(shared, own, permanent, window, cx);
+        }
+        // (the user's own items go the usual way, with their own question)
+        self.delete_paths(own, permanent, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let paths = shared.clone();
+            let out = cx.background_spawn(async move { crate::admin_helper::delete_shared(&paths) }).await;
+            log::info!("shared desktop: helper delete {out:?}");
+            use crate::admin_helper::SharedDelete;
+            match out {
+                SharedDelete::Done | SharedDelete::Declined => {}
+                SharedDelete::Failed => {
+                    let _ = this.update(cx, |v, cx| v.say(t!("Ortak masaüstündeki bazı öğeler silinemedi"), cx));
+                }
+                SharedDelete::Unavailable => {
+                    let _ = this.update_in(cx, |v, window, cx| v.ask_shared(shared, Vec::new(), permanent, window, cx));
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The way without the helper: the user is always asked, whatever "Confirm before deleting" says, and Windows asks for an
+    /// administrator next. With Explorer running, Windows' own copy engine moves them to the Recycle Bin (and asks for the rights
+    /// itself); without it (rustyfiles as the shell, where that engine never finishes) an elevated copy of rustyfiles deletes them for
+    /// good (`rf_win::desktop::shared_delete`), and the question says so. The user's own items go the usual way after the same answer.
+    fn ask_shared(&mut self, shared: Vec<PathBuf>, own: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let to_bin = rf_win::engine_guard::shell_present();
+        let what = if shared.len() == 1 { format!("\"{}\"", rf_core::history::display_name(&shared[0])) } else { crate::i18n::items(shared.len()) };
+        let how = if to_bin {
+            t!("Bu bilgisayardaki bütün hesapların masaüstünde. Herkes için Geri Dönüşüm Kutusu'na taşınacak; Windows yönetici izni isteyecek.")
+        } else {
+            t!("Bu bilgisayardaki bütün hesapların masaüstünde. Herkes için kalıcı olarak silinecek; Windows yönetici izni isteyecek.")
+        };
+        let msg = format!("{what}: {how}");
+        let this = cx.entity().downgrade();
+        crate::prompt::show(
+            t!("Herkes için silinsin mi?"),
+            Some(msg),
+            None,
+            vec![
+                crate::prompt::Button::new(t!("Herkes için sil"), crate::prompt::Kind::Danger, move |_, _, cx| {
+                    if !own.is_empty() {
+                        let permanent = permanent || !cx.global::<crate::settings::Settings>().delete_to_bin;
+                        crate::status_center::delete(cx, own.clone(), permanent);
+                    }
+                    let (shared, this) = (shared.clone(), this.clone());
+                    cx.spawn(async move |cx| {
+                        use rf_win::desktop::shared_delete::Outcome;
+                        let out = cx
+                            .background_spawn(async move {
+                                if !to_bin {
+                                    return rf_win::desktop::shared_delete::delete_elevated(&shared);
+                                }
+                                match rf_win::fileops::delete(&shared, false) {
+                                    Ok(true) => Outcome::Done,
+                                    // (Windows' administrator question was answered no, or the engine's own window cancelled)
+                                    Ok(false) => Outcome::Declined,
+                                    Err(e) => {
+                                        log::warn!("shared desktop: the move to the Recycle Bin failed: {e:#}");
+                                        Outcome::Failed
+                                    }
+                                }
+                            })
+                            .await;
+                        log::info!("shared desktop: delete {out:?} (to the bin: {to_bin})");
+                        let text = match out {
+                            Outcome::Done => return,
+                            Outcome::Declined => t!("Silinmedi: Windows'un yönetici izni verilmedi"),
+                            Outcome::Failed => t!("Ortak masaüstündeki bazı öğeler silinemedi"),
+                        };
+                        let _ = this.update(cx, |v, cx| v.say(text, cx));
+                    })
+                    .detach();
+                    Ok(())
+                }),
+                crate::prompt::Button::cancel(),
+            ],
+            window,
+            cx,
+        );
     }
 
     /// Asks first, per Settings -> "Confirm before deleting", then hands the paths to the Status Center's delete (which records the
@@ -597,10 +713,18 @@ impl DesktopView {
                 }
             }
             Accepts::RecycleBin => {
-                if let Err(why) = policy::change_items(self.read_only(), &[]) {
-                    return self.refuse(why, cx);
+                // Files of the Public Desktop dropped on the bin go the way Delete takes them (the question and Windows' administrator
+                // prompt, or the helper): `delete_paths` alone refused them with "not changed here" (#3205)
+                let public = self.public_dir();
+                let origins: Vec<Origin> = sources.iter().map(|p| policy::origin_of_path(p, public.as_deref())).collect();
+                match policy::delete_items(self.read_only(), self.is_scratch(), &origins) {
+                    Err(why) => self.refuse(why, cx),
+                    Ok(false) => self.delete_paths(sources, false, window, cx),
+                    Ok(true) => {
+                        let (shared, own): (Vec<PathBuf>, Vec<PathBuf>) = sources.into_iter().partition(|p| self.under_public(std::slice::from_ref(p)));
+                        self.delete_shared(shared, own, false, window, cx);
+                    }
                 }
-                self.delete_paths(sources, false, window, cx);
             }
             Accepts::Program => {
                 if let Some(program) = self.path_of(target) {

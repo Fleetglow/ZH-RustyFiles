@@ -250,6 +250,25 @@ pub fn is_network_path(p: &std::path::Path) -> bool {
     matches!((c.next(), c.next()), (Some(l), Some(':')) if l.is_ascii_alphabetic() && kind_of(l) == DriveKind::Network)
 }
 
+/// The free and the total bytes of the drive at `root`, read alone (no name, no file system): the sidebar reads them again now and
+/// then, as they move without a drive coming or going (issue 2331). None when the drive cannot say (no media, a volume that cannot
+/// be read).
+pub fn space_of(root: &std::path::Path) -> Option<(u64, u64)> {
+    let w = wide(root);
+    let (mut free, mut total) = (0u64, 0u64);
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), Some(&mut total), None) }.ok()?;
+    Some((free, total))
+}
+
+/// The label and the file system of the volume at `root`. None while the volume cannot be read.
+pub fn label_and_fs_of(root: &std::path::Path) -> Option<(String, String)> {
+    let w = wide(root);
+    let mut label = [0u16; 261];
+    let mut fs = [0u16; 261];
+    unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), Some(&mut label), None, None, None, Some(&mut fs)) }.ok()?;
+    Some((from_wide(&label), from_wide(&fs)))
+}
+
 /// A drive with its name, file system and sizes (none for an empty DVD tray or a volume that cannot be read).
 fn volume_of(letter: char, kind: DriveKind) -> Drive {
     let root = format!("{letter}:\\");

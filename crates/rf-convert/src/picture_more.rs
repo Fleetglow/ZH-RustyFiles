@@ -16,7 +16,7 @@ use image::{ColorType, ExtendedColorType, ImageDecoder, ImageEncoder};
 use crate::{PictureFormat, PictureOptions, fitted};
 
 /// What happens to the camera's notes in the picture (EXIF: the camera, the time, the place) when it is written anew.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Metadata {
     /// Nothing is carried over: the usual for a picture that is shared, and what the converter always did.
     #[default]

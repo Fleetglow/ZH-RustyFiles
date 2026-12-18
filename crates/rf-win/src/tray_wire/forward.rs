@@ -137,6 +137,10 @@ const WM_ACTIVATEAPP: u32 = 0x001C;
 const WM_COPYDATA: u32 = 0x004A;
 const WM_COMMAND: u32 = 0x0111;
 const WM_USER: u32 = 0x0400;
+/// `SHEnableServiceObject` / `SHLoadInProc` (`WM_USER + 238`, `0x04EE`): `shell32` allocates a 20-byte `{ CLSID, flags }` block
+/// in the `Shell_TrayWnd` owner's process via `SHAllocShared` (a `MARC` global atom + duplicated section handle) and posts
+/// `(sender_pid, h_shared)` to the first `Shell_TrayWnd`, transferring ownership of `h_shared` to the receiver.
+pub const WM_TRAY_LOAD_IN_PROC: u32 = WM_USER + 238;
 /// The one message ManagedShell posts instead of sending (undocumented; UNVERIFIED what it is for).
 const WM_USER_POSTED: u32 = WM_USER + 372;
 /// First registered message (`RegisterWindowMessage`). Below it lies the `WM_APP` range (0x8000..0xBFFF), which is private to a window
@@ -148,6 +152,42 @@ pub const LOCAL_LOG_LIMIT: usize = 256;
 /// Whether `msg` is in the registered-message range (0xC000..=0xFFFF).
 pub fn is_registered_message(msg: u32) -> bool {
     (REGISTERED_FIRST..=0xFFFF).contains(&msg)
+}
+
+/// Decodes a `shcore!SHAllocShared` cross-process global atom string (32 6-bit characters encoding `{ magic: u64, handle: u64,
+/// owner_pid: u64 }`) and returns the owning process id when the magic is `"MARC"` (`0x4352414D`). Used to verify that an atom
+/// handle belongs to our own process before calling `SHFreeShared`, so an unrelated or already-freed atom is never touched.
+pub fn shared_atom_owner_pid(atom_name: &str) -> Option<u32> {
+    const MARC_MAGIC: u64 = 0x4352_414D;
+    let bytes = atom_name.as_bytes();
+    if bytes.len() != 32 {
+        return None;
+    }
+    let mut raw = [0u8; 24];
+    let mut acc: u32 = 0;
+    let mut bits: u32 = 0;
+    let mut out = 0usize;
+    for &ch in bytes {
+        let v: u32 = match ch {
+            b'`' => 0,
+            0x21..=0x5F => u32::from(ch - 0x20),
+            _ => return None,
+        };
+        acc |= v << bits;
+        bits += 6;
+        while bits >= 8 {
+            raw[out] = acc as u8;
+            out += 1;
+            acc >>= 8;
+            bits -= 8;
+        }
+    }
+    let magic = u64::from_le_bytes(raw[0..8].try_into().ok()?);
+    if magic != MARC_MAGIC {
+        return None;
+    }
+    let pid = u64::from_le_bytes(raw[16..24].try_into().ok()?);
+    u32::try_from(pid).ok()
 }
 
 /// How the window procedure of a relay treats message `msg`. `taskbar_created` is the id `RegisterWindowMessage("TaskbarCreated")`
@@ -415,5 +455,20 @@ mod tests {
         assert!(should_retry(Outcome::TargetGone));
         assert!(!should_retry(Outcome::TimedOut), "a hung target is not asked twice: the sender is waiting");
         assert!(!should_retry(Outcome::Delivered(0)));
+    }
+
+    #[test]
+    fn shared_atom_owner_pid_decodes_real_shcore_marc_atoms_and_rejects_others() {
+        // Real `shcore!SHAllocShared` atom strings captured on Windows 11 26200:
+        assert_eq!(shared_atom_owner_pid("-%D4#!`````B8````````0Y6````````"), Some(23444));
+        assert_eq!(shared_atom_owner_pid("-%D4#!`````$0````````@+6````````"), Some(22712));
+        assert_eq!(shared_atom_owner_pid("-%D4#!`````#C````````P4)````````"), Some(9548));
+        // Unrelated atom names, wrong length, wrong magic, or non-ASCII characters are rejected:
+        assert_eq!(shared_atom_owner_pid("TaskbarCreated"), None);
+        assert_eq!(shared_atom_owner_pid(""), None);
+        assert_eq!(shared_atom_owner_pid("-%D4#!`````B8````````0Y6```````"), None);
+        assert_eq!(shared_atom_owner_pid("-%D4#!`````B8````````0Y6`````````"), None);
+        assert_eq!(shared_atom_owner_pid("`````````B8````````0Y6``````````"), None);
+        assert_eq!(shared_atom_owner_pid("-%D4#!`````B8````````0Y6```````~"), None);
     }
 }

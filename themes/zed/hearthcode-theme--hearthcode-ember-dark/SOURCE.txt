@@ -1,0 +1,5 @@
+Repository: https://github.com/hearth-code/hearthcode-zed
+File: themes/hearthcode-ember.json
+Commit: dee9c25587d763e4451622bec0ed2f6b388c482f
+Zed extension: hearthcode-theme
+Licence: MIT (Copyright (c) 2026 HearthCode contributors)

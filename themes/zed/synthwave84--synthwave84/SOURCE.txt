@@ -1,0 +1,5 @@
+Repository: https://github.com/hydepwns/synthwave84-zed
+File: themes/synthwave84.json
+Commit: d0ece04fcea55d6c83f0d602790b93d0e4d37370
+Zed extension: synthwave84
+Licence: MIT (Copyright (c) 2025 DROO)

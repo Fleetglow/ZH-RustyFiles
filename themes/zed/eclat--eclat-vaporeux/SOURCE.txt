@@ -1,0 +1,5 @@
+Repository: https://github.com/utakotoba/eclat-zed
+File: themes/eclat.json
+Commit: 2d337cb79f3ddab0c9ef897fb419adea72f51ff6
+Zed extension: eclat
+Licence: MIT (Copyright (c) 2025 Akiyama Kohane)

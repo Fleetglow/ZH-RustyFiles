@@ -3,7 +3,7 @@
 #   - from the source tree: builds the release binaries first (unless -NoBuild)
 #   - copies both to %LOCALAPPDATA%\Programs\rustyfiles
 #   - creates a Start Menu shortcut (and a desktop shortcut with -Desktop)
-#   - -Default: also makes it the default file manager (folders and Win+E open in rustyfiles;
+#   - -Default: also makes it the default file manager (folders and Win+E and the Recycle Bin and This PC open in rustyfiles;
 #     same HKCU keys as Settings > Advanced, undone there or by -Uninstall)
 # Uninstall: install.ps1 -Uninstall
 param(
@@ -14,6 +14,8 @@ param(
 )
 $classes = "HKCU:\Software\Classes"
 $winE = "$classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
+$recycleBin = "$classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\open"
+$thisPc = "$classes\CLSID\{20D04FE0-3AEA-1069-A2D8-08002B30309D}\shell\open"
 $fmKeys = @("$classes\Folder\shell\open", "$classes\Folder\shell\explore", $winE)
 # zip (CompressedFolder) / 7z, rar, tar… (ArchiveFolder) verbs: older versions pointed them here
 $archiveKeys = @("$classes\CompressedFolder\shell\open", "$classes\ArchiveFolder\shell\open")
@@ -34,6 +36,11 @@ if ($Uninstall) {
     # default file manager: only our own overrides (folders must keep opening after uninstall)
     $open = (Get-ItemProperty "$classes\Folder\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
     if ($open -like "*rustyfiles*") { $fmKeys | ForEach-Object { Remove-Item $_ -Recurse -Force -ErrorAction SilentlyContinue } }
+    foreach ($k in @($recycleBin, $thisPc)) {
+        if ((Get-ItemProperty "$k\command" -ErrorAction SilentlyContinue).'(default)' -like "*rustyfiles*") {
+            Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
     foreach ($k in $archiveKeys) {
         if ((Get-ItemProperty "$k\command" -ErrorAction SilentlyContinue).'(default)' -like "*rustyfiles*") {
             Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue
@@ -135,6 +142,8 @@ if ($Default) {
     Set-Verb "$classes\Folder\shell\open\command" "`"$app`" `"%1`""
     Set-Verb "$classes\Folder\shell\explore\command" "`"$app`" `"%1`""
     Set-Verb "$winE\shell\opennewwindow\command" "`"$app`""
+    Set-Verb "$recycleBin\command" "`"$app`" `"shell:RecycleBinFolder`""
+    Set-Verb "$thisPc\command" "`"$app`" `"shell:MyComputerFolder`""
     # Windows' own archive handlers stay Explorer's (pointing them here merged "File Explorer"
     # and rustyfiles into one "Open with" entry); archives: Settings → Default apps → rustyfiles
     foreach ($k in $archiveKeys) {
@@ -142,7 +151,7 @@ if ($Default) {
             Remove-Item $k -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
-    Write-Host "Folders and Win+E now open in rustyfiles. To undo: Settings > Advanced, or install.ps1 -Uninstall."
+    Write-Host "Folders and Win+E and the Recycle Bin and This PC now open in rustyfiles. To undo use Settings > Advanced."
 }
 # DirectLook was stopped for the copy: start it again (Space on the desktop and in Explorer
 # needs it running; otherwise it only comes back at the next sign-in or rustyfiles launch)

@@ -97,7 +97,7 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
                 .h_full()
                 .when(enabled, |d| d.cursor_pointer())
                 .on_click(move |_, window, cx| {
-                    let _ = w.update(cx, |v, cx| v.set_layout_size(i as u8, cx));
+                    let _ = w.update(cx, |v, cx| v.set_layout_size(stop_value(i), cx));
                     window.refresh();
                 }),
         );
@@ -137,11 +137,28 @@ fn render(v: &Entity<FolderView>, owner: AnyWindowHandle, dual: Rc<Cell<bool>>, 
         .mt_1()
         .h(px(MAX_ICON_SIZE))
         .text_color(if enabled { p.text_secondary } else { p.text_tertiary })
-        .children(size_stop_specs(stops_count).into_iter().map(|(center_x, icon_size)| {
+        .children(size_stop_specs(stops_count).into_iter().enumerate().map(|(i, (center_x, icon_size))| {
+            // The icons are what the eye aims at, so a click on one selects its stop too (they used to
+            // do nothing: the leftmost, the smallest size, read as unselectable), and the stop the
+            // knob sits on is drawn in the accent so it reads as selected, stop 0 included.
+            let w = weak.clone();
             div()
+                .id(("lt-size-icon", i))
                 .absolute()
                 .left(px(center_x - icon_size / 2.))
                 .top(px((MAX_ICON_SIZE - icon_size) / 2.))
+                .text_color(if stop_selected(i, cur, enabled) {
+                    p.accent
+                } else if enabled {
+                    p.text_secondary
+                } else {
+                    p.text_tertiary
+                })
+                .when(enabled, |d| d.cursor_pointer())
+                .on_click(move |_, window, cx| {
+                    let _ = w.update(cx, |v, cx| v.set_layout_size(stop_value(i), cx));
+                    window.refresh();
+                })
                 .child(
                     Icon::new(if mode == ViewMode::Details { L::Rows3 } else { L::Image })
                         .size(px(icon_size)),
@@ -267,10 +284,21 @@ fn size_stop_specs(stops: usize) -> Vec<(f32, f32)> {
         .collect()
 }
 
+/// The size a click on stop `i` selects. Stop 0 is a real size (the smallest), not "no size".
+fn stop_value(i: usize) -> u8 {
+    i.min(u8::MAX as usize) as u8
+}
+
+/// Whether stop `i` is the one the slider sits on, so its icon is drawn selected (a layout
+/// without sizes, `enabled` off, shows no selected stop).
+fn stop_selected(i: usize, cur: usize, enabled: bool) -> bool {
+    enabled && i == cur
+}
+
 #[cfg(test)]
 mod tests {
     // Explicit imports: `use super::*` pulls in `gpui`'s own `test` macro and shadows `#[test]`.
-    use super::{KNOB_R, MAX_ICON_SIZE, MIN_ICON_SIZE, knob_left, size_stop_specs};
+    use super::{KNOB_R, MAX_ICON_SIZE, MIN_ICON_SIZE, knob_left, size_stop_specs, stop_selected, stop_value};
 
     #[test]
     fn stop_icons_match_stop_count_and_align_with_knob_centers() {
@@ -292,6 +320,25 @@ mod tests {
                     assert!(center_x > specs[i - 1].0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn smallest_stop_is_reachable_and_shown_selected() {
+        for stops in [5usize, 8usize] {
+            // stop 0 selects (and applies) the smallest size of either layout that has sizes
+            assert_eq!(stop_value(0), 0, "stop 0 of {stops} must select a size");
+            assert_eq!(crate::folder_view::ROW_SIZES[stop_value(0) as usize], 22., "Details row height at stop 0");
+            assert_eq!(crate::folder_view::GRID_SIZES[stop_value(0) as usize].0, 76., "Grid tile width at stop 0");
+            // ...and draws as selected when the slider sits on it, and only then
+            assert!(stop_selected(0, 0, true), "stop 0 of {stops} must show as selected at size 0");
+            assert!(!stop_selected(1, 0, true));
+            assert!(!stop_selected(0, 1, true));
+            assert!(!stop_selected(0, 0, false), "a layout without sizes shows no selected stop");
+            // the leftmost icon sits under the knob's stop-0 position, at the smallest icon size
+            let specs = size_stop_specs(stops);
+            assert!((specs[0].0 - (knob_left(0.) + KNOB_R)).abs() < 1e-4);
+            assert!((specs[0].1 - MIN_ICON_SIZE).abs() < 1e-4);
         }
     }
 

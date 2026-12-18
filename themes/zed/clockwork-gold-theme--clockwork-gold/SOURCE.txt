@@ -1,0 +1,5 @@
+Repository: https://github.com/ClockworkNet/clockwork-gold
+File: zed/themes/clockwork-gold.json
+Commit: 051054c3561561bda6573583e3a1a715440cb844
+Zed extension: clockwork-gold-theme
+Licence: MIT (Copyright (c) 2026 Clockwork)

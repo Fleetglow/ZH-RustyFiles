@@ -1,0 +1,5 @@
+Repository: https://github.com/spences10/zed-neon
+File: themes/neon-cyberwave.json
+Commit: 227d7502a3c8141d76f80d18ee3ce6c599f3ae0d
+Zed extension: neon-theme
+Licence: MIT (Copyright (c) 2026 spences10)

@@ -1,0 +1,5 @@
+Repository: https://github.com/ek2kk/catppuccin-black-zed
+File: themes/catppuccin-black.json
+Commit: 53f669c780ef49d7010fe996b2b62a1af05a5dc6
+Zed extension: catppuccin-black-theme
+Licence: MIT (Copyright (c) 2026 ek)

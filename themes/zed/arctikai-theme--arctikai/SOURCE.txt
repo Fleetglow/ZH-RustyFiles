@@ -1,0 +1,5 @@
+Repository: https://github.com/hexqnt/arctikai-zed
+File: themes/arctikai.json
+Commit: 20ed10623f202897060efe87a25cbd3f2754e148
+Zed extension: arctikai-theme
+Licence: MIT (Copyright (c) 2026 hexqnt)

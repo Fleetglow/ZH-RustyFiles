@@ -1,0 +1,5 @@
+Repository: https://github.com/borngraced/monosami
+File: themes/monosami.json
+Commit: d4bc25950dfeeaeafa8d36b016c431767f7f63a4
+Zed extension: monosami
+Licence: MIT (Copyright (c) 2024-2026 Samuel Onoja, Fabian Bergström)

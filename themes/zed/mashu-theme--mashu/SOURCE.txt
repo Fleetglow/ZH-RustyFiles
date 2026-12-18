@@ -1,0 +1,5 @@
+Repository: https://github.com/exdarku/mashu-zed
+File: themes/mashu.json
+Commit: 1dd2fb038727d471ef689432f93957d782c226b0
+Zed extension: mashu-theme
+Licence: MIT (Copyright (c) 2026 Laurence L)

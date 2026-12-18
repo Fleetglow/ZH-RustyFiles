@@ -35,9 +35,14 @@ impl MaskSender for FakeMask {
 #[derive(Default)]
 pub struct FakeProbe {
     down: Mutex<HashSet<u32>>,
+    out_of_reach: std::sync::atomic::AtomicBool,
 }
 
 impl FakeProbe {
+    pub fn set_out_of_reach(&self, v: bool) {
+        self.out_of_reach.store(v, Ordering::Relaxed);
+    }
+
     pub fn set(&self, vk: u32, down: bool) {
         let mut d = self.down.lock();
         if down {
@@ -51,6 +56,10 @@ impl FakeProbe {
 impl KeyProbe for FakeProbe {
     fn down(&self, vk: u32) -> bool {
         self.down.lock().contains(&vk)
+    }
+
+    fn front_out_of_reach(&self) -> bool {
+        self.out_of_reach.load(Ordering::Relaxed)
     }
 }
 

@@ -1,0 +1,5 @@
+Repository: https://github.com/aliaksei-loi/zed-loi-paper-theme
+File: themes/loi-paper.json
+Commit: 6302adfaf466d3fd17befdb6985ad9ef26be6e04
+Zed extension: loi-paper-theme
+Licence: MIT (Copyright (c) 2026 Aliaksei Loi)

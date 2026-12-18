@@ -1,0 +1,5 @@
+Repository: https://github.com/filipeveronezi/vespertine
+File: themes/vespertine.json
+Commit: f49d1892b78a65d6a3e32b8b742066c697e24288
+Zed extension: vespertine-theme
+Licence: MIT (Copyright (c) 2026 Filipe Veronezi)

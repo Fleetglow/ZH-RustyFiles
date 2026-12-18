@@ -84,7 +84,8 @@ fn allowed(path: &Path) -> bool {
 
 /// Opens the file, decodes its first picture and makes the thumbnail on the GPU.
 fn make(converters: &mut HashMap<usize, Converter>, path: &Path, size: u32) -> Option<Bgra> {
-    let mut dec = rustdecoder::VideoDecoder::open(path).ok()?;
+    // (only the start of a Matroska file is indexed: its whole table of a long film took over 5 s, issue 2116)
+    let mut dec = rustdecoder::mkv::with_head_only(|| rustdecoder::VideoDecoder::open(path)).ok()?;
     let frame = dec.next_frame().ok()??;
     let info = dec.info().clone();
     let params = Params { colour: Colorimetry::from_vui(&info.vui, info.width, info.height), rotation: info.rotation, flip: false };

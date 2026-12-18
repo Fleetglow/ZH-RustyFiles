@@ -81,6 +81,11 @@ pub fn op_failure_text(err: &anyhow::Error) -> String {
     if let Some(s) = err.downcast_ref::<rf_win::fileops::HeldSkipped>() {
         return held_skipped_text(s);
     }
+    // issue 3283: a folder asked into itself, refused before anything was made
+    if let Some(n) = err.downcast_ref::<rf_win::fileops::IntoOwnFolder>() {
+        let name = n.folder.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| n.folder.display().to_string());
+        return crate::t!("{name} kendi içine ya da kendi alt klasörüne kopyalanamaz ya da taşınamaz. Hiçbir şey değiştirilmedi.").replace("{name}", &name);
+    }
     if let Some(s) = err.downcast_ref::<EngineStalled>() {
         return crate::t!("Windows'un dosya motoru {n} saniyede başlamadı; Explorer kapanmış ya da takılmış olabilir. İşlem yine de bitebilir: Windows'un kendi penceresine bakın.").replace("{n}", &s.waited.as_secs().to_string());
     }

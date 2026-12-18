@@ -1,0 +1,5 @@
+Repository: https://github.com/perragnar/zed-theme-siri
+File: themes/siri.json
+Commit: 641ec37b46d0e4a0f32aa2d94c73bd534172d844
+Zed extension: siri
+Licence: MIT (Copyright (c) 2025 Siri theme)

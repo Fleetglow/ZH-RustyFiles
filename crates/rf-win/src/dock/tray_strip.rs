@@ -113,8 +113,17 @@ pub fn strip_limit(work_width: f32) -> f32 {
     MAX_STRIP_W.min(work_width * 0.25).max(CHEVRON_W)
 }
 
-/// How many cells fit a block at most `limit` logical px wide (the chevron takes its cell first).
+/// The limit that caps nothing: every icon of the strip stands in it (the "Show all tray icons" switch, `TrayState::all_icons`). The
+/// strip then grows to the left as far as its icons need and the island's width follows. The chevron goes with it when nothing waits in
+/// the overflow panel (see `layout`).
+pub const UNCAPPED: f32 = f32::INFINITY;
+
+/// How many cells fit a block at most `limit` logical px wide (the chevron takes its cell first). An [`UNCAPPED`] limit holds every
+/// cell there is.
 pub fn capacity(limit: f32) -> usize {
+    if limit.is_infinite() {
+        return usize::MAX;
+    }
     ((limit - CHEVRON_W) / cell_w()).floor().max(0.0) as usize * rows()
 }
 
@@ -125,10 +134,9 @@ pub struct Layout {
     pub visible: Vec<usize>,
     /// Present icons in the overflow panel: the ones the user hid and the ones that did not fit, in the user's order.
     pub overflow: Vec<usize>,
-    /// There is a chevron whenever there is any icon at all. It is where the icons the user has not placed wait (the usual case now:
-    /// every new icon starts there), and when the user has put every icon on the strip it stays, as the place to drop an icon to hide
-    /// it again; the empty panel then says so. (A chevron only while the panel holds something would leave an icon on the strip with no
-    /// way back.)
+    /// There is a chevron while the overflow panel holds something: an icon that did not fit the strip's room, or one the user hid. With
+    /// every icon on the strip and none hidden there is no chevron: nothing waits behind it. (An icon on the strip is hidden by dropping
+    /// it on the chevron, so the panel always has a place to open when it holds anything.)
     pub chevron: bool,
 }
 
@@ -138,14 +146,17 @@ impl Layout {
         cols_for(self.visible.len(), rows()) as f32 * cell_w() + if self.chevron { CHEVRON_W } else { 0.0 }
     }
 
-    /// What the strip adds to the right island's width: the block and the separator after it. Nothing without icons.
+    /// What the strip adds to the right island's width: the block and the separator after it. Nothing without a strip (no icons and no
+    /// chevron).
     pub fn extra_width(&self) -> f32 {
-        if self.chevron { self.block_width() + 2.0 * SEP_GAP + SEP_W } else { 0.0 }
+        if self.chevron || !self.visible.is_empty() { self.block_width() + 2.0 * SEP_GAP + SEP_W } else { 0.0 }
     }
 }
 
 /// The strip for the present icons `all` (indexes, in the user's order), of which `hidden[i]` were hidden by the user, in a block at most
-/// `limit` logical px wide. The icons that do not fit are the LAST of the strip.
+/// `limit` logical px wide. The icons that do not fit are the LAST of the strip. The chevron stands when the overflow panel holds
+/// something: an icon that did not fit, or one the user hid. With every icon on the strip and none hidden (an [`UNCAPPED`] limit shows
+/// them all) there is no chevron: nothing waits behind it.
 pub fn layout(all: &[usize], hidden: &[bool], limit: f32) -> Layout {
     if all.is_empty() {
         return Layout::default();
@@ -154,7 +165,8 @@ pub fn layout(all: &[usize], hidden: &[bool], limit: f32) -> Layout {
     let cap = capacity(limit);
     let visible: Vec<usize> = all.iter().copied().filter(|&i| !is_hidden(i)).take(cap).collect();
     let overflow: Vec<usize> = all.iter().copied().filter(|&i| is_hidden(i) || !visible.contains(&i)).collect();
-    Layout { visible, overflow, chevron: true }
+    let chevron = !overflow.is_empty();
+    Layout { visible, overflow, chevron }
 }
 
 // ---------------------------------------------------------------- where things are on the screen
@@ -182,6 +194,10 @@ pub enum DropTarget {
     Strip(usize),
     /// On the chevron: into the overflow.
     Chevron,
+    /// Elsewhere on the right island's glass (the separator, the status symbols, the clock). Windows 11 takes an icon from its overflow
+    /// anywhere on the tray area, and the strip is often only a cell or two wide: an icon from the panel let go here goes to the strip's
+    /// end. An icon of the strip let go here stays where it was.
+    Island,
     /// On the open overflow panel: into the overflow.
     Overflow,
     /// Nowhere: the icon stays where it was.
@@ -231,6 +247,9 @@ pub fn drop_target(g: &Geometry, cursor: (i32, i32)) -> DropTarget {
     if g.chevron && x >= end && x < end + px(CHEVRON_W, g.scale) {
         return DropTarget::Chevron;
     }
+    if x >= g.glass.left && x < g.glass.right {
+        return DropTarget::Island;
+    }
     DropTarget::Nowhere
 }
 
@@ -264,12 +283,13 @@ pub fn drop_move(visible: &[usize], icon: usize, in_overflow: bool, target: Drop
         // An icon dragged OUT of the panel and let go on the chevron is meant for the strip: it becomes the strip's last cell. Since
         // new icons start in the panel the strip is often empty, and an empty strip is only its padding wide: without this there was
         // no place to drop the first icon (icons could not be brought from the panel to the bar).
-        DropTarget::Chevron if in_overflow => {
+        // (the rest of the island likewise: see `DropTarget::Island`)
+        DropTarget::Chevron | DropTarget::Island if in_overflow => {
             let at = visible.len();
             Some((Dest::Strip, if cap > 0 { at.min(cap - 1) } else { at }))
         }
         DropTarget::Chevron | DropTarget::Overflow => Some((Dest::Hidden, usize::MAX)),
-        DropTarget::Nowhere => None,
+        DropTarget::Island | DropTarget::Nowhere => None,
     }
 }
 
@@ -618,8 +638,14 @@ pub enum ClickKind {
     Middle,
     /// Enter or Space on the icon.
     KeySelect,
-    /// The context-menu key or Shift+F10 on the icon.
+    /// The context menu key or Shift+F10 on the icon.
     KeyContext,
+    /// The pointer entered the icon.
+    HoverIn,
+    /// The pointer moved inside the icon.
+    HoverMove,
+    /// The pointer left the icon.
+    HoverOut,
 }
 
 /// The click a press of `button` is, given the toolkit's `click_count` for it (1 for the first press, 2 for the second of a double click,
@@ -882,13 +908,13 @@ mod tests {
     }
 
     #[test]
-    fn a_few_icons_all_fit_and_the_chevron_is_there() {
+    fn a_few_icons_all_fit_and_nothing_waits_behind_a_chevron() {
         let l = layout(&ids(3), &[false; 3], 240.0);
         assert_eq!(l.visible, vec![0, 1, 2]);
         assert!(l.overflow.is_empty());
-        assert!(l.chevron);
-        assert_eq!(l.block_width(), 3.0 * 24.0 + 24.0);
-        assert_eq!(l.extra_width(), 96.0 + 8.0 + 1.0 + 8.0);
+        assert!(!l.chevron, "the panel holds nothing: there is no chevron");
+        assert_eq!(l.block_width(), 3.0 * 24.0);
+        assert_eq!(l.extra_width(), 72.0 + 8.0 + 1.0 + 8.0);
     }
 
     #[test]
@@ -943,6 +969,29 @@ mod tests {
         assert_eq!(strip_limit(40.0), CHEVRON_W, "never below the chevron");
     }
 
+    #[test]
+    fn the_uncapped_limit_holds_every_icon_and_nothing_goes_to_the_overflow() {
+        // the cap of a 2560 px screen is 240 px: nine cells, and a tenth overflows
+        assert_eq!(capacity(MAX_STRIP_W), 9);
+        assert_eq!(layout(&ids(12), &[false; 12], MAX_STRIP_W).overflow, vec![9, 10, 11]);
+        // uncapped: all twelve stand, and with none hidden there is no chevron: nothing waits behind it
+        let l = layout(&ids(12), &[false; 12], UNCAPPED);
+        assert_eq!(l.visible, ids(12));
+        assert!(l.overflow.is_empty());
+        assert!(!l.chevron);
+        assert_eq!(l.block_width(), 12.0 * CELL);
+        assert_eq!(l.extra_width(), 12.0 * CELL + 2.0 * SEP_GAP + SEP_W);
+        // a hidden icon is still in the panel, and the chevron comes back for it
+        let mut hidden = vec![false; 12];
+        hidden[3] = true;
+        let l = layout(&ids(12), &hidden, UNCAPPED);
+        assert_eq!(l.visible, (0..12).filter(|&i| i != 3).collect::<Vec<_>>());
+        assert_eq!(l.overflow, vec![3]);
+        assert!(l.chevron);
+        // an empty strip is still nothing
+        assert_eq!(layout(&[], &[], UNCAPPED), Layout::default());
+    }
+
     // ---- where things are
 
     fn glass() -> Rect {
@@ -981,13 +1030,15 @@ mod tests {
     }
 
     #[test]
-    fn the_chevron_takes_a_drop_and_the_rest_of_the_island_does_not() {
+    fn the_chevron_and_the_rest_of_the_island_take_a_drop() {
         let g = geometry(4, None);
         let end = 2156 + 96;
         assert_eq!(drop_target(&g, (end, 1350)), DropTarget::Chevron);
         assert_eq!(drop_target(&g, (end + 23, 1350)), DropTarget::Chevron);
-        assert_eq!(drop_target(&g, (end + 24, 1350)), DropTarget::Nowhere, "the separator and the symbols");
-        assert_eq!(drop_target(&g, (end + 200, 1350)), DropTarget::Nowhere);
+        assert_eq!(drop_target(&g, (end + 24, 1350)), DropTarget::Island, "the separator and the symbols");
+        assert_eq!(drop_target(&g, (end + 200, 1350)), DropTarget::Island);
+        assert_eq!(drop_target(&g, (g.glass.right - 1, 1350)), DropTarget::Island, "the clock");
+        assert_eq!(drop_target(&g, (g.glass.right, 1350)), DropTarget::Nowhere, "right of the island");
         // above or below the island
         assert_eq!(drop_target(&g, (2160, 1300)), DropTarget::Nowhere);
         assert_eq!(drop_target(&g, (2160, 1382)), DropTarget::Nowhere);
@@ -996,9 +1047,9 @@ mod tests {
     }
 
     #[test]
-    fn with_no_chevron_there_is_no_chevron_drop() {
+    fn with_no_chevron_the_place_after_the_strip_is_the_island() {
         let g = Geometry { chevron: false, ..geometry(2, None) };
-        assert_eq!(drop_target(&g, (2156 + 48, 1350)), DropTarget::Nowhere);
+        assert_eq!(drop_target(&g, (2156 + 48, 1350)), DropTarget::Island);
     }
 
     #[test]
@@ -1043,6 +1094,11 @@ mod tests {
         assert_eq!(drop_move(&[5, 7, 9], 2, true, DropTarget::Chevron, 9), Some((Dest::Strip, 3)));
         assert_eq!(drop_move(&[], 4, true, DropTarget::Chevron, 6), Some((Dest::Strip, 0)));
         assert_eq!(drop_move(&[1, 2, 3], 4, true, DropTarget::Chevron, 3), Some((Dest::Strip, 2)), "a full strip: the last place");
+        // the rest of the island: an icon from the panel goes to the strip's end, one of the strip stays
+        assert_eq!(drop_move(&[5, 7, 9], 2, true, DropTarget::Island, 9), Some((Dest::Strip, 3)));
+        assert_eq!(drop_move(&[], 4, true, DropTarget::Island, 6), Some((Dest::Strip, 0)));
+        assert_eq!(drop_move(&[1, 2, 3], 4, true, DropTarget::Island, 3), Some((Dest::Strip, 2)));
+        assert_eq!(drop_move(&[5, 7, 9], 7, false, DropTarget::Island, 9), None);
     }
 
     #[test]

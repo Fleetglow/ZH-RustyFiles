@@ -1,0 +1,5 @@
+Repository: https://github.com/t-lander/phasmid-zed
+File: themes/phasmid.json
+Commit: f921a2cbe8597b06258b24c300d04acb7f5c504d
+Zed extension: phasmid-theme
+Licence: MIT (Copyright (c) 2026 Thijs Lander)

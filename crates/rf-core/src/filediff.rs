@@ -228,6 +228,59 @@ pub fn changed_span(a: &str, b: &str) -> (Range<usize>, Range<usize>) {
     (start..a.len() - end, start..b.len() - end)
 }
 
+/// A side of the compare: the left text or the right one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// One block of changes copied to the other side, as the compare view's arrows do: `block` is an
+/// index into [`LineDiff::hunks`] and `from` is the side it is taken from. `d` must be the diff of
+/// the two texts ([`diff_lines`]). The other text comes back with that block replaced, keeping its
+/// own line ending and its last line break (a text with mixed endings is joined with the first one
+/// it has; an empty text follows the copied lines). `None` when there is no such block.
+pub fn copy_block(left: &str, right: &str, d: &LineDiff, block: usize, from: Side) -> Option<String> {
+    let start = *d.hunks.get(block)?;
+    // the block runs up to the next unchanged row (the next hunk starts after those)
+    let end = d.rows[start..].iter().position(|row| row.kind == RowKind::Same).map_or(d.rows.len(), |i| start + i);
+    // the lines of one side in the block are contiguous; with none of them it is an insertion
+    let span = |side: fn(&Row) -> Option<u32>, before: usize| {
+        let lines: Vec<usize> = d.rows[start..end].iter().filter_map(|row| side(row).map(|x| x as usize)).collect();
+        match (lines.first(), lines.last()) {
+            (Some(a), Some(b)) => *a..*b + 1,
+            _ => before..before,
+        }
+    };
+    let before = |side: fn(&Row) -> Option<u32>| d.rows[..start].iter().filter(|row| side(row).is_some()).count();
+    let (left_span, right_span) = (span(|row| row.left, before(|row| row.left)), span(|row| row.right, before(|row| row.right)));
+    let (target_text, source_text, target_span, source_span) = match from {
+        Side::Left => (right, left, right_span, left_span),
+        Side::Right => (left, right, left_span, right_span),
+    };
+    let target = split_lines(target_text);
+    let source = split_lines(source_text);
+    let mut lines: Vec<&str> = Vec::with_capacity(target.len() + source_span.len());
+    lines.extend_from_slice(&target[..target_span.start]);
+    lines.extend_from_slice(&source[source_span]);
+    lines.extend_from_slice(&target[target_span.end..]);
+    let ending = line_ending(target_text);
+    let mut out = lines.join(ending);
+    let last_break = if target_text.is_empty() { source_text.ends_with('\n') } else { target_text.ends_with('\n') };
+    if last_break && !lines.is_empty() {
+        out.push_str(ending);
+    }
+    Some(out)
+}
+
+/// The line ending a text uses: its first one, `\n` when it has none.
+fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
+}
+
 const CHUNK: usize = 64 * 1024;
 
 fn cancelled_error() -> io::Error {
@@ -507,5 +560,56 @@ mod tests {
     fn a_cancelled_scan_says_so() {
         let e = first_difference(&mut Cursor::new(b"a"), &mut Cursor::new(b"b"), &|| true).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+    }
+
+    fn copy(l: &str, r: &str, block: usize, from: Side) -> Option<String> {
+        copy_block(l, r, &diff(&split_lines(l), &split_lines(r)), block, from)
+    }
+
+    const L: &str = "one\ntwo\nthree\nfour\n";
+    const R: &str = "one\n2\nthree\n4\n";
+
+    #[test]
+    fn a_block_copied_from_one_side_replaces_it_on_the_other() {
+        assert_eq!(copy(L, R, 0, Side::Left).unwrap(), "one\ntwo\nthree\n4\n", "only the first block changes");
+        assert_eq!(copy(L, R, 1, Side::Left).unwrap(), "one\n2\nthree\nfour\n");
+        assert_eq!(copy(L, R, 0, Side::Right).unwrap(), "one\n2\nthree\nfour\n");
+        assert_eq!(copy(L, R, 1, Side::Right).unwrap(), "one\ntwo\nthree\n4\n");
+    }
+
+    #[test]
+    fn a_line_on_one_side_only_is_added_or_taken_away() {
+        let (left, right) = ("a\nb\n", "a\nx\ny\nb\n");
+        assert_eq!(copy(left, right, 0, Side::Right).unwrap(), "a\nx\ny\nb\n");
+        assert_eq!(copy(left, right, 0, Side::Left).unwrap(), "a\nb\n");
+        // and the same block read the other way round: lines only on the left
+        assert_eq!(copy(right, left, 0, Side::Left).unwrap(), "a\nx\ny\nb\n");
+        assert_eq!(copy(right, left, 0, Side::Right).unwrap(), "a\nb\n");
+    }
+
+    #[test]
+    fn the_changed_texts_own_line_ending_and_last_break_are_kept() {
+        let (left, right) = ("a\nb\n", "a\r\nB\r\n");
+        assert_eq!(copy(left, right, 0, Side::Left).unwrap(), "a\r\nb\r\n", "the right file's CRLF stays");
+        assert_eq!(copy(left, right, 0, Side::Right).unwrap(), "a\nB\n");
+        let (left, right) = ("a\nb", "a\nB");
+        assert_eq!(copy(left, right, 0, Side::Left).unwrap(), "a\nb", "no last break in the target, none in the answer");
+        // an empty target has no ending of its own: it follows the copied lines
+        assert_eq!(copy("x\n", "", 0, Side::Left).unwrap(), "x\n");
+    }
+
+    #[test]
+    fn a_block_that_is_not_there_gives_nothing() {
+        assert_eq!(copy("a\n", "a\n", 0, Side::Left), None, "the same texts have no block");
+        assert_eq!(copy(L, R, 2, Side::Left), None);
+    }
+
+    #[test]
+    fn copying_every_block_turns_one_text_into_the_other() {
+        let mut text = R.to_string();
+        for block in (0..2).rev() {
+            text = copy(L, &text, block, Side::Left).unwrap();
+        }
+        assert_eq!(text, L);
     }
 }

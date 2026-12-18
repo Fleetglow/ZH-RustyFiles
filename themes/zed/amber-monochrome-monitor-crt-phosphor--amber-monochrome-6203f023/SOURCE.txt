@@ -1,0 +1,5 @@
+Repository: https://github.com/Takk8IS/amber-monochrome-monitor-crt-phosphor-theme-for-zed
+File: themes/amber-monochrome-monitor-crt-phosphor.json
+Commit: 4a3fd20e9846da50071af13b4fc341a4f07d657b
+Zed extension: amber-monochrome-monitor-crt-phosphor
+Licence: MIT (Copyright (c) 2024 Takk™ Innovate Studio)

@@ -83,7 +83,7 @@ impl DupesView {
                         v.state = State::Idle;
                         v.note = Some(t!("Arama durduruldu.").to_string());
                     } else {
-                        v.ticks = out.groups.iter().map(|g| keep_newest(&g.files)).collect();
+                        v.ticks = out.groups.iter().map(|g| spare_system(&g.files, keep_newest(&g.files))).collect();
                         v.state = State::Done { folder, out };
                         v.rebuild_rows();
                     }
@@ -138,7 +138,11 @@ impl DupesView {
 
     fn keep_all(&mut self, newest: bool, cx: &mut Context<Self>) {
         if let State::Done { out, .. } = &self.state {
-            self.ticks = out.groups.iter().map(|g| if newest { keep_newest(&g.files) } else { keep_oldest(&g.files) }).collect();
+            self.ticks = out
+                .groups
+                .iter()
+                .map(|g| spare_system(&g.files, if newest { keep_newest(&g.files) } else { keep_oldest(&g.files) }))
+                .collect();
             self.note = None;
             cx.notify();
         }
@@ -149,7 +153,7 @@ impl DupesView {
         if let State::Done { out, .. } = &self.state {
             for (g, t) in out.groups.iter().zip(self.ticks.iter_mut()) {
                 if let Some(k) = keep_in(&g.files, folder) {
-                    *t = k;
+                    *t = spare_system(&g.files, k);
                 }
             }
             self.note = None;
@@ -306,6 +310,20 @@ pub(crate) fn keep_oldest(files: &[Dup]) -> Vec<bool> {
 pub(crate) fn keep_in(files: &[Dup], folder: &Path) -> Option<Vec<bool>> {
     let inside: Vec<bool> = files.iter().map(|d| d.path.parent() == Some(folder)).collect();
     inside.iter().any(|&i| i).then(|| inside.iter().map(|&i| !i).collect())
+}
+
+/// The ticks with every protected copy left unticked ([`Dup::protected`]: under Windows, Program Files or ProgramData, in the bin,
+/// or marked System): Windows and programs keep the same file in several places on purpose (System32 and WinSxS, driver store and
+/// the vendor's update cache, each program its own runtime), and a search of C: ticked them for the Recycle Bin (Discord,
+/// 2026-12-14: "i see a lot of system32 files selected"; #3251). A group whose copies are all protected has no tick at all, so it
+/// is listed and nothing in it goes unless the person ticks it (the last copy still cannot be ticked). Pure.
+pub(crate) fn spare_system(files: &[Dup], mut ticks: Vec<bool>) -> Vec<bool> {
+    for (d, t) in files.iter().zip(ticks.iter_mut()) {
+        if d.protected {
+            *t = false;
+        }
+    }
+    ticks
 }
 
 /// Whether file `i` may be ticked: never the last unticked copy of a group (one copy always stays).
@@ -533,12 +551,29 @@ impl DupesView {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: gpui's `test` macro would take the place of `#[test]`)
-    use super::{keep_in, keep_newest, keep_oldest, may_tick};
+    use super::{keep_in, keep_newest, keep_oldest, may_tick, spare_system};
     use rf_win::duplicates::Dup;
     use std::path::Path;
 
     fn dup(path: &str, modified: u64) -> Dup {
-        Dup { path: path.into(), modified, links: Vec::new() }
+        Dup { path: path.into(), modified, links: Vec::new(), protected: false }
+    }
+
+    fn guarded(path: &str, modified: u64) -> Dup {
+        Dup { protected: true, ..dup(path, modified) }
+    }
+
+    #[test]
+    fn protected_copies_are_never_ticked_by_themselves() {
+        let g = vec![guarded(r"C:\Windows\System32\a.dll", 1), guarded(r"C:\Windows\WinSxS\x\a.dll", 3), dup(r"C:\Users\me\a.dll", 2)];
+        assert_eq!(spare_system(&g, keep_newest(&g)), vec![false, false, true]);
+        // every copy protected: nothing ticked, the group is only listed (#3251)
+        let all = vec![guarded(r"C:\Windows\a", 1), guarded(r"C:\ProgramData\a", 2)];
+        assert_eq!(spare_system(&all, keep_newest(&all)), vec![false, false]);
+        assert_eq!(spare_system(&all, keep_oldest(&all)), vec![false, false]);
+        // a protected copy kept as the newest one leaves the plain copy ticked
+        let mixed = vec![dup(r"C:\Users\me\a", 1), guarded(r"C:\Program Files\App\a", 2)];
+        assert_eq!(spare_system(&mixed, keep_newest(&mixed)), vec![true, false]);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Repository: https://github.com/caiolandgraf/modern-vesper-zed
+File: themes/modern-vesper.json
+Commit: 42136354a3755f6e4ee32bd019e1231fe68ccc32
+Zed extension: modern-vesper
+Licence: MIT (Copyright (c) 2025 Caio Landgraf)

@@ -1,0 +1,5 @@
+Repository: https://github.com/Foreglow/zed
+File: themes/foreglow.json
+Commit: 3f61750674a906255e2da8dffcc6d42f2b66a801
+Zed extension: foreglow-theme
+Licence: MIT (Copyright (c) 2025 Foreglow)

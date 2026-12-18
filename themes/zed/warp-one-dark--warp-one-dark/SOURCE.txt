@@ -1,0 +1,5 @@
+Repository: https://github.com/distributed-intelligence/warp-one-dark
+File: themes/warp-one-dark.json
+Commit: 565da69c10fba6961fe2c8f76373b37814670507
+Zed extension: warp-one-dark
+Licence: MIT (Copyright (c) 2024 Muhammad Haidar)

@@ -1,0 +1,5 @@
+Repository: https://github.com/Jean-Tinland/zed-theme-day-shift
+File: themes/day-shift.json
+Commit: 358cdd08fd25665c2f2272118cc89c66da488bc3
+Zed extension: day-shift
+Licence: MIT (Copyright (c) 2025 Jean Tinland)

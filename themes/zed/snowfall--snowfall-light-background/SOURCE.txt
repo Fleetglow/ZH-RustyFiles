@@ -1,0 +1,5 @@
+Repository: https://github.com/freethinkel/snowfall-zed
+File: themes/theme.json
+Commit: e80957dd6dfa3b6106090fa4e8e26cc54c46eed9
+Zed extension: snowfall
+Licence: MIT (Copyright (c) 2025 freethinkel)

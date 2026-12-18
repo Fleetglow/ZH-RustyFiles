@@ -1,0 +1,5 @@
+Repository: https://github.com/menduz/sitruuna-zed
+File: themes/sitruuna.json
+Commit: 23786ccabc7f0602d4b7fc68827e803a28707fea
+Zed extension: sitruuna
+Licence: MIT (Copyright (c) 2019 menduz, Eeme)

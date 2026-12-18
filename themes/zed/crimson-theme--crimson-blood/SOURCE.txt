@@ -1,0 +1,5 @@
+Repository: https://github.com/kaem-e/zed-crimson-theme
+File: themes/crimson.json
+Commit: a60dd331ad5fae7a44ef54c10d075d171dd797da
+Zed extension: crimson-theme
+Licence: MIT (Copyright (c) 2021 Catppuccin)

@@ -1,0 +1,5 @@
+Repository: https://github.com/ddoemonn/ghost-in-the-shell-theme
+File: themes/ghost-in-the-shell.json
+Commit: 24886d77c0edc1b5de17e42b9514b95e4d384ab8
+Zed extension: ghost-in-the-shell-theme
+Licence: MIT (Copyright (c) 2025 ozzy)

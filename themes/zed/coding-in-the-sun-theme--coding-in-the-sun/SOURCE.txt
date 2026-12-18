@@ -1,0 +1,5 @@
+Repository: https://github.com/tgrecojs/coding-in-the-sun
+File: themes/coding-in-the-sun.json
+Commit: 467ebe5d2f0a4dce85a102fde61d976a1265ac55
+Zed extension: coding-in-the-sun-theme
+Licence: MIT (Copyright (c) 2020 Michael Fasani)

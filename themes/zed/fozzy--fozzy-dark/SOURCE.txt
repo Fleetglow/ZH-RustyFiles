@@ -1,0 +1,5 @@
+Repository: https://github.com/juxta-tad/fozzy-zed
+File: themes/fozzy.json
+Commit: d99b5bebb42ecc6bec6a3ab828ae1c38b64fbffe
+Zed extension: fozzy
+Licence: MIT (Copyright (c) 2025 Matthew Goodman)

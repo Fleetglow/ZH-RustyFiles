@@ -1,0 +1,5 @@
+Repository: https://github.com/zezic/rich-vesper-zed
+File: themes/rich-vesper-dark.json
+Commit: 3016c095470c117b88ecd10cc29b7187b284c270
+Zed extension: rich-vesper
+Licence: MIT (Copyright (c) 2024 Igor Bedesqui)

@@ -1,0 +1,5 @@
+Repository: https://github.com/zaitsev-av/umbra
+File: themes/umbra.json
+Commit: 2fd47ab35362274f245fde36315ddd93a7543e09
+Zed extension: umbra-theme
+Licence: MIT (Copyright (c) 2026 zaitsev-av)

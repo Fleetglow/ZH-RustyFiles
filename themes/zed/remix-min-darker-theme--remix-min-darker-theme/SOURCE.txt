@@ -1,0 +1,5 @@
+Repository: https://github.com/FernaandoJr/remix-min-darker-zed
+File: themes/remix-min-darker-theme.json
+Commit: 743de751e3c2c565103e3822bdc0951fda7e460d
+Zed extension: remix-min-darker-theme
+Licence: MIT (Copyright (c) 2026 FernaandoJr)

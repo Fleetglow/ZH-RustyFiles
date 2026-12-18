@@ -1,0 +1,5 @@
+Repository: https://github.com/bdsqqq/vesper-zed
+File: themes/vesper-dark.json
+Commit: 4ae700c4a2a279c722bdd6c63409a701b4a3236e
+Zed extension: vesper
+Licence: MIT (Copyright (c) 2024 Igor Bedesqui)

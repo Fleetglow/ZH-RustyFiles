@@ -10,6 +10,9 @@ use gpui_kit::RenderImage;
 /// The wordmark's SVG: ink `#f2f0ec` for "rusty", ember for "files" and the logo's own colours.
 pub const WORDMARK: &str = include_str!("../assets/rustyfiles-wordmark.svg");
 
+/// The small app mark SVG (used where a compact rustyfiles badge is needed, e.g. HyperSearch: issue 2295).
+pub const SMALL_LOGO: &str = include_str!("../assets/rustyfiles-small.svg");
+
 /// The ink the wordmark is made with (for a dark background).
 pub const WORDMARK_INK: &str = "#f2f0ec";
 
@@ -41,10 +44,8 @@ pub fn wordmark_nested(x: f32, y: f32, height: f32, ink: &str) -> String {
     body.replace(WORDMARK_INK, ink)
 }
 
-/// The wordmark drawn `height_px` pixels tall (device pixels), "rusty" in `ink`, ready for GPUI: BGRA, straight alpha.
-pub fn wordmark_image(height_px: u32, ink: &str) -> Option<Arc<RenderImage>> {
+fn render_svg_image(svg: &str, height_px: u32) -> Option<Arc<RenderImage>> {
     use resvg::{tiny_skia, usvg};
-    let svg = WORDMARK.replace(WORDMARK_INK, ink);
     let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default()).ok()?;
     let size = tree.size();
     let scale = height_px.max(1) as f32 / size.height();
@@ -66,6 +67,17 @@ pub fn wordmark_image(height_px: u32, ink: &str) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
+/// The wordmark drawn `height_px` pixels tall (device pixels), "rusty" in `ink`, ready for GPUI: BGRA, straight alpha.
+pub fn wordmark_image(height_px: u32, ink: &str) -> Option<Arc<RenderImage>> {
+    let svg = WORDMARK.replace(WORDMARK_INK, ink);
+    render_svg_image(&svg, height_px)
+}
+
+/// The small rustyfiles mark drawn `height_px` pixels tall (device pixels), ready for GPUI.
+pub fn small_logo_image(height_px: u32) -> Option<Arc<RenderImage>> {
+    render_svg_image(SMALL_LOGO, height_px)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -78,6 +90,8 @@ mod tests {
         let img = super::wordmark_image(40, "#000000").expect("drawn");
         let size = img.size(0);
         assert_eq!(size.height.0, 40);
+        let small = super::small_logo_image(40).expect("small logo drawn");
+        assert_eq!(small.size(0).height.0, 40);
     }
 
     #[test]

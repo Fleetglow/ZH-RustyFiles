@@ -1,0 +1,5 @@
+Repository: https://github.com/foxoman/nebula-pulse-zed-theme
+File: themes/nebula-void.json
+Commit: b42581b2f51da53b04207575daa03baa2749c4a1
+Zed extension: nebula-pulse
+Licence: MIT (Copyright (c) 2024 Foxoman)

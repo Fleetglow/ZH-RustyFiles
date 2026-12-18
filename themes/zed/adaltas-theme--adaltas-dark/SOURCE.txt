@@ -1,0 +1,5 @@
+Repository: https://github.com/adaltas/zed-adaltas-theme
+File: themes/adaltas-theme.json
+Commit: 4f5256f2d096e916b3ec2018f1a712e8b707dfe5
+Zed extension: adaltas-theme
+Licence: MIT (Copyright (c) 2021 Adaltas)

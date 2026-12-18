@@ -1,0 +1,5 @@
+Repository: https://github.com/tahayvr/sunset-drive-zed
+File: themes/sunset-drive.json
+Commit: 11ecab64c870e9eca1090bb0a9e226a50f858267
+Zed extension: sunset-drive
+Licence: MIT (Copyright (c) 2025 tahayvr)

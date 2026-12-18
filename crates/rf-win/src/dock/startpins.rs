@@ -289,25 +289,153 @@ pub fn save(path: &Path, file: &PinFile) -> std::io::Result<()> {
 /// or whose id is that program under a known folder (`{GUID}\path`, as "All apps" names a program that has no AppUserModelID of
 /// its own). `None`: the app is not in "All apps" (a program started from a folder of its own), so it cannot be pinned in Start.
 /// Asks the shell for the known folders' places (quick): any thread.
+/// Other targets are read in the background: reopen the menu when a first lookup has not answered yet.
 pub fn app_for_dock(dock: &super::model::DockApp, apps: &[App]) -> Option<usize> {
-    dock_app_in(&dock.key, dock.launch.as_ref(), apps, known_folder_id).or_else(|| {
+    // (the name match is the weakest: it is wanted only for an app that carries its own identity — a pin of the dock's own
+    // list, or a launch — never for a bare running process, whose name may be only its window's title)
+    let (_, exe) = super::model::jump_identity(dock);
+    let name = if dock.pinned || dock.launch.is_some() || exe.is_some() { dock.name.as_str() } else { "" };
+    dock_app_in(&dock.key, name, dock.launch.as_ref(), apps, known_folder_id, cached_program).or_else(|| {
         // (a shortcut's app: the program its icon comes from)
-        let (_, exe) = super::model::jump_identity(dock);
-        dock_app_in(&exe?.to_string_lossy(), None, apps, known_folder_id)
+        dock_app_in(&exe?.to_string_lossy(), name, None, apps, known_folder_id, cached_program)
     })
 }
 
-fn dock_app_in(key: &str, launch: Option<&super::model::Launch>, apps: &[App], expand: impl Fn(&str) -> Option<String>) -> Option<usize> {
+/// The "All apps" entry of a program file found by its name, by position in `apps`: the same ladder as [`app_for_dock`]
+/// (its id, its program under a known folder, then a cached target for a matching path tail or — for a program only,
+/// when `by_name` — display name). A tail or name only narrows the lookup: the full program path must agree.
+/// `None`: no installed app is confirmed as that program yet,
+/// so there is nothing to pin in Start (a Start tile is an app: it launches one program, it does not open a document).
+pub fn app_for_path(path: &Path, by_name: bool, apps: &[App]) -> Option<usize> {
+    let p = path.to_string_lossy().into_owned();
+    let launch = super::model::Launch::Exe { path: path.to_path_buf(), args: String::new() };
+    let name = if by_name {
+        path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    dock_app_in(&p, &name, Some(&launch), apps, known_folder_id, cached_program)
+}
+
+fn dock_app_in(key: &str, name: &str, launch: Option<&super::model::Launch>, apps: &[App], expand: impl Fn(&str) -> Option<String>, program: impl Fn(&App) -> Option<String>) -> Option<usize> {
     use super::model::Launch;
     let mut names: Vec<String> = vec![key.to_string()];
+    let mut exes: Vec<String> = Vec::new();
     match launch {
         Some(Launch::Packaged(aumid)) => names.push(aumid.clone()),
-        Some(Launch::Exe { path, .. }) => names.push(path.to_string_lossy().into_owned()),
+        Some(Launch::Exe { path, .. }) => {
+            let p = path.to_string_lossy().into_owned();
+            names.push(p.clone());
+            exes.push(p);
+        }
         Some(Launch::Link(_)) | None => {}
     }
+    if key.contains('\\') || key.contains('/') {
+        exes.push(key.to_string());
+    }
     names.retain(|n| !n.is_empty());
-    let named = |id: &str| names.iter().any(|n| same_id(id, n));
-    apps.iter().position(|a| named(&a.id)).or_else(|| apps.iter().position(|a| expand(&a.id).is_some_and(|p| named(&p))))
+    let named = |id: &str| names.iter().any(|n| same_id(id, n) || (Path::new(id).is_absolute() && Path::new(n).is_absolute() && same_program(id, n)));
+    if let Some(i) = apps.iter().position(|a| named(&a.id)) {
+        return Some(i);
+    }
+    if let Some(i) = apps.iter().position(|a| expand(&a.id).is_some_and(|p| named(&p))) {
+        return Some(i);
+    }
+    exes.retain(|p| Path::new(p).is_absolute());
+    if exes.is_empty() {
+        return None;
+    }
+    // PR #1983: vendors can share both the program's tail and its display name. Only a confirmed full target can pin it.
+    let wanted = fold(name);
+    let mut found = None;
+    for (i, app) in apps.iter().enumerate() {
+        let tail_matches = exes.iter().any(|exe| {
+            let tail = last_two_parts(exe);
+            !tail.is_empty() && app.id.to_lowercase().replace('/', "\\").ends_with(&tail)
+        });
+        if !tail_matches && (wanted.is_empty() || fold(&app.name) != wanted) {
+            continue;
+        }
+        // A different explicit program path already rules this entry out; do not replace it with weaker shell metadata.
+        if (Path::new(&app.id).is_absolute() && !app.id.to_ascii_lowercase().ends_with(".lnk")) || expand(&app.id).is_some() {
+            continue;
+        }
+        if program(app).is_some_and(|p| exes.iter().any(|exe| same_program(exe, &p))) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(i);
+        }
+    }
+    found
+}
+
+/// PR #1983: the shell returns ordinary targets and cannot read a shortcut through its extended path spelling.
+fn program_path(path: &str) -> String {
+    let path = path.replace('/', "\\");
+    if path.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(r"\\?\UNC\")) {
+        return format!(r"\\{}", &path[8..]);
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\")
+        && Path::new(rest).is_absolute()
+    {
+        return rest.to_string();
+    }
+    path
+}
+
+fn same_program(a: &str, b: &str) -> bool {
+    crate::apps_direct::same_target(Path::new(&program_path(a)), Path::new(&program_path(b)))
+}
+
+enum ProgramState {
+    Pending,
+    Found(String),
+    Missing,
+}
+
+type Programs = std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, ProgramState)>>>;
+
+fn cached_program(app: &App) -> Option<String> {
+    static PROGRAMS: std::sync::OnceLock<Programs> = std::sync::OnceLock::new();
+    program_in(app, PROGRAMS.get_or_init(Default::default), super::startapps::location)
+}
+
+/// PR #1983: menus call this on the UI thread, so even the first shell lookup must run elsewhere. A missing target proves nothing.
+fn program_in(app: &App, programs: &Programs, read: impl FnOnce(&App) -> Option<std::path::PathBuf> + Send + 'static) -> Option<String> {
+    use std::time::{Duration, Instant};
+    let app = App { name: app.name.clone(), id: program_path(&app.id) };
+    let key = app.id.to_lowercase();
+    let at = Instant::now();
+    {
+        let mut memo = programs.lock().ok()?;
+        if let Some((at, state)) = memo.get(&key) {
+            match state {
+                ProgramState::Pending => return None,
+                ProgramState::Found(path) if at.elapsed() < Duration::from_secs(300) => return Some(path.clone()),
+                // PR #1983: a busy shell can time out; retry soon, but never queue another job while one is pending.
+                ProgramState::Missing if at.elapsed() < Duration::from_secs(2) => return None,
+                _ => {}
+            }
+        }
+        if memo.len() >= 256 && !memo.contains_key(&key) {
+            // PR #1983: make room for new apps without evicting pending jobs and losing their deduplication.
+            let oldest = memo.iter().filter(|(_, (_, state))| !matches!(state, ProgramState::Pending))
+                .min_by_key(|(_, (at, _))| *at).map(|(key, _)| key.clone())?;
+            memo.remove(&oldest);
+        }
+        memo.insert(key.clone(), (at, ProgramState::Pending));
+    }
+    let programs = programs.clone();
+    std::thread::spawn(move || {
+        let path = read(&app).map(|p| p.to_string_lossy().into_owned());
+        if let Ok(mut memo) = programs.lock()
+            && let Some(entry) = memo.get_mut(&key).filter(|e| e.0 == at && matches!(e.1, ProgramState::Pending))
+        {
+            *entry = (Instant::now(), path.map_or(ProgramState::Missing, ProgramState::Found));
+        }
+    });
+    None
 }
 
 /// `{GUID}\rest` of an "All apps" id as a path: the known folder's place joined with the rest. `None` for any other id.
@@ -551,15 +679,389 @@ mod tests {
     }
 
     #[test]
+    fn same_stem_apps_in_different_vendor_folders_keep_their_exact_identity_in_either_order() {
+        let a = app("Tool", r"C:\VendorA\Tool\tool.exe");
+        let b = app("Tool", r"C:\VendorB\Tool\tool.exe");
+        for apps in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+            for wanted in [&a, &b] {
+                let launch = Launch::Exe { path: PathBuf::from(&wanted.id), args: String::new() };
+                let found = dock_app_in(&wanted.id, "Tool", Some(&launch), &apps, |_| None, |_| None).unwrap();
+                assert_eq!(apps[found].id, wanted.id);
+            }
+        }
+    }
+
+    #[test]
+    fn same_stem_apps_do_not_match_another_vendor_or_an_unknown_install_in_either_order() {
+        let a = app("Tool", r"C:\VendorA\Tool\tool.exe");
+        let b = app("Tool", r"C:\VendorB\Tool\tool.exe");
+        for apps in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()], vec![b]] {
+            let path = if apps.len() == 1 { &a.id } else { r"D:\VendorC\Tool\tool.exe" };
+            let launch = Launch::Exe { path: PathBuf::from(path), args: String::new() };
+            assert_eq!(dock_app_in(path, "Tool", Some(&launch), &apps, |_| None, |_| None), None, "a shared tail and name do not confirm the vendor");
+        }
+    }
+
+    #[test]
+    fn identical_display_names_and_bare_ids_do_not_confirm_a_program_in_either_order() {
+        let a = app("Tool", "VendorA.Tool");
+        let b = app("Tool", "VendorB.Tool");
+        let launch = Launch::Exe { path: PathBuf::from(r"C:\VendorA\Tool\tool.exe"), args: String::new() };
+        for apps in [vec![a.clone(), b.clone()], vec![b, a.clone()], vec![a]] {
+            assert_eq!(dock_app_in("unknown", "Tool", Some(&launch), &apps, |_| None, |_| None), None);
+            assert_eq!(dock_app_in("unknown", "Tool", None, &apps, |_| None, |_| None), None, "a unique name still has no path evidence");
+        }
+    }
+
+    #[test]
+    fn known_folder_expansion_compares_the_full_vendor_path_before_any_shared_tail() {
+        let a = app("Tool", r"{PF}\VendorA\Tool\tool.exe");
+        let b = app("Tool", r"{PF}\VendorB\Tool\tool.exe");
+        let expand = |id: &str| id.strip_prefix(r"{PF}\").map(|r| format!(r"C:\Program Files\{r}"));
+        for apps in [vec![a.clone(), b.clone()], vec![b.clone(), a.clone()]] {
+            for wanted in [&a, &b] {
+                let path = expand(&wanted.id).unwrap();
+                let launch = Launch::Exe { path: PathBuf::from(&path), args: String::new() };
+                let found = dock_app_in(&path, "Tool", Some(&launch), &apps, expand, |_| None).unwrap();
+                assert_eq!(apps[found].id, wanted.id);
+            }
+            assert_eq!(dock_app_in(r"D:\VendorC\Tool\tool.exe", "Tool", None, &apps, expand, |_| None), None);
+            assert_eq!(dock_app_in(r"C:\Program Files\VendorA\Tool\tool.exe", "Tool", None, &apps, |_| None, |_| None), None, "an unexpanded folder does not confirm a path");
+        }
+    }
+
+    #[test]
+    fn exact_ids_and_launch_identities_take_precedence_over_same_named_apps() {
+        let apps = [app("Tool", "VendorB.Tool!App"), app("Tool", "VendorA.Tool!App")];
+        assert_eq!(dock_app_in("vendora.tool!app", "Tool", None, &apps, |_| None, |_| None), Some(1));
+        let launch = Launch::Packaged("VENDORA.TOOL!APP".into());
+        assert_eq!(dock_app_in("unknown", "Tool", Some(&launch), &apps, |_| None, |_| None), Some(1));
+        let apps = [app("Tool", r"C:\VendorB\Tool\tool.exe"), app("Tool", r"C:\VendorA\Tool\tool.exe")];
+        let launch = Launch::Exe { path: PathBuf::from(r"C:\VendorA\Tool\tool.exe"), args: String::new() };
+        assert_eq!(dock_app_in("unknown", "Tool", Some(&launch), &apps, |_| None, |_| None), Some(1));
+    }
+
+    #[test]
     fn a_dock_app_is_found_in_all_apps_by_its_id_or_its_program_under_a_known_folder() {
         let apps = [app("Paint", "Microsoft.Paint_8wekyb3d8bbwe!App"), app("Notepad++", r"{PF}\Notepad++\notepad++.exe"), app("Chrome", "Chrome")];
         let expand = |id: &str| id.strip_prefix(r"{PF}\").map(|r| format!(r"C:\Program Files\{r}"));
         let exe = Launch::Exe { path: PathBuf::from(r"C:\Program Files\Notepad++\notepad++.exe"), args: String::new() };
-        assert_eq!(dock_app_in("microsoft.paint_8wekyb3d8bbwe!app", None, &apps, expand), Some(0), "the AppUserModelID, in any case");
-        assert_eq!(dock_app_in(r"c:\program files\notepad++\notepad++.exe", Some(&exe), &apps, expand), Some(1), "the program under a known folder");
-        assert_eq!(dock_app_in("chrome", Some(&Launch::Link(PathBuf::from(r"C:\x\Chrome.lnk"))), &apps, expand), Some(2));
+        assert_eq!(dock_app_in("microsoft.paint_8wekyb3d8bbwe!app", "", None, &apps, expand, |_| None), Some(0), "the AppUserModelID, in any case");
+        assert_eq!(dock_app_in(r"c:\program files\notepad++\notepad++.exe", "", Some(&exe), &apps, expand, |_| None), Some(1), "the program under a known folder");
+        assert_eq!(dock_app_in("chrome", "", Some(&Launch::Link(PathBuf::from(r"C:\x\Chrome.lnk"))), &apps, expand, |_| None), Some(2));
         let portable = Launch::Exe { path: PathBuf::from(r"D:\tools\x.exe"), args: String::new() };
-        assert_eq!(dock_app_in(r"d:\tools\x.exe", Some(&portable), &apps, expand), None, "a program not in All apps");
+        assert_eq!(dock_app_in(r"d:\tools\x.exe", "", Some(&portable), &apps, expand, |_| None), None, "a program not in All apps");
+        assert_eq!(dock_app_in(r"d:\tools\x.exe", "Chrome", Some(&portable), &apps, expand, |_| None), None, "a dock pin's name cannot confirm another program");
+        assert_eq!(dock_app_in(r"d:\tools\x.exe", "GitHub - Chrome - some window title", Some(&portable), &apps, expand, |_| None), None, "a window title is not a name to match by");
+    }
+
+    #[test]
+    fn a_per_user_install_is_found_by_its_name_only_when_its_target_confirms_the_full_path() {
+        let apps = [
+            app("Brave", "Brave"),
+            app("NVIDIA Broadcast", "NVIDIA Broadcast "),
+            app("Notepad++", r"C:\Vendor\Notepad++\notepad++.exe"),
+        ];
+        let brave = Launch::Exe { path: PathBuf::from(r"C:\Users\x\AppData\Local\Programs\Brave\brave.exe"), args: String::new() };
+        let nvidia = Launch::Exe {
+            path: PathBuf::from(r"C:\Program Files\NVIDIA Corporation\NVIDIA Broadcast\NVIDIA Broadcast.exe"),
+            args: String::new(),
+        };
+        let program = |app: &App| match app.id.as_str() {
+            "Brave" => Some(r"C:\Users\x\AppData\Local\Programs\Brave\brave.exe".to_string()),
+            "NVIDIA Broadcast " => Some(r"C:\Program Files\NVIDIA Corporation\NVIDIA Broadcast\NVIDIA Broadcast.exe".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            dock_app_in(r"c:\users\x\appdata\local\programs\brave\brave.exe", "Brave", Some(&brave), &apps, |_| None, program),
+            Some(0),
+            "a bare per-user id is reached through its confirmed target"
+        );
+        assert_eq!(
+            dock_app_in(r"c:\users\x\appdata\local\programs\brave\brave.exe", "Brave", Some(&brave), &apps, |_| None, |_| None),
+            None,
+            "an unavailable or pending target is not guessed"
+        );
+        assert_eq!(
+            dock_app_in(r"c:\program files\nvidia corporation\nvidia broadcast\nvidia broadcast.exe", "NVIDIA Broadcast", Some(&nvidia), &apps, |_| None, program),
+            Some(1),
+            "the target confirms an opaque id even when it carries a trailing space"
+        );
+        let np = Launch::Exe { path: PathBuf::from(r"D:\tools\Notepad++\notepad++.exe"), args: String::new() };
+        assert_eq!(
+            dock_app_in(r"d:\tools\notepad++\notepad++.exe", "NP++", Some(&np), &apps, |_| None, program),
+            None,
+            "a matching tail under another folder is a different installation"
+        );
+    }
+
+    #[test]
+    fn cached_targets_disambiguate_same_named_per_user_apps_in_either_order() {
+        let a = app("Tool", "VendorA.Tool");
+        let b = app("Tool", "VendorB.Tool");
+        let target_a = r"C:\VendorA\Tool\tool.exe";
+        let target_b = r"C:\VendorB\Tool\tool.exe";
+        for apps in [vec![a.clone(), b.clone()], vec![b, a.clone()]] {
+            let program = |app: &App| Some(if app.id == a.id { target_a } else { target_b }.to_string());
+            let found = dock_app_in(target_a, "Tool", None, &apps, |_| None, program).unwrap();
+            assert_eq!(apps[found].id, a.id);
+            assert_eq!(dock_app_in(target_a, "Tool", None, &apps, |_| None, |_| Some(target_b.into())), None, "the wrong vendor's cached path is rejected");
+            assert_eq!(dock_app_in(target_a, "Tool", None, &apps, |_| None, |_| Some(target_a.into())), None, "two confirmed entries for the same program remain ambiguous");
+        }
+    }
+
+    #[test]
+    fn full_paths_and_cached_targets_accept_case_and_slash_variants() {
+        let path = r"c:/vendora/tool/TOOL.exe";
+        let apps = [app("Tool", r"C:\VendorA\Tool\tool.exe")];
+        assert_eq!(dock_app_in(path, "Tool", None, &apps, |_| None, |_| panic!("an exact path needs no metadata")), Some(0));
+        let apps = [app("Tool", "VendorA.Tool")];
+        assert_eq!(dock_app_in(path, "Tool", None, &apps, |_| None, |_| Some(r"C:\VendorA\Tool\tool.exe".into())), Some(0));
+        let apps = [app("Tool", r"{PF}\VendorA\Tool\tool.exe")];
+        let expand = |id: &str| id.strip_prefix(r"{PF}\").map(|r| format!(r"C:\Program Files\{r}"));
+        assert_eq!(dock_app_in("c:/program files/vendora/tool/TOOL.exe", "Tool", None, &apps, expand, |_| panic!("an expanded path needs no metadata")), Some(0));
+    }
+
+    #[test]
+    fn a_different_explicit_path_is_not_overruled_by_cached_metadata() {
+        let apps = [app("Tool", r"C:\VendorB\Tool\tool.exe"), app("Tool", r"{PF}\VendorB\Tool\tool.exe")];
+        let expand = |id: &str| id.strip_prefix(r"{PF}\").map(|r| format!(r"C:\Program Files\{r}"));
+        assert_eq!(dock_app_in(r"C:\VendorA\Tool\tool.exe", "Tool", None, &apps, expand, |_| panic!("a different explicit folder already rules this app out")), None);
+    }
+
+    #[test]
+    fn extended_program_paths_compare_with_shell_targets_without_losing_the_vendor() {
+        let a = r"C:\VendorA\Tool\tool.exe";
+        let extended = r"\\?\C:\VendorA\Tool\tool.exe";
+        assert!(same_program(a, extended));
+        assert!(same_program(r"\\server\share\VendorA\Tool\tool.exe", r"\\?\UNC\server\share\VendorA\Tool\tool.exe"));
+        assert!(!same_program(a, r"\\?\C:\VendorB\Tool\tool.exe"));
+        assert!(!same_program("", ""));
+        assert_eq!(program_path(r"\\?\C:\VendorA\Tool.lnk"), r"C:\VendorA\Tool.lnk");
+        let apps = [app("Tool", a)];
+        assert_eq!(dock_app_in(extended, "Tool", None, &apps, |_| None, |_| panic!("the complete path already matches")), Some(0));
+        let apps = [app("Tool", "VendorA.Tool")];
+        assert_eq!(dock_app_in(extended, "Tool", None, &apps, |_| None, |_| Some(a.into())), Some(0));
+        assert_eq!(dock_app_in(a, "Tool", None, &apps, |_| None, |_| Some(extended.into())), Some(0));
+    }
+
+    #[test]
+    fn the_program_cache_never_waits_for_the_shell_or_queues_the_same_lookup_twice() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let app = app("Tool", "VendorA.Tool");
+        let (started, running) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let owner = std::thread::current().id();
+        assert_eq!(program_in(&app, &programs, move |_| {
+            assert_ne!(std::thread::current().id(), owner);
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Some(PathBuf::from(r"C:\VendorA\Tool\tool.exe"))
+        }), None);
+        running.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(program_in(&app, &programs, |_| panic!("the lookup is already pending")), None);
+        release.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if program_in(&app, &programs, |_| panic!("the target is already cached")).is_some() {
+                break;
+            }
+            assert!(Instant::now() < until, "the background target should arrive");
+            std::thread::yield_now();
+        }
+        assert_eq!(program_in(&app, &programs, |_| panic!("the target is already cached")), Some(r"C:\VendorA\Tool\tool.exe".into()));
+    }
+
+    #[test]
+    fn expired_targets_are_not_used_while_the_background_refresh_runs() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let app = app("Tool", "VendorA.Tool");
+        programs.lock().unwrap().insert(app.id.to_lowercase(), (Instant::now() - Duration::from_secs(301), ProgramState::Found(r"C:\Old\Tool\tool.exe".into())));
+        let (release, wait) = mpsc::channel();
+        assert_eq!(program_in(&app, &programs, move |_| {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Some(PathBuf::from(r"C:\New\Tool\tool.exe"))
+        }), None, "a stale cached path is never used for pinning");
+        assert_eq!(program_in(&app, &programs, |_| panic!("the refresh is already pending")), None);
+        release.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(path) = program_in(&app, &programs, |_| panic!("the refreshed target is already cached")) {
+                assert_eq!(path, r"C:\New\Tool\tool.exe");
+                break;
+            }
+            assert!(Instant::now() < until, "the refreshed target should arrive");
+            std::thread::yield_now();
+        }
+    }
+
+    fn wait_for_program_result(programs: &Programs, app: &App) -> Option<String> {
+        use std::time::{Duration, Instant};
+        let key = program_path(&app.id).to_lowercase();
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            match &programs.lock().unwrap().get(&key).unwrap().1 {
+                ProgramState::Found(path) => return Some(path.clone()),
+                ProgramState::Missing => return None,
+                ProgramState::Pending => {}
+            }
+            assert!(Instant::now() < until, "the background lookup should complete");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn a_completed_missing_target_retries_after_a_short_backoff() {
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let app = app("Tool", "VendorA.Tool");
+        let key = app.id.to_lowercase();
+        assert_eq!(program_in(&app, &programs, |_| None), None);
+        assert_eq!(wait_for_program_result(&programs, &app), None);
+        let completed = programs.lock().unwrap()[&key].0;
+        for _ in 0..32 {
+            assert_eq!(program_in(&app, &programs, |_| panic!("a fresh miss must back off")), None);
+        }
+        {
+            let mut memo = programs.lock().unwrap();
+            let entry = memo.get_mut(&key).unwrap();
+            assert_eq!(entry.0, completed, "the backoff must not start more jobs");
+            assert!(matches!(entry.1, ProgramState::Missing));
+            entry.0 = Instant::now() - Duration::from_secs(3);
+        }
+        let target = r"C:\VendorA\Tool\tool.exe";
+        assert_eq!(program_in(&app, &programs, move |_| Some(PathBuf::from(target))), None);
+        assert_eq!(wait_for_program_result(&programs, &app), Some(target.into()));
+        assert_eq!(program_in(&app, &programs, |_| panic!("a successful retry stays cached")), Some(target.into()));
+    }
+
+    #[test]
+    fn even_an_old_pending_target_keeps_its_job_and_does_not_retry() {
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let app = app("Tool", "VendorA.Tool");
+        let key = app.id.to_lowercase();
+        let owner = Instant::now() - Duration::from_secs(301);
+        programs.lock().unwrap().insert(key.clone(), (owner, ProgramState::Pending));
+        for _ in 0..32 {
+            assert_eq!(program_in(&app, &programs, |_| panic!("the old job is still pending")), None);
+        }
+        let memo = programs.lock().unwrap();
+        assert_eq!(memo.len(), 1);
+        assert_eq!(memo[&key].0, owner, "pending work cannot expire and be queued again");
+        assert!(matches!(memo[&key].1, ProgramState::Pending));
+    }
+
+    #[test]
+    fn equivalent_program_spellings_share_pending_and_completed_targets() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        for variants in [
+            [r"C:\VendorA\Tool.lnk", r"c:/vendora/TOOL.lnk", r"\\?\C:\VendorA\Tool.lnk"],
+            [r"\\server\share\Tool.lnk", r"//SERVER/share/TOOL.lnk", r"\\?\uNc\server\share\Tool.lnk"],
+        ] {
+            let programs = Programs::default();
+            let first = app("Tool", variants[2]);
+            let (started, running) = mpsc::channel();
+            let (release, wait) = mpsc::channel();
+            assert_eq!(program_in(&first, &programs, move |app| {
+                started.send(app.id.clone()).unwrap();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                Some(PathBuf::from(r"C:\VendorA\Tool\tool.exe"))
+            }), None);
+            assert_eq!(running.recv_timeout(Duration::from_secs(5)).unwrap(), variants[0], "the key and shell input use the same normalized path");
+            let key = program_path(&first.id).to_lowercase();
+            let owner = programs.lock().unwrap()[&key].0;
+            for id in variants {
+                assert_eq!(program_in(&app("Tool", id), &programs, |_| panic!("an equivalent lookup is pending")), None);
+            }
+            {
+                let memo = programs.lock().unwrap();
+                assert_eq!(memo.len(), 1);
+                assert_eq!(memo[&key].0, owner);
+                assert!(matches!(memo[&key].1, ProgramState::Pending));
+            }
+            release.send(()).unwrap();
+            let target = wait_for_program_result(&programs, &first);
+            assert_eq!(target, Some(r"C:\VendorA\Tool\tool.exe".into()));
+            for id in variants {
+                assert_eq!(program_in(&app("Tool", id), &programs, |_| panic!("an equivalent target is cached")), target);
+            }
+            assert_eq!(programs.lock().unwrap().len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_full_completed_cache_evicts_its_oldest_result_for_a_new_app() {
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let now = Instant::now();
+        for i in 0..256 {
+            let at = if i == 0 { now - Duration::from_secs(1) } else { now };
+            let state = if i % 2 == 0 { ProgramState::Found(r"C:\Tool.exe".into()) } else { ProgramState::Missing };
+            programs.lock().unwrap().insert(format!("app{i}"), (at, state));
+        }
+        let app = app("New Tool", "New.Tool");
+        assert_eq!(program_in(&app, &programs, |_| Some(PathBuf::from(r"C:\New\Tool.exe"))), None);
+        assert_eq!(wait_for_program_result(&programs, &app), Some(r"C:\New\Tool.exe".into()));
+        let memo = programs.lock().unwrap();
+        assert_eq!(memo.len(), 256);
+        assert!(!memo.contains_key("app0"));
+        assert!((1..256).all(|i| memo.contains_key(&format!("app{i}"))));
+    }
+
+    #[test]
+    fn a_full_pending_cache_waits_for_a_completion_before_accepting_a_new_app() {
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let owner = Instant::now() - Duration::from_secs(301);
+        for i in 0..256 {
+            programs.lock().unwrap().insert(format!("app{i}"), (owner, ProgramState::Pending));
+        }
+        let app = app("New Tool", "New.Tool");
+        assert_eq!(program_in(&app, &programs, |_| panic!("all slots still own pending work")), None);
+        {
+            let mut memo = programs.lock().unwrap();
+            assert_eq!(memo.len(), 256);
+            assert!(!memo.contains_key("new.tool"));
+            assert!(memo.values().all(|(at, state)| *at == owner && matches!(state, ProgramState::Pending)));
+            memo.insert("app0".into(), (Instant::now(), ProgramState::Missing));
+        }
+        assert_eq!(program_in(&app, &programs, |_| Some(PathBuf::from(r"C:\New\Tool.exe"))), None);
+        assert_eq!(wait_for_program_result(&programs, &app), Some(r"C:\New\Tool.exe".into()));
+        let memo = programs.lock().unwrap();
+        assert_eq!(memo.len(), 256);
+        assert!(!memo.contains_key("app0"), "even older pending jobs must survive eviction");
+        assert!((1..256).all(|i| matches!(memo[&format!("app{i}")].1, ProgramState::Pending)));
+    }
+
+    #[test]
+    fn a_stale_background_job_cannot_replace_a_newer_entry() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+        let programs = Programs::default();
+        let app = app("Tool", "VendorA.Tool");
+        let (release, wait) = mpsc::channel();
+        assert_eq!(program_in(&app, &programs, move |_| {
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            Some(PathBuf::from(r"C:\Old\Tool.exe"))
+        }), None);
+        let key = app.id.to_lowercase();
+        let owner = programs.lock().unwrap()[&key].0 + Duration::from_secs(1);
+        programs.lock().unwrap().insert(key.clone(), (owner, ProgramState::Pending));
+        release.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while std::sync::Arc::strong_count(&programs) > 1 {
+            assert!(Instant::now() < until, "the stale job should finish");
+            std::thread::yield_now();
+        }
+        let memo = programs.lock().unwrap();
+        assert_eq!(memo[&key].0, owner);
+        assert!(matches!(memo[&key].1, ProgramState::Pending));
     }
 
     /// This PC's taskbar pins against its "All apps": which of them the dock's menu could pin in Start. A look, not a check.

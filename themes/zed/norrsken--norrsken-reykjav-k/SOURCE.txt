@@ -1,0 +1,5 @@
+Repository: https://github.com/webhooked/norrsken-zed
+File: themes/norrsken.json
+Commit: 8e2703c49838882e49447f3a33a3b944d6d56b0a
+Zed extension: norrsken
+Licence: MIT (Copyright (c) 2024 Webhooked)

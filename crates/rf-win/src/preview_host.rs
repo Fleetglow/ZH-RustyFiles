@@ -31,31 +31,264 @@ use crate::wide::wide;
 
 const PREVIEW_HANDLER_IID: &str = "{8895b1c6-b41f-4c1c-a562-0d564250836f}";
 
+/// Outcome of resolving a Windows preview handler for a file type (issue 2280).
+///
+/// Only clearly broken registrations return [`Self::EmptyKey`] or [`Self::Unregistered`]:
+/// a file type with no preview-handler key at all returns [`Self::None`], which is normal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HandlerLookup {
+    /// A valid preview-handler CLSID was resolved and has a registered COM server.
+    Found(GUID),
+    /// No preview handler is registered for this file type (or it was disabled after hanging).
+    None,
+    /// A `shellex\{8895b1c6-b41f-4c1c-a562-0d564250836f}` key exists along the extension's
+    /// association route, but its default value is empty or unset.
+    EmptyKey { ext: String },
+    /// A preview-handler entry exists, but its value is a malformed CLSID string or names a
+    /// CLSID with no `CLSID`, `WOW6432Node\CLSID` or `PackagedCom\ClassIndex` key at all.
+    Unregistered { ext: String, clsid: String },
+}
+
+/// Read-only registry/association view for [`lookup_handler_with`], so unit tests can
+/// exercise every decision branch against a fake registry without reading the real one
+/// (issue 2280).
+trait HandlerReg {
+    /// Whether `subkey` exists under `HKEY_CLASSES_ROOT`.
+    fn hkcr_exists(&self, subkey: &str) -> bool;
+    /// Default (`""`) string value of `subkey` under `HKEY_CLASSES_ROOT`, if present.
+    fn hkcr_default(&self, subkey: &str) -> Option<String>;
+    /// Named string value `name` of `subkey` under `HKEY_CLASSES_ROOT`, if present.
+    fn hkcr_value(&self, subkey: &str, name: &str) -> Option<String>;
+    /// Effective ProgID resolved by Windows shell associations (includes UserChoice).
+    fn user_progid(&self, _dotted_ext: &str) -> Option<String> {
+        None
+    }
+    /// Preview-handler CLSID string returned by `AssocQueryStringW`, if any.
+    fn assoc_handler(&self, _dotted_ext: &str) -> Option<String> {
+        None
+    }
+}
+
+struct WinReg;
+
+impl HandlerReg for WinReg {
+    fn hkcr_exists(&self, subkey: &str) -> bool {
+        use windows::Win32::System::Registry::{HKEY, HKEY_CLASSES_ROOT, KEY_READ, RegCloseKey, RegOpenKeyExW};
+        let w = wide(subkey);
+        let mut h = HKEY::default();
+        let ok = unsafe { RegOpenKeyExW(HKEY_CLASSES_ROOT, PCWSTR(w.as_ptr()), None, KEY_READ, &mut h) }.is_ok();
+        if ok {
+            unsafe {
+                let _ = RegCloseKey(h);
+            }
+        }
+        ok
+    }
+
+    fn hkcr_default(&self, subkey: &str) -> Option<String> {
+        hkcr_reg_string(subkey, None)
+    }
+
+    fn hkcr_value(&self, subkey: &str, name: &str) -> Option<String> {
+        hkcr_reg_string(subkey, Some(name))
+    }
+
+    fn user_progid(&self, dotted_ext: &str) -> Option<String> {
+        use windows::Win32::UI::Shell::{ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID};
+        let ext = wide(dotted_ext);
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        unsafe {
+            AssocQueryStringW(
+                ASSOCF_INIT_IGNOREUNKNOWN,
+                ASSOCSTR_PROGID,
+                PCWSTR(ext.as_ptr()),
+                PCWSTR::null(),
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+            .ok()
+            .ok()?;
+        }
+        let s = crate::wide::from_wide(&buf);
+        (!s.is_empty()).then_some(s)
+    }
+
+    fn assoc_handler(&self, dotted_ext: &str) -> Option<String> {
+        let ext = wide(dotted_ext);
+        let iid = wide(PREVIEW_HANDLER_IID);
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        unsafe {
+            AssocQueryStringW(
+                ASSOCF_INIT_DEFAULTTOSTAR,
+                ASSOCSTR_SHELLEXTENSION,
+                PCWSTR(ext.as_ptr()),
+                PCWSTR(iid.as_ptr()),
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+            )
+            .ok()
+            .ok()?;
+        }
+        Some(crate::wide::from_wide(&buf))
+    }
+}
+
+fn hkcr_reg_string(subkey: &str, name: Option<&str>) -> Option<String> {
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW};
+    let k = wide(subkey);
+    let v = name.map(wide);
+    let val_ptr = v.as_ref().map_or(PCWSTR::null(), |w| PCWSTR(w.as_ptr()));
+    let mut buf = [0u16; 260];
+    let mut len = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            PCWSTR(k.as_ptr()),
+            val_ptr,
+            RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut len),
+        )
+    }
+    .ok()
+    .ok()?;
+    let n = (len as usize / 2).min(buf.len());
+    let s = String::from_utf16_lossy(&buf[..n]);
+    Some(s.trim_end_matches('\0').to_string())
+}
+
+/// Parses a CLSID string with matching `{...}` braces or bare UUID form.
+/// Malformed strings (including half-braced strings) return `None` and are
+/// reported as [`HandlerLookup::Unregistered`] (issue 2280).
+fn parse_clsid(raw: &str) -> Option<GUID> {
+    let s = raw.trim();
+    let inner = match (s.strip_prefix('{'), s.ends_with('}')) {
+        (Some(rest), true) => rest.strip_suffix('}')?,
+        (None, false) => s,
+        _ => return None,
+    };
+    GUID::try_from(inner).ok()
+}
+
+fn format_clsid(g: &GUID) -> String {
+    format!(
+        "{{{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7],
+    )
+}
+
+fn is_clsid_registered(braced_clsid: &str, reg: &impl HandlerReg) -> bool {
+    // Check both native and 32-bit WOW6432Node views: 32-bit preview handlers run
+    // out-of-process via 32-bit prevhost.exe (`CLSCTX_LOCAL_SERVER`).
+    for base in ["CLSID", "WOW6432Node\\CLSID"] {
+        if reg.hkcr_exists(&format!("{base}\\{braced_clsid}\\InprocServer32"))
+            || reg.hkcr_exists(&format!("{base}\\{braced_clsid}\\LocalServer32"))
+        {
+            return true;
+        }
+    }
+    // Only a CLSID with no key at all counts as unregistered (#2280: report only clearly broken
+    // registrations): a bare CLSID key or a packaged (MSIX) COM class may still be served by
+    // routes this check doesn't follow.
+    ["CLSID", "WOW6432Node\\CLSID", "PackagedCom\\ClassIndex"].iter().any(|base| reg.hkcr_exists(&format!("{base}\\{braced_clsid}")))
+}
+
+fn validate_clsid(ext: String, raw: &str, reg: &impl HandlerReg) -> HandlerLookup {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return HandlerLookup::EmptyKey { ext };
+    }
+    let Some(guid) = parse_clsid(trimmed) else {
+        return HandlerLookup::Unregistered { ext, clsid: trimmed.to_string() };
+    };
+    let braced = format_clsid(&guid);
+    if is_clsid_registered(&braced, reg) {
+        HandlerLookup::Found(guid)
+    } else {
+        HandlerLookup::Unregistered { ext, clsid: braced }
+    }
+}
+
+fn lookup_handler_with(ext: &str, reg: &impl HandlerReg) -> HandlerLookup {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if ext.is_empty() {
+        return HandlerLookup::None;
+    }
+    let dotted = format!(".{ext}");
+    if let Some(raw) = reg.assoc_handler(&dotted) {
+        return validate_clsid(ext, &raw, reg);
+    }
+    // Walk the extension's association routes in Windows' precedence order to distinguish
+    // "no preview handler configured" (`None`) from a clearly broken entry (`EmptyKey` /
+    // `Unregistered`) (issue 2280).
+    let mut roots: Vec<String> = Vec::with_capacity(4);
+    let mut push_root = |r: String| {
+        let r = r.trim().to_string();
+        if !r.is_empty() && !roots.iter().any(|x| x.eq_ignore_ascii_case(&r)) {
+            roots.push(r);
+        }
+    };
+    push_root(dotted.clone());
+    if let Some(progid) = reg.user_progid(&dotted).or_else(|| reg.hkcr_default(&dotted)) {
+        push_root(progid);
+    }
+    push_root(format!("SystemFileAssociations\\{dotted}"));
+    if let Some(perceived) = reg.hkcr_value(&dotted, "PerceivedType") {
+        let perceived = perceived.trim();
+        if !perceived.is_empty() {
+            push_root(format!("SystemFileAssociations\\{perceived}"));
+        }
+    }
+    for root in roots {
+        let shellex = format!("{root}\\shellex\\{PREVIEW_HANDLER_IID}");
+        if reg.hkcr_exists(&shellex) {
+            return match reg.hkcr_default(&shellex) {
+                // This walk only tells a broken entry from no handler. Whether a handler is used
+                // stays with AssocQueryString above, as before #2444: a valid CLSID reached only
+                // here (e.g. Windows Media Player's handler on a ProgID that the association
+                // query skips) would replace our own media player for .avi, .wmv, .aac...
+                Some(raw) => match validate_clsid(ext, &raw, reg) {
+                    HandlerLookup::Found(_) => HandlerLookup::None,
+                    broken => broken,
+                },
+                None => HandlerLookup::EmptyKey { ext },
+            };
+        }
+    }
+    HandlerLookup::None
+}
+
+/// Resolves the preview handler for `path`'s type and reports clearly broken registrations
+/// (empty `shellex` key or unregistered/malformed CLSID) (issue 2280).
+pub fn lookup_handler(path: &Path) -> HandlerLookup {
+    if stopped_answering(path) {
+        return HandlerLookup::None;
+    }
+    let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).filter(|e| !e.is_empty()) else {
+        return HandlerLookup::None;
+    };
+    lookup_handler_with(&ext, &WinReg)
+}
+
 /// CLSID of the preview handler registered for `path`'s type, if any.
 pub fn handler_for(path: &Path) -> Option<GUID> {
-    if stopped_answering(path) {
-        return None;
+    match lookup_handler(path) {
+        HandlerLookup::Found(clsid) => Some(clsid),
+        _ => None,
     }
-    let ext = path.extension()?.to_string_lossy().to_string();
-    let ext = wide(format!(".{ext}"));
-    let iid = wide(PREVIEW_HANDLER_IID);
-    let mut buf = [0u16; 64];
-    let mut len = buf.len() as u32;
-    unsafe {
-        AssocQueryStringW(
-            ASSOCF_INIT_DEFAULTTOSTAR,
-            ASSOCSTR_SHELLEXTENSION,
-            PCWSTR(ext.as_ptr()),
-            PCWSTR(iid.as_ptr()),
-            Some(windows::core::PWSTR(buf.as_mut_ptr())),
-            &mut len,
-        )
-        .ok()
-        .ok()?;
-    }
-    let s = crate::wide::from_wide(&buf);
-    let s = s.trim_matches(|c| c == '{' || c == '}');
-    GUID::try_from(s).ok()
 }
 
 struct Host {
@@ -135,11 +368,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             let ready = unsafe { mp.GetMediaItem() }.is_ok();
             let started = ready && {
-                if muted_for_tests() {
-                    unsafe {
-                        let _ = mp.SetMute(true);
-                    }
-                }
+                apply_sound(&mp);
                 // (the place it was left at, once: the position can only be set when the file is open)
                 let from = HOST.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.as_mut()?.player.as_mut()?.start_at.take()));
                 if let Some(secs) = from {
@@ -161,6 +390,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     Some(p.pending_play == 0)
                 })
             });
+            if give_up == Some(true) && !started {
+                // issue 3378: the file never opened in time, so Play was never reached.
+                log::info!("media player: gave up waiting for the media item to open (black preview)");
+            }
             if started || give_up != Some(false) {
                 HOST.with(|h| {
                     if let Ok(mut h) = h.try_borrow_mut() {
@@ -200,6 +433,47 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 /// Automated UI tests set this: a test must never make a sound.
 fn muted_for_tests() -> bool {
     std::env::var_os("RUSTYFILES_MUTE").is_some()
+}
+
+/// The volume (0..1, as f32 bits) and mute the look window asked for: kept here so a file that is still opening gets
+/// them when it starts (a heavy clip played by Windows had no volume control at all, Discord "volume slider" thread).
+static SOUND_VOLUME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+static SOUND_MUTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The volume to give MFPlay for `volume` (0..1) and `muted`; a test run stays silent whatever was asked.
+fn sound_level(volume: f32, muted: bool, tests: bool) -> (f32, bool) {
+    (if volume.is_finite() { volume.clamp(0.0, 1.0) } else { 1.0 }, muted || tests)
+}
+
+fn apply_sound(mp: &windows::Win32::Media::MediaFoundation::IMFPMediaPlayer) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (v, m) = sound_level(f32::from_bits(SOUND_VOLUME.load(Relaxed)), SOUND_MUTE.load(Relaxed), muted_for_tests());
+    unsafe {
+        let _ = mp.SetVolume(v);
+        let _ = mp.SetMute(m);
+    }
+}
+
+/// Sets the volume (0..1) and mute of the video Windows plays, now and for the file that opens next. STA thread.
+pub fn media_set_sound(volume: f32, muted: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    SOUND_VOLUME.store(volume.to_bits(), Relaxed);
+    SOUND_MUTE.store(muted, Relaxed);
+    if let Some(mp) = current_player() {
+        apply_sound(&mp);
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    #[test]
+    fn level_is_clamped_and_tests_stay_silent() {
+        assert_eq!(super::sound_level(0.5, false, false), (0.5, false));
+        assert_eq!(super::sound_level(1.7, false, false), (1.0, false));
+        assert_eq!(super::sound_level(-1.0, true, false), (0.0, true));
+        assert_eq!(super::sound_level(f32::NAN, false, false), (1.0, false));
+        assert_eq!(super::sound_level(0.5, false, true), (0.5, true));
+    }
 }
 
 /// Whether `path` is audio / video our own player tries (Media Foundation decides in the end).
@@ -289,7 +563,7 @@ pub fn media_play(owner: isize, path: &Path, rect: Option<RECT>) {
 /// [`media_play`] that starts a file that is not open yet at `start` seconds instead of at its beginning (the preview pane's "go
 /// on where it was left"). A file that is already open goes on from where it is, whatever `start` says.
 pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Option<f64>) {
-    use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_OPTION_NONE};
+    use windows::Win32::Media::MediaFoundation::{IMFPMediaPlayer, MFP_OPTION_NO_REMOTE_DESKTOP_OPTIMIZATION};
     use windows::Win32::UI::WindowsAndMessaging::SetTimer;
     use windows_core::Interface;
     let Some(hwnd) = ensure_host_window() else { return };
@@ -312,7 +586,12 @@ pub fn media_play_from(owner: isize, path: &Path, rect: Option<RECT>, start: Opt
         let w = wide(path);
         let mut raw: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: the documented MFPCreateMediaPlayer signature; `raw` receives an owned reference
-        let hr = unsafe { create(PCWSTR(w.as_ptr()), windows_core::BOOL(0), MFP_OPTION_NONE, std::ptr::null_mut(), hwnd, &mut raw) };
+        // WHY (issue 3378): MFPlay's remote-desktop optimization redirects video straight to the RDP
+        // client. In an RDP session it only initializes once per process: after the first player is
+        // Shutdown, every player re-created on this host renders black and never starts (the
+        // timeline stays put). Opting out keeps MFPlay rendering into our own window on every play.
+        // The flag is a no-op outside Remote Desktop Services.
+        let hr = unsafe { create(PCWSTR(w.as_ptr()), windows_core::BOOL(0), MFP_OPTION_NO_REMOTE_DESKTOP_OPTIMIZATION, std::ptr::null_mut(), hwnd, &mut raw) };
         if hr.is_err() || raw.is_null() {
             log::info!("media player: can't open {} ({hr:?})", path.display());
             return;
@@ -394,9 +673,7 @@ fn set_playing(want: Option<bool>) -> Option<bool> {
     })?;
     unsafe {
         if play && ready {
-            if muted_for_tests() {
-                let _ = mp.SetMute(true);
-            }
+            apply_sound(&mp);
             let _ = mp.Play();
             let _ = mp.UpdateVideo();
         } else if play {
@@ -897,21 +1174,26 @@ fn load(hwnd: HWND, path: &Path, rect: RECT, colors: &Colors) -> Option<IPreview
         let ph = create_handler(&clsid)?;
         let wpath = wide(path);
         let mut ok = false;
-        if let Ok(init) = ph.cast::<IInitializeWithItem>() {
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wpath.as_ptr()), None) {
-                ok = init.Initialize(&item, STGM_READ.0).is_ok();
+        // The stream goes first (issue 2631: a PDF shown in the pane could not be saved over
+        // by another program until the pane closed). Handed the path the handler opens the file
+        // itself and can hold it against writes. The stream here is opened sharing read and
+        // write. Another program can still save over the file while the preview shows it. A
+        // handler with no stream route or one that refuses the stream keeps the path routes.
+        if let Ok(init) = ph.cast::<IInitializeWithStream>() {
+            if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
+                ok = init.Initialize(&stream, STGM_READ.0).is_ok();
+            }
+        }
+        if !ok {
+            if let Ok(init) = ph.cast::<IInitializeWithItem>() {
+                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(wpath.as_ptr()), None) {
+                    ok = init.Initialize(&item, STGM_READ.0).is_ok();
+                }
             }
         }
         if !ok {
             if let Ok(init) = ph.cast::<IInitializeWithFile>() {
                 ok = init.Initialize(PCWSTR(wpath.as_ptr()), STGM_READ.0).is_ok();
-            }
-        }
-        if !ok {
-            if let Ok(init) = ph.cast::<IInitializeWithStream>() {
-                if let Ok(stream) = SHCreateStreamOnFileEx(PCWSTR(wpath.as_ptr()), (STGM_READ | STGM_SHARE_DENY_NONE).0, 0, false, None) {
-                    ok = init.Initialize(&stream, STGM_READ.0).is_ok();
-                }
             }
         }
         if !ok {
@@ -1275,5 +1557,167 @@ mod watch_tests {
     #[test]
     fn a_window_that_is_gone_is_not_a_hang() {
         assert!(super::answers(windows::Win32::Foundation::HWND(0xdead_0000usize as *mut _)), "no such window: not a hang");
+    }
+}
+
+#[cfg(test)]
+mod lookup_tests {
+    use std::collections::{HashMap, HashSet};
+
+    use windows::core::GUID;
+
+    use super::{HandlerLookup, HandlerReg, PREVIEW_HANDLER_IID, lookup_handler_with};
+
+    const SAMPLE_CLSID: &str = "{3A84F9C2-6164-485C-A7D9-4B27F8AC009E}";
+
+    #[derive(Default)]
+    struct FakeReg {
+        keys: HashSet<String>,
+        defaults: HashMap<String, String>,
+        values: HashMap<(String, String), String>,
+        user_progid: Option<String>,
+        assoc_handler: Option<String>,
+    }
+
+    impl FakeReg {
+        fn add_key(&mut self, subkey: &str) {
+            self.keys.insert(subkey.to_ascii_lowercase());
+        }
+
+        fn set_default(&mut self, subkey: &str, value: &str) {
+            let k = subkey.to_ascii_lowercase();
+            self.keys.insert(k.clone());
+            self.defaults.insert(k, value.to_string());
+        }
+
+        fn set_value(&mut self, subkey: &str, name: &str, value: &str) {
+            let k = subkey.to_ascii_lowercase();
+            self.keys.insert(k.clone());
+            self.values.insert((k, name.to_ascii_lowercase()), value.to_string());
+        }
+    }
+
+    impl HandlerReg for FakeReg {
+        fn hkcr_exists(&self, subkey: &str) -> bool {
+            self.keys.contains(&subkey.to_ascii_lowercase())
+        }
+
+        fn hkcr_default(&self, subkey: &str) -> Option<String> {
+            self.defaults.get(&subkey.to_ascii_lowercase()).cloned()
+        }
+
+        fn hkcr_value(&self, subkey: &str, name: &str) -> Option<String> {
+            self.values.get(&(subkey.to_ascii_lowercase(), name.to_ascii_lowercase())).cloned()
+        }
+
+        fn user_progid(&self, _dotted_ext: &str) -> Option<String> {
+            self.user_progid.clone()
+        }
+
+        fn assoc_handler(&self, _dotted_ext: &str) -> Option<String> {
+            self.assoc_handler.clone()
+        }
+    }
+
+    #[test]
+    fn found_via_inproc_or_local_server() {
+        let mut reg = FakeReg::default();
+        reg.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        reg.assoc_handler = Some(SAMPLE_CLSID.into());
+        let expected = GUID::try_from("3A84F9C2-6164-485C-A7D9-4B27F8AC009E").unwrap();
+        assert_eq!(lookup_handler_with("PDF", &reg), HandlerLookup::Found(expected));
+
+        let mut local = FakeReg::default();
+        local.set_default(".pdf", "PDFXEdit.PDF");
+        local.set_default(&format!("PDFXEdit.PDF\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        local.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\LocalServer32"));
+        local.assoc_handler = Some(SAMPLE_CLSID.into());
+        assert_eq!(lookup_handler_with("pdf", &local), HandlerLookup::Found(expected));
+
+        let mut wow64 = FakeReg::default();
+        wow64.set_default(&format!("SystemFileAssociations\\.pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        wow64.add_key(&format!("WOW6432Node\\CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        wow64.assoc_handler = Some(SAMPLE_CLSID.into());
+        assert_eq!(lookup_handler_with("pdf", &wow64), HandlerLookup::Found(expected));
+
+        // a packaged (MSIX) COM class has no HKCR\CLSID server key: not reported as broken
+        let mut packaged = FakeReg::default();
+        packaged.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        packaged.add_key(&format!("PackagedCom\\ClassIndex\\{SAMPLE_CLSID}"));
+        packaged.assoc_handler = Some(SAMPLE_CLSID.into());
+        assert_eq!(lookup_handler_with("pdf", &packaged), HandlerLookup::Found(expected));
+    }
+
+    #[test]
+    fn a_valid_handler_only_the_walk_reaches_is_not_used() {
+        // #2444 follow-up: .avi's ProgID carries Windows Media Player's preview handler, but the
+        // association query returns none, so the built-in player must keep the file.
+        let mut reg = FakeReg::default();
+        reg.set_default(".avi", "WMP11.AssocFile.AVI");
+        reg.set_value(".avi", "PerceivedType", "video");
+        reg.set_default(&format!("WMP11.AssocFile.AVI\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        reg.add_key(&format!("CLSID\\{SAMPLE_CLSID}\\InprocServer32"));
+        assert_eq!(lookup_handler_with("avi", &reg), HandlerLookup::None);
+        reg.set_default(&format!("SystemFileAssociations\\video\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        assert_eq!(lookup_handler_with("avi", &reg), HandlerLookup::None);
+    }
+
+    #[test]
+    fn no_handler_key_anywhere_is_not_an_error() {
+        let mut reg = FakeReg::default();
+        reg.set_default(".xyz", "XyzApp.File");
+        reg.set_value(".xyz", "PerceivedType", "document");
+        assert_eq!(lookup_handler_with("xyz", &reg), HandlerLookup::None);
+    }
+
+    #[test]
+    fn empty_or_unset_shellex_key_reports_empty_key() {
+        let mut unset = FakeReg::default();
+        unset.add_key(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"));
+        assert_eq!(lookup_handler_with("pdf", &unset), HandlerLookup::EmptyKey { ext: "pdf".into() });
+
+        let mut empty = FakeReg::default();
+        empty.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), "   ");
+        assert_eq!(lookup_handler_with("pdf", &empty), HandlerLookup::EmptyKey { ext: "pdf".into() });
+
+        let mut via_progid = FakeReg::default();
+        via_progid.user_progid = Some("PDFXEdit.PDF".into());
+        via_progid.set_default(&format!("PDFXEdit.PDF\\shellex\\{PREVIEW_HANDLER_IID}"), "");
+        assert_eq!(lookup_handler_with("pdf", &via_progid), HandlerLookup::EmptyKey { ext: "pdf".into() });
+    }
+
+    #[test]
+    fn clsid_without_server_registration_reports_unregistered() {
+        let mut missing_clsid = FakeReg::default();
+        missing_clsid.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), SAMPLE_CLSID);
+        assert_eq!(
+            lookup_handler_with("pdf", &missing_clsid),
+            HandlerLookup::Unregistered { ext: "pdf".into(), clsid: SAMPLE_CLSID.into() }
+        );
+
+        // a bare CLSID key without a server subkey is not clearly broken: not reported
+        let mut clsid_only = FakeReg::default();
+        clsid_only.assoc_handler = Some(SAMPLE_CLSID.into());
+        clsid_only.add_key(&format!("CLSID\\{SAMPLE_CLSID}"));
+        let expected = GUID::try_from("3A84F9C2-6164-485C-A7D9-4B27F8AC009E").unwrap();
+        assert_eq!(lookup_handler_with("pdf", &clsid_only), HandlerLookup::Found(expected));
+    }
+
+    #[test]
+    fn malformed_clsid_string_reports_unregistered() {
+        let mut reg = FakeReg::default();
+        reg.set_default(&format!(".pdf\\shellex\\{PREVIEW_HANDLER_IID}"), "not-a-guid");
+        assert_eq!(
+            lookup_handler_with("pdf", &reg),
+            HandlerLookup::Unregistered { ext: "pdf".into(), clsid: "not-a-guid".into() }
+        );
+
+        let mut half_braced = FakeReg::default();
+        half_braced.assoc_handler = Some("{3A84F9C2-6164-485C-A7D9-4B27F8AC009E".into());
+        assert_eq!(
+            lookup_handler_with("pdf", &half_braced),
+            HandlerLookup::Unregistered { ext: "pdf".into(), clsid: "{3A84F9C2-6164-485C-A7D9-4B27F8AC009E".into() }
+        );
     }
 }

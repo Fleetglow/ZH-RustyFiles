@@ -25,19 +25,27 @@ pub const NO_RANK: u32 = u32::MAX;
 pub const ATTR_PINNED: u32 = 0x0008_0000;
 
 /// The states of the sync column, in the order a sort by it puts them (ascending): what is only in
-/// the cloud first, what is here, what is kept here on purpose last.
+/// the cloud first, what is here, what is kept here on purpose last. A plain local item has no
+/// state at all and its cell stays blank (issue 2613: a cloud folder at a drive root made every
+/// ordinary folder beside it read as available on this device).
 pub const SYNC_ONLINE_ONLY: u8 = 0;
 pub const SYNC_AVAILABLE: u8 = 1;
 pub const SYNC_ALWAYS_HERE: u8 = 2;
+pub const SYNC_NONE: u8 = 3;
 
-/// The sync column's state of an entry: the same three cases the column draws.
+/// The sync column's state of an entry: the same cases the column draws. Only an item of a cloud
+/// sync folder counts as available here. The listing marks those with the Cloud Files tag
+/// (`Entry::cloud`, issue 1719) and the online only and pinned attributes only ever sit on such
+/// an item, so a plain local item beside a sync folder gets no state.
 pub fn sync_rank(e: &Entry) -> u8 {
     if e.is_cloud_placeholder() {
         SYNC_ONLINE_ONLY
     } else if e.attrs & ATTR_PINNED != 0 {
         SYNC_ALWAYS_HERE
-    } else {
+    } else if e.cloud {
         SYNC_AVAILABLE
+    } else {
+        SYNC_NONE
     }
 }
 
@@ -188,18 +196,22 @@ mod tests {
     fn sync_states_follow_the_columns_three_cases_in_the_stated_order() {
         let online = file("a", attrs::OFFLINE);
         let recall = file("b", attrs::RECALL_ON_DATA_ACCESS);
-        let here = file("c", attrs::ARCHIVE);
+        let mut here = file("c", attrs::ARCHIVE);
+        here.cloud = true;
         let pinned = file("d", attrs::ARCHIVE | ATTR_PINNED);
         // a placeholder that is also pinned is still only online (the column draws the cloud first)
         let both = file("e", attrs::OFFLINE | ATTR_PINNED);
-        assert_eq!([&online, &recall, &here, &pinned, &both].map(sync_rank), [0, 0, 1, 2, 0]);
-        let es = vec![pinned, here, online, recall];
-        let mut idx: Vec<u32> = (0..4).collect();
+        // a plain local folder beside a sync folder has no sync state (issue 2613)
+        let plain = file("f", attrs::DIRECTORY);
+        assert_eq!([&online, &recall, &here, &pinned, &both, &plain].map(sync_rank), [0, 0, 1, 2, 0, SYNC_NONE]);
+        let es = vec![pinned, here, online, recall, plain];
+        let mut idx: Vec<u32> = (0..5).collect();
         SortSpec { key: SortKey::Sync, ..SortSpec::default() }.sort_indices(&es, &mut idx);
-        // online-only (a, b by name), available, always here
-        assert_eq!(idx, vec![2, 3, 1, 0]);
+        // online-only (a, b by name), available, always here, no state last
+        assert_eq!(idx, vec![2, 3, 1, 0, 4]);
         SortSpec { key: SortKey::Sync, dir: SortDir::Desc, ..SortSpec::default() }.sort_indices(&es, &mut idx);
-        assert_eq!(idx, vec![0, 1, 3, 2]);
+        // no state stays last in this direction too
+        assert_eq!(idx, vec![0, 1, 3, 2, 4]);
     }
 
     #[test]

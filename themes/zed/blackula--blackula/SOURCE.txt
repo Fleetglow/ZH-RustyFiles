@@ -1,0 +1,5 @@
+Repository: https://github.com/JacobCoffee/blackula
+File: themes/blackula.json
+Commit: f887115dfad9c75fe31013fd078f628691a16307
+Zed extension: blackula
+Licence: MIT (Copyright (c) 2024 Jacob Coffee)

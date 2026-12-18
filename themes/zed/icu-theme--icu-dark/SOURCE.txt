@@ -1,0 +1,5 @@
+Repository: https://github.com/dbkarashev/zed-icu
+File: themes/icu.json
+Commit: cbd96211b40943fe85e71d1c376ca1277ee25ac3
+Zed extension: icu-theme
+Licence: MIT (Copyright (c) 2026 Damir Karashev)

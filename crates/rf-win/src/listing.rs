@@ -38,7 +38,42 @@ pub enum ListError {
 /// to `on_batch` in chunks so the UI can show the first items immediately.
 ///
 /// `cancelled` is polled between batches; return early when the user navigated away.
+///
+/// A legacy junction such as `C:\ProgramData\Application Data` points at a folder the user may
+/// read while Windows denies listing through the junction itself so that old paths keep working
+/// without letting a walk circle back (issue 2047). When listing is denied and `dir` is a link,
+/// its target is listed instead. The place shown stays the link and known children still open
+/// through it. A plain folder that is denied stays denied.
 pub fn list_dir(
+    dir: &Path,
+    batch_size: usize,
+    cancelled: &dyn Fn() -> bool,
+    on_batch: &mut dyn FnMut(Vec<Entry>),
+) -> Result<usize, ListError> {
+    match list_dir_here(dir, batch_size, cancelled, on_batch) {
+        Err(ListError::AccessDenied) => match link_target(dir) {
+            Some(target) if target != dir && target.is_dir() => list_dir_here(&target, batch_size, cancelled, on_batch),
+            _ => Err(ListError::AccessDenied),
+        },
+        result => result,
+    }
+}
+
+/// The folder a link or junction at `dir` points at. A relative target stands beside the link.
+fn link_target(dir: &Path) -> Option<std::path::PathBuf> {
+    let target = std::fs::read_link(dir).ok()?;
+    Some(joined_target(dir, target))
+}
+
+fn joined_target(dir: &Path, target: std::path::PathBuf) -> std::path::PathBuf {
+    if target.is_absolute() {
+        target
+    } else {
+        dir.parent().map_or(target.clone(), |parent| parent.join(target))
+    }
+}
+
+fn list_dir_here(
     dir: &Path,
     batch_size: usize,
     cancelled: &dyn Fn() -> bool,
@@ -335,6 +370,51 @@ mod tests {
         assert!(all.iter().any(|e| e.is_dir() && &*e.name == "sub"));
         assert!(all.iter().any(|e| &*e.name == "f7.txt" && e.size == 5 && &*e.ext == "txt"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Issue 2047: a denied legacy junction is listed through its target. The target may be
+    /// stored beside the link as a relative path so it is joined to the link's parent.
+    #[test]
+    fn a_link_target_is_joined_to_the_links_parent() {
+        let dir = Path::new(r"C:\ProgramData\Application Data");
+        assert_eq!(joined_target(dir, r"C:\ProgramData".into()), Path::new(r"C:\ProgramData"));
+        assert_eq!(joined_target(dir, r"..\Shared".into()), Path::new(r"C:\ProgramData\..\Shared"));
+    }
+
+    /// Issue 2047: listing a junction whose own listing is denied still shows the target.
+    /// The deny is put on the junction itself with `icacls /L`, the way Windows guards the
+    /// legacy junctions. Where that cannot be set up the test steps aside.
+    #[test]
+    fn a_denied_junction_lists_its_target() {
+        let dir = std::env::temp_dir().join(format!("rf-denied-link-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::fs::write(dir.join("real").join("inside.txt"), b"x").unwrap();
+        let link = dir.join("joined");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(dir.join("real"))
+            .output()
+            .is_ok_and(|o| o.status.success());
+        let denied = made
+            && std::process::Command::new("icacls")
+                .arg(&link)
+                .args(["/deny", "Everyone:(RD)", "/L"])
+                .output()
+                .is_ok_and(|o| o.status.success());
+        if !denied {
+            let _ = std::fs::remove_dir(&link);
+            let _ = std::fs::remove_dir_all(&dir);
+            eprintln!("a denied junction could not be set up here: skipped");
+            return;
+        }
+        let mut seen = Vec::new();
+        let listed = list_dir(&link, 100, &|| false, &mut |b| seen.extend(b));
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(listed.ok(), Some(1));
+        assert!(seen.iter().any(|e| &*e.name == "inside.txt"));
     }
 
     #[test]

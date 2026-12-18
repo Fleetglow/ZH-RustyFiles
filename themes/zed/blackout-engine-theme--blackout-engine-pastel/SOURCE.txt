@@ -1,0 +1,5 @@
+Repository: https://github.com/erik-praznovsky/zed-blackout-engine
+File: themes/blackout-engine.json
+Commit: 863e3f0132e3c99ac107dece6dd702b8389d7664
+Zed extension: blackout-engine-theme
+Licence: MIT (Copyright (c) 2026 erik-praznovsky)

@@ -1,0 +1,5 @@
+Repository: https://github.com/0xtz/0xtz-theme
+File: themes/0xtz-color-theme.json
+Commit: 6031bd6f2985fb5fb3103559917eec0e4f7f48d2
+Zed extension: 0xtz
+Licence: MIT (Copyright (c) 2025 0xtz)

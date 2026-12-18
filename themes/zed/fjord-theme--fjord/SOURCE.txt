@@ -1,0 +1,5 @@
+Repository: https://github.com/fjord-themes/fjord-zed
+File: themes/fjord.json
+Commit: 95a485b5ee530964a52c7c7a3eb59e46a87bf8a3
+Zed extension: fjord-theme
+Licence: MIT (Copyright (c) 2025 Josh Huntley)

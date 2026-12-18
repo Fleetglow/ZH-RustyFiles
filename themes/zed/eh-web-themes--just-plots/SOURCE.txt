@@ -1,0 +1,5 @@
+Repository: https://github.com/ehshit/EhWebThemesZed
+File: themes/JustPlots.json
+Commit: fddcd83f635594bfbcf4052eb3568242d834db5c
+Zed extension: eh-web-themes
+Licence: MIT (Copyright (c) 2026 eh's stuff (by eh))

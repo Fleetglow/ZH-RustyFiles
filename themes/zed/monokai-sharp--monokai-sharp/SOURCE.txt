@@ -1,0 +1,5 @@
+Repository: https://github.com/kasper9n/monokai-sharp-zed-theme
+File: themes/monokai-sharp.json
+Commit: 7b33fa53d59054290b1c8ee32df1cdf823a9e067
+Zed extension: monokai-sharp
+Licence: MIT (Copyright (c) 2025 Kasper Henningsen)

@@ -1,0 +1,5 @@
+Repository: https://github.com/meocoder31099/Github-Classic-Theme-Zed
+File: themes/github-classic.json
+Commit: 751146a4387066dd4e2fb7ee4ff91ab089d7c7dd
+Zed extension: github-classic
+Licence: MIT (Copyright (c) 2021 Catppuccin)

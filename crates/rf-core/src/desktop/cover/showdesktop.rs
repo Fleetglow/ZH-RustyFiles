@@ -27,9 +27,11 @@ pub struct Win {
     pub shell: bool,
 }
 
-/// Whether Show Desktop minimizes the window.
-pub fn is_candidate(w: &Win) -> bool {
-    w.visible && !w.cloaked && !w.tool_window && w.minimizable && !w.minimized && !w.ours && !w.shell
+/// Whether the command minimizes the window. Show Desktop (Win+D) takes an app's window even without a minimize box, as Explorer's
+/// does: a game in borderless full screen or a launcher that draws its own frame has none, and stayed in front of the desktop (a
+/// Discord report, 2026-12-13). Minimize All (Win+M) leaves such a window, as Explorer's does.
+pub fn is_candidate(w: &Win, kind: Kind) -> bool {
+    w.visible && !w.cloaked && !w.tool_window && (w.minimizable || kind == Kind::ShowDesktop) && !w.minimized && !w.ours && !w.shell
 }
 
 /// What is true of a remembered window now.
@@ -83,7 +85,7 @@ impl State {
     /// Minimizes. `z`: the top-level windows from the top of the z-order to the bottom. Called again while windows are remembered,
     /// the new ones are added (a window that was brought back and is in the way again, or one that appeared).
     pub fn minimize(&mut self, kind: Kind, z: &[Win]) -> Action {
-        let fresh: Vec<Hwnd> = z.iter().filter(|w| is_candidate(w)).map(|w| w.hwnd).collect();
+        let fresh: Vec<Hwnd> = z.iter().filter(|w| is_candidate(w, kind)).map(|w| w.hwnd).collect();
         let raise_desktop = kind == Kind::ShowDesktop;
         match &mut self.current {
             Some(r) => {
@@ -167,6 +169,18 @@ mod tests {
         let mut s = State::default();
         assert_eq!(s.minimize(Kind::MinimizeAll, &z), Action::Minimize { windows: vec![1, 9], raise_desktop: false });
         assert_eq!(s.remembered(), [1, 9]);
+    }
+
+    #[test]
+    fn show_desktop_also_takes_a_window_without_a_minimize_box_and_minimize_all_does_not() {
+        // a borderless full-screen game, a launcher drawing its own frame: no minimize box, and Win+D must still put it away (Explorer's
+        // does); Win+M leaves it, as Explorer's does
+        let mut z = vec![win(1), win(2)];
+        z[1].minimizable = false;
+        let mut s = State::default();
+        assert_eq!(s.minimize(Kind::ShowDesktop, &z), Action::Minimize { windows: vec![1, 2], raise_desktop: true });
+        let mut m = State::default();
+        assert_eq!(m.minimize(Kind::MinimizeAll, &z), Action::Minimize { windows: vec![1], raise_desktop: false });
     }
 
     #[test]

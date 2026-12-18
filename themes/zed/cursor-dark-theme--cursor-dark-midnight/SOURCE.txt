@@ -1,0 +1,5 @@
+Repository: https://github.com/loosheng/zed-cursor-dark-theme
+File: themes/cursor-dark.json
+Commit: 4c990bc2eb6f3d83ec3e27ce5f59711195457d7e
+Zed extension: cursor-dark-theme
+Licence: MIT (Copyright (c) 2024 LooSheng)

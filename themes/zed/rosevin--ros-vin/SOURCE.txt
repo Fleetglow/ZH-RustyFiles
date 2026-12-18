@@ -1,0 +1,5 @@
+Repository: https://github.com/anson-ryea/rosevin-zed
+File: themes/rosevin.json
+Commit: a4b623a3645a025ffe013b2c718b4bac2baf0cee
+Zed extension: rosevin
+Licence: MIT (Copyright (c) 2025 Anson Ng)

@@ -1,0 +1,5 @@
+Repository: https://github.com/hichemfantar/halcyon-zed
+File: themes/halcyon.json
+Commit: 5061a944640493076081fcae0c787646242cf5bf
+Zed extension: halcyon
+Licence: MIT (Copyright (c) 2024 Hichem Fantar)

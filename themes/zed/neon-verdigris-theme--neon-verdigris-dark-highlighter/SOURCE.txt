@@ -1,0 +1,5 @@
+Repository: https://github.com/slaps-keyboard/zed-theme-neon-verdigris
+File: themes/neon-verdigris.json
+Commit: ab50ad0ef8aa3158702335448725888a52f019b0
+Zed extension: neon-verdigris-theme
+Licence: MIT (Copyright (c) 2026 Andrew D)

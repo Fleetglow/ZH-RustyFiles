@@ -1,0 +1,5 @@
+Repository: https://github.com/phoenix-pulse/zed-themes
+File: themes/phoenix-pulse-erl.json
+Commit: e53910bab1d20226f437f5e30e91a08f037b0597
+Zed extension: phoenix-pulse-theme
+Licence: MIT (Copyright (c) 2026 Onurcan Sever)

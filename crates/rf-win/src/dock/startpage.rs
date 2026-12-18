@@ -195,6 +195,14 @@ pub fn home_layout(h: f32, pins: usize, recs: usize) -> HomeLayout {
     HomeLayout { rows, per_page, pages: pins.div_ceil(per_page).max(1), rec_rows }
 }
 
+/// Page the pins rather than squeezing the alphabetical list out of the overview.
+pub fn overview_layout(h: f32, pins: usize) -> HomeLayout {
+    let max_rows = ((h - CHROME_H - HEAD_H * 2.0 - SECTION_GAP - 126.0) / TILE_H).floor().clamp(0.0, 2.0) as usize;
+    let rows = pins.div_ceil(COLS).min(max_rows.max(1));
+    let per_page = rows.max(1) * COLS;
+    HomeLayout { rows, per_page, pages: pins.div_ceil(per_page).max(1), rec_rows: 0 }
+}
+
 /// The page a pinned app (its index among the pins) is on.
 pub fn page_of(pin: usize, per_page: usize) -> usize {
     pin / per_page.max(1)
@@ -388,6 +396,15 @@ mod tests {
         assert_eq!(room_above(100, 60, 1.0, 8.0), 32.0);
         assert_eq!(room_above(50, 60, 1.0, 8.0), 0.0, "no room is no negative room");
         assert_eq!(room_above(500, 0, 0.0, 8.0), 492.0, "a scale that was not read is 100 %");
+    }
+
+    #[test]
+    fn overview_pages_pins_to_keep_the_apps_visible() {
+        assert_eq!(overview_layout(720.0, 0).rows, 0);
+        let normal = overview_layout(720.0, 23);
+        assert_eq!((normal.rows, normal.per_page, normal.pages, normal.rec_rows), (2, 12, 2, 0));
+        let short = overview_layout(400.0, 23);
+        assert_eq!((short.rows, short.per_page, short.pages), (1, 6, 4));
     }
 
     #[test]

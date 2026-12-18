@@ -1,0 +1,5 @@
+Repository: https://github.com/okkan/zed-darcula-dark-okkano
+File: themes/darcula-dark-okkano.json
+Commit: d9bbb5763fc2246872ef420417b8bf9fb112c913
+Zed extension: darcula-dark-okkano
+Licence: MIT (Copyright (c) 2024 Okan KARAMAN)

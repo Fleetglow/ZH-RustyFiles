@@ -1,0 +1,5 @@
+Repository: https://github.com/MagnusPladsen/dark-glass-theme
+File: themes/dark-glass.json
+Commit: 6ddb0e611ea8225d3828d588da7e6a942a34af9a
+Zed extension: dark-glass-theme
+Licence: MIT (Copyright (c) 2025 Magnus Pladsen)

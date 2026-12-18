@@ -1,0 +1,5 @@
+Repository: https://github.com/JuanVqz/macvim-theme
+File: zed/themes/macvim.json
+Commit: f9d41f78325d6dfd6dbe15a43802c534cacb0cf0
+Zed extension: macvim-classic-theme
+Licence: MIT (Copyright (c) 2024 MacVim Classic Theme Contributors)

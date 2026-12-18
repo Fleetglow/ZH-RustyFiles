@@ -1,0 +1,5 @@
+Repository: https://github.com/gxanshu/zed-framer-dark
+File: themes/framer-dark.json
+Commit: d486d87f09ff11eab70a6e8834b598be6e682cdc
+Zed extension: framer-dark-theme
+Licence: MIT (Copyright (c) 2018 Vernon de Goede, Adam Seckel)

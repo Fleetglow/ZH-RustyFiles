@@ -1,0 +1,5 @@
+Repository: https://github.com/p3rception/Indigo-zed
+File: themes/indigo.json
+Commit: 41a0bac8993e5ff90a4010bbfdbc679b56c217ca
+Zed extension: indigo
+Licence: MIT (Copyright (c) 2024 Dimitris Pergelidis)

@@ -20,6 +20,7 @@
 //! | `icons` | one bitmap with alpha at an exact size for a program, a packaged app, a shell place, a window | the resampling |
 //! | `iconpick` | which picture a dock icon starts from and the sizes it is kept at: the size needed (rest x peak x monitor scale x dock size), the kept sizes, the package logo file or the icon frame to take | all of it |
 //! | `iconload` | the loader: a package's own logo files, a program's icon frame by frame, the shell, a window's icon last; one resampled picture per kept size | the order, the group directory |
+//! | `icon_shadow` | the soft black layer drawn under an icon so a light icon shows on light glass: the icon's alpha moved down, blurred, at 35 % | all of it |
 //! | `resample` | Lanczos-3 on premultiplied colour and the colour bleed into transparent pixels | all of it |
 //! | `island` | turns a GPUI window into an island, places it, shows / hides it | the style bits |
 //! | `system` | primary monitor, the toolbar band, a hidden window that hears about display / DPI / theme / full-screen changes | the placement area |
@@ -41,6 +42,7 @@
 //! | `winops` | a window's title, minimised or not, a posted request to close it | - |
 //! | `tray_order` | the tray strip's order and hidden set (`tray-order.json`): an icon is known by its GUID or its program and id, never by its tip; the file form | all of it |
 //! | `tray_strip` | the tray strip and its overflow panel: how many cells fit, where each lies, where a dragged icon lands, which click a pointer or key means, the keyboard's walk | all of it |
+//! | `lang_hint` | the input language shown where the user types when it was switched: a switch told from a focus change, the caret (Win32, then the one magnifiers get), where the sign goes, its fade | the rules, the placing |
 //! | `tray_tip` | a tray icon's tooltip: the 400 ms dwell, swap and close rules, the text's cleaning, its window's size and place | all of it |
 //! | `size_live` | the dock's size as a slider value (%75 to %150): the range, old names and numbers, the percent text, the message the settings window sends while it is dragged, what a drag redoes and what waits for the release, the dock's once-a-frame pacing | all of it |
 //! | `size` | the dock's size setting: the four sizes (0.85, 1.0, 1.2, 1.4) and the one product, the monitor's scale times the size, that every pure layout function takes in place of the monitor's scale | all of it |
@@ -88,14 +90,17 @@ pub mod empty_spot;
 pub mod fullscreen;
 pub mod gaps;
 pub mod grow;
+pub mod hyperisland;
 pub mod grow_panels;
 pub mod hit;
 pub mod hover;
+pub mod icon_shadow;
 pub mod iconload;
 pub mod iconpick;
 pub mod icons;
 pub mod identity;
 pub mod island;
+pub mod lang_hint;
 pub mod launch;
 pub mod layout;
 pub mod linkicon;
@@ -107,6 +112,7 @@ pub mod panel;
 pub mod pinorder;
 pub mod pins;
 pub mod preview;
+pub mod recents;
 pub mod power;
 pub mod resample;
 pub mod startapps;

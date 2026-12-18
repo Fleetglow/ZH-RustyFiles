@@ -1,0 +1,5 @@
+Repository: https://github.com/piyush-kacha/zed-supaglass
+File: themes/supaglass.json
+Commit: 023541806e4fdcc8b734a4da9bcdf61e78e20a34
+Zed extension: supaglass
+Licence: MIT (Copyright (c) 2025 Piyush Kacha)

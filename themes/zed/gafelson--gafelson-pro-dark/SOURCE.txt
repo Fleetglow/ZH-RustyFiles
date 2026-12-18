@@ -1,0 +1,5 @@
+Repository: https://github.com/GafelSon/zed-theme
+File: themes/gafelson-theme.json
+Commit: d0c74808cb6073aa42519f0036760a3e86cc93c4
+Zed extension: gafelson
+Licence: MIT (Copyright (c) 2025 Soheil Fouladvandi <@gafelson>)

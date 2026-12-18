@@ -1,0 +1,5 @@
+Repository: https://github.com/brgr/dark-purple-theme-for-zed
+File: themes/dark-purple.json
+Commit: 680040bfe8e3130e1331dcd6714773b91712c018
+Zed extension: dark-purple-theme
+Licence: MIT (Copyright (c) 2024 Sai Gokula Krishnan)

@@ -357,7 +357,8 @@ fn decode_raster(path: &Path, size: u32) -> Option<crate::thumbs::Bgra> {
 fn decode_svg(path: &Path, size: u32) -> Option<crate::thumbs::Bgra> {
     use resvg::{tiny_skia, usvg};
     let bytes = std::fs::read(path).ok()?;
-    let mut opt = usvg::Options::default();
+    // (a package's own file: its `<image href>` must not open other files)
+    let mut opt = crate::look::decode::svg_options();
     if bytes.windows(5).any(|w| w == b"<text") {
         static FONTS: std::sync::OnceLock<std::sync::Arc<usvg::fontdb::Database>> = std::sync::OnceLock::new();
         opt.fontdb = FONTS

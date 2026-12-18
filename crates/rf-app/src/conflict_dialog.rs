@@ -42,7 +42,18 @@ impl Global for Host {}
 /// reply can be answered by something else too (the strip or card of the Status Center):
 /// whoever takes it first answers, and the other finds it gone.
 pub fn show_shared(list: Vec<Conflict>, reply: Rc<RefCell<Option<Reply>>>, window: Option<AnyWindowHandle>, cx: &mut App) {
-    let target = window.or_else(|| cx.active_window()).or_else(|| cx.windows().first().copied());
+    let main_wins = crate::workspace::main_windows(cx);
+    let cover_ids = crate::shell::cover::window_ids(cx);
+    let can_render = |w: AnyWindowHandle| main_wins.contains(&w) || cover_ids.contains(&w.window_id());
+    let cover_win = || cx.windows().into_iter().find(|w| cover_ids.contains(&w.window_id()));
+    let target = window
+        .filter(|w| can_render(*w))
+        .or_else(|| cx.active_window().filter(|w| can_render(*w)))
+        .or_else(|| main_wins.into_iter().next())
+        .or_else(cover_win)
+        .or(window)
+        .or_else(|| cx.active_window())
+        .or_else(|| cx.windows().first().copied());
     let Some(target) = target else {
         if let Some(r) = reply.borrow_mut().take() {
             let _ = r.send(Some(vec![Resolve::KeepBoth; list.len()]));
@@ -60,7 +71,12 @@ pub fn show_shared(list: Vec<Conflict>, reply: Rc<RefCell<Option<Reply>>>, windo
         let n = list.len();
         let view = cx.new(|cx| ConflictView { list, choice: vec![Resolve::KeepBoth; n], each: false, hl: 0, reply: r2, focus: cx.focus_handle() });
         window.focus(&view.read(cx).focus.clone(), cx);
-        window.activate_window();
+        let hwnd = crate::look::window::hwnd_of(window);
+        if rf_win::desktop::cover::is_cover(hwnd) {
+            rf_win::desktop::cover::activate(hwnd);
+        } else {
+            window.activate_window();
+        }
         cx.set_global(Host(Some((window.window_handle(), view, restore))));
         window.refresh();
     });
@@ -342,8 +358,10 @@ fn button(p: &Palette, id: &'static str, text: &'static str, primary: bool) -> S
         .cursor_pointer()
         .bg(if primary { p.accent } else { p.hover })
         .text_color(if primary { p.accent_text } else { p.text })
+        .when(primary, |d| d.border_2().border_color(transparent_black()))
         .when(!primary, |d| d.border_1().border_color(p.border))
-        .hover(|s| s.opacity(0.9))
+        .when(primary, |d| d.hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
+        .when(!primary, |d| d.hover(|s| s.bg(p.dialog_button_hover())).active(|s| s.bg(p.dialog_button_pressed())))
         .child(text)
 }
 

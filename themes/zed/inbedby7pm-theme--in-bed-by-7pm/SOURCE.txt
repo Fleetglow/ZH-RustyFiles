@@ -1,0 +1,5 @@
+Repository: https://github.com/ChocolateNao/inbedby7pm-zed
+File: themes/inbedby7pm.json
+Commit: 3b7e423d57c6a89328836c2c6927356506f8b006
+Zed extension: inbedby7pm-theme
+Licence: MIT (Copyright (c) 2025 Andrey L.)

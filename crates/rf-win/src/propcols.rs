@@ -309,6 +309,58 @@ pub fn precheck(attributes: u32) -> Result<(), ReadFail> {
     }
 }
 
+/// The one property a folder can answer from its own `desktop.ini` (issue 2038).
+pub const COMMENT: &str = "System.Comment";
+
+/// The text of a `desktop.ini`. Windows writes UTF 16 with a mark or the ANSI code page of the
+/// machine. A Chinese note in GBK must not turn into replacement marks (issue 2038).
+fn ini_text(bytes: &[u8], acp: u32) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        return String::from_utf16_lossy(&units);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        return String::from_utf16_lossy(&units);
+    }
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+    let label = match acp {
+        932 => "shift_jis".to_string(),
+        936 => "gbk".to_string(),
+        949 => "euc-kr".to_string(),
+        950 => "big5".to_string(),
+        65001 => "utf-8".to_string(),
+        _ => format!("windows-{acp}"),
+    };
+    match encoding_rs::Encoding::for_label(label.as_bytes()) {
+        Some(enc) => enc.decode(bytes).0.into_owned(),
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// The cells of a folder. Only the Comment column has a value and it comes from the folder note.
+/// Explorer only honours `desktop.ini` in a folder marked read only or system so only those are read.
+fn folder_cells(path: &Path, attributes: u32, names: &[Arc<str>]) -> Vec<PropCell> {
+    let note = if attributes & (attrs::READONLY | attrs::SYSTEM) != 0 {
+        std::fs::read(path.join("desktop.ini")).ok().and_then(|bytes| {
+            let acp = unsafe { windows::Win32::Globalization::GetACP() };
+            rf_core::wintags::folder_note(&ini_text(&bytes, acp))
+        })
+    } else {
+        None
+    };
+    names
+        .iter()
+        .map(|n| match &note {
+            Some(text) if &**n == COMMENT => PropCell::new(text, PropValue::text(text)),
+            _ => PropCell::empty(),
+        })
+        .collect()
+}
+
 /// Runs `f` on the shell thread. The two limits are kept apart: `queue_wait` is how long the job may
 /// wait for its turn (the thread may be busy with a context menu, an icon or another file's handler),
 /// `run_limit` how long it may take once it has started. `rf_win::sta::call` has one limit for both,
@@ -341,7 +393,19 @@ impl PropSource for SystemSource {
         // The caller only reads plain local folders: network shares are left out by the view, because
         // this call has no time limit of its own.)
         match std::fs::symlink_metadata(path) {
-            Ok(md) => precheck(md.file_attributes())?,
+            Ok(md) => {
+                let attributes = md.file_attributes();
+                if is_online_only(attributes) {
+                    return Err(ReadFail::OnlineOnly);
+                }
+                if attributes & attrs::DIRECTORY != 0 {
+                    // a folder answers only the Comment column from its note (issue 2038)
+                    if names.iter().any(|n| &**n == COMMENT) {
+                        return Ok(folder_cells(path, attributes, names));
+                    }
+                    return Err(ReadFail::Unavailable);
+                }
+            }
             Err(_) => return Err(ReadFail::Unavailable),
         }
         let (p, n, keys, flags) = (path.to_path_buf(), names.to_vec(), self.keys.clone(), self.flags);
@@ -653,6 +717,19 @@ mod tests {
         assert_eq!(precheck(attrs::ARCHIVE | attrs::HIDDEN), Ok(()));
         // a placeholder folder is still never opened
         assert_eq!(precheck(attrs::DIRECTORY | attrs::RECALL_ON_OPEN), Err(ReadFail::OnlineOnly));
+    }
+
+    #[test]
+    fn a_folder_note_reads_in_utf16_and_in_the_ansi_code_page() {
+        let text = "[.ShellClassInfo]\r\nInfoTip=\u{6e38}\u{620f}\u{5e93}\r\n";
+        let mut utf16 = vec![0xFF, 0xFE];
+        utf16.extend(text.encode_utf16().flat_map(|u| u.to_le_bytes()));
+        assert_eq!(rf_core::wintags::folder_note(&ini_text(&utf16, 936)).as_deref(), Some("\u{6e38}\u{620f}\u{5e93}"));
+        // the same note as GBK bytes from a Chinese Windows machine (issue 2038)
+        let mut gbk = b"[.ShellClassInfo]\r\nInfoTip=".to_vec();
+        gbk.extend_from_slice(&[0xD3, 0xCE, 0xCF, 0xB7, 0xBF, 0xE2]);
+        gbk.extend_from_slice(b"\r\n");
+        assert_eq!(rf_core::wintags::folder_note(&ini_text(&gbk, 936)).as_deref(), Some("\u{6e38}\u{620f}\u{5e93}"));
     }
 
     #[test]

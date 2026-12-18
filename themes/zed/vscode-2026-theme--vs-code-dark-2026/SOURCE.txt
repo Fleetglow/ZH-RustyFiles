@@ -1,0 +1,5 @@
+Repository: https://github.com/eugenebokhan/zed-vs-code-2026-theme
+File: themes/vscode-2026.json
+Commit: 4423972d9e6888c729bf0aac253ee814ffbb1cef
+Zed extension: vscode-2026-theme
+Licence: MIT (Copyright (c) 2026 Eugene Bokhan)

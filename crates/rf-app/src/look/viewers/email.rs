@@ -185,7 +185,11 @@ impl Viewer for EmailViewer {
                     .line_height(px(22.))
                     .whitespace_normal()
                     .child(match &self.body {
-                        Some(body) => TextView::new(body).selectable(true).markdown_extensions(super::rtl_markdown::extensions()).into_any_element(),
+                        Some(body) => TextView::new(body).selectable(true).markdown_extensions(super::rtl_markdown::extensions()).on_link_click(|url, ev, window, cx| {
+                    if super::rtl_markdown::click_opens(ev) {
+                        super::rtl_markdown::open_link(url, window, cx)
+                    }
+                }).into_any_element(),
                         None => selectable("dl-email-text", m.body.clone()).into_any_element(),
                     }),
             )

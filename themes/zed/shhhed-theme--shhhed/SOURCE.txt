@@ -1,0 +1,5 @@
+Repository: https://github.com/mkhamat/shhhed
+File: themes/shhhed.json
+Commit: 5d6d4e3bdbbca323d09afbb5aab3c3e20ba538da
+Zed extension: shhhed-theme
+Licence: MIT (Copyright (c) 2026 mkhamat)

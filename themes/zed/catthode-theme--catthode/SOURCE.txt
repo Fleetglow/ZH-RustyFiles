@@ -1,0 +1,5 @@
+Repository: https://github.com/catthode/zed
+File: themes/catthode.json
+Commit: 92488791a3aad6bf95f3173ff122358915b90420
+Zed extension: catthode-theme
+Licence: MIT (Copyright (c) 2026 Catthode)

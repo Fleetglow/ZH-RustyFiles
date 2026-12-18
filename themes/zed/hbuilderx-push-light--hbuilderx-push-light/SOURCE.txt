@@ -1,0 +1,5 @@
+Repository: https://github.com/yuanzhhh/hbuilderx-theme-zed
+File: themes/hbuilderx-push-light.json
+Commit: b931d8098509a458b5737f982ce0f5c5ff510a35
+Zed extension: hbuilderx-push-light
+Licence: MIT (Copyright (c) 2025 evansam)

@@ -50,11 +50,85 @@ fn holding_files(paths: &[PathBuf]) -> anyhow::Result<Vec<Locker>> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
+    holders_with(&files, std::time::Instant::now() + ONE_BY_ONE, &in_session)
+}
+
+/// For how long, and for how many files, the files are asked about one at a time when Restart Manager refuses them together.
+const ONE_BY_ONE: std::time::Duration = std::time::Duration::from_millis(1500);
+const ONE_BY_ONE_FILES: usize = 64;
+
+/// The programs holding `files`, as `ask` tells for a set of files. When it refuses the whole set, the files are asked about one by
+/// one (the first [`ONE_BY_ONE_FILES`], until `until`) and what can be told is told; the first refusal is the answer only when no
+/// file could be told at all.
+///
+/// WHY (measured 2026-12-17 on the 39 files of `%TEMP%` that programs held open): for 10 of them Restart Manager gives no list
+/// ("6", an invalid handle: files a protected system program holds), and one such file in the set made the whole question fail,
+/// so the "in use" window named no program although Chrome held 29 of the files.
+fn holders_with(files: &[PathBuf], until: std::time::Instant, ask: &dyn Fn(&[PathBuf]) -> anyhow::Result<Vec<Locker>>) -> anyhow::Result<Vec<Locker>> {
+    let refused = match ask(files) {
+        Ok(found) => return Ok(found),
+        Err(e) if files.len() < 2 => return Err(e),
+        Err(e) => e,
+    };
+    let mut out: Vec<Locker> = Vec::new();
+    let mut told = false;
+    for f in files.iter().take(ONE_BY_ONE_FILES) {
+        if std::time::Instant::now() >= until {
+            break;
+        }
+        if let Ok(found) = ask(std::slice::from_ref(f)) {
+            told = true;
+            for l in found {
+                if !out.iter().any(|o| o.pid == l.pid) {
+                    out.push(l);
+                }
+            }
+        }
+    }
+    if told { Ok(out) } else { Err(refused) }
+}
+
+/// [`who_holds`], waited for no longer than `limit`: what is known by then, or nothing. Blocking for at most `limit`: off the UI
+/// thread.
+///
+/// WHY (Discord, 2026-12-17, 1.2.2: a permanent delete of 47 files in `%TEMP%` stood at "100%, In use" for 205 s and no window
+/// ever came). The "in use" window is shown after this question is answered, and the question had no limit: a Restart Manager that
+/// does not answer (it asks every program that holds one of the files) kept the window away for good, with the operation waiting
+/// for an answer nobody could give. The window matters more than the names in it.
+pub fn who_holds_within(paths: &[PathBuf], limit: std::time::Duration) -> Vec<Locker> {
+    let owned = paths.to_vec();
+    match within(limit, move || who_holds(&owned)) {
+        Some(Ok(found)) => found,
+        Some(Err(e)) => {
+            log::info!("in use: the programs holding {} item(s) could not be told: {e:#}", paths.len());
+            Vec::new()
+        }
+        None => {
+            log::warn!("in use: Windows did not name the programs holding {} item(s) within {limit:?}; asking without the list", paths.len());
+            Vec::new()
+        }
+    }
+}
+
+/// Runs `job` on a thread of its own and gives its result if it comes within `limit` (the thread is left to end by itself).
+fn within<T: Send + 'static>(limit: std::time::Duration, job: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("rf-lockers".into())
+        .spawn(move || {
+            let _ = tx.send(job());
+        })
+        .ok()?;
+    rx.recv_timeout(limit).ok()
+}
+
+/// One Restart Manager session for `files`.
+fn in_session(files: &[PathBuf]) -> anyhow::Result<Vec<Locker>> {
     let mut session = 0u32;
     let mut key = [0u16; CCH_RM_SESSION_KEY as usize + 1];
     let r = unsafe { RmStartSession(&mut session, None, PWSTR(key.as_mut_ptr())) };
     anyhow::ensure!(r == ERROR_SUCCESS, "Restart Manager did not start: {}", r.0);
-    let out = list(session, &files);
+    let out = list(session, files);
     unsafe {
         let _ = RmEndSession(session);
     }
@@ -363,5 +437,37 @@ mod tests {
         assert!(!can_close(&Locker { pid: 1234, name: "explorer.exe".into() }));
         assert!(!can_close(&Locker { pid: std::process::id(), name: "rustyfiles.exe".into() }));
         assert!(can_close(&Locker { pid: 1234, name: "Code.exe".into() }));
+    }
+    /// One file Restart Manager refuses must not hide the programs that hold the others.
+    #[test]
+    fn a_refused_file_does_not_hide_the_holders_of_the_others() {
+        use std::path::PathBuf;
+        use std::time::{Duration, Instant};
+        let files: Vec<PathBuf> = ["a.tmp", "bad.tmp", "b.tmp"].iter().map(PathBuf::from).collect();
+        let ask = |set: &[PathBuf]| -> anyhow::Result<Vec<super::Locker>> {
+            anyhow::ensure!(!set.iter().any(|f| f.ends_with("bad.tmp")), "gave no list: 6");
+            Ok(vec![super::Locker { pid: 7, name: "Chrome".into() }])
+        };
+        let far = Instant::now() + Duration::from_secs(60);
+        let found = super::holders_with(&files, far, &ask).unwrap();
+        assert_eq!(found, vec![super::Locker { pid: 7, name: "Chrome".into() }], "told once, though two files name it");
+        // nothing can be told: the refusal is the answer; and a single refused file is not asked twice
+        let bad = vec![PathBuf::from("bad.tmp"), PathBuf::from("x/bad.tmp")];
+        assert!(super::holders_with(&bad, far, &ask).is_err());
+        assert!(super::holders_with(&bad[..1], far, &ask).is_err());
+        // the time is up before the first file: nothing was told
+        assert!(super::holders_with(&files, Instant::now() - Duration::from_millis(1), &ask).is_err());
+        // a set that is taken whole is asked once
+        assert_eq!(super::holders_with(&files[..1], far, &ask).unwrap().len(), 1);
+    }
+
+    /// The wait for the holders' names has an end: a question that does not come back gives nothing, one that does gives its answer.
+    #[test]
+    fn the_wait_for_an_answer_has_an_end() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        assert_eq!(super::within(Duration::from_millis(50), || { std::thread::sleep(Duration::from_secs(3)); 1 }), None);
+        assert!(t.elapsed() < Duration::from_secs(2), "the caller went on without the answer");
+        assert_eq!(super::within(Duration::from_secs(5), || 2), Some(2));
     }
 }

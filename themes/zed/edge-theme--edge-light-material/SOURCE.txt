@@ -1,0 +1,5 @@
+Repository: https://github.com/arobsn/edge-zed
+File: themes/edge-material.json
+Commit: 49259ee9c064a4e8cf74d22b9fd66482e78d34df
+Zed extension: edge-theme
+Licence: MIT (Copyright (c) 2019 Sainnhepark)

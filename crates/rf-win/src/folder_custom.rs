@@ -140,27 +140,22 @@ fn attrs_of(path: &Path) -> Option<u32> {
 pub struct FolderIcon {
     pub file: String,
     pub index: i32,
-    /// True when `[.ShellClassInfo]` carries `LocalizedResourceName` (present on Windows' built-in
-    /// known folders such as Music, Videos, Pictures and Documents).
-    pub localized: bool,
 }
 
-/// Reads the folder's icon metadata from `desktop.ini`, including whether Windows marked the folder
-/// with a `LocalizedResourceName`.
+/// Reads the folder's icon metadata from `desktop.ini`.
 pub fn folder_icon_info(dir: &Path) -> Option<FolderIcon> {
     let lines = read_lines(&dir.join("desktop.ini"));
-    let localized = get_key(&lines, SECTION, "LocalizedResourceName").is_some_and(|s| !s.is_empty());
     if let Some(res) = get_key(&lines, SECTION, "IconResource").filter(|s| !s.is_empty()) {
         // "path,index"; the index may be negative (a resource id) and the path may itself hold commas
         let (file, index) = match res.rsplit_once(',') {
             Some((f, i)) if i.trim().parse::<i32>().is_ok() => (f.trim().trim_matches('"').to_string(), i.trim().parse().unwrap_or(0)),
             _ => (res.trim_matches('"').to_string(), 0),
         };
-        return Some(FolderIcon { file, index, localized });
+        return Some(FolderIcon { file, index });
     }
     let file = get_key(&lines, SECTION, "IconFile").filter(|s| !s.is_empty())?;
     let index = get_key(&lines, SECTION, "IconIndex").and_then(|s| s.parse().ok()).unwrap_or(0);
-    Some(FolderIcon { file: file.trim_matches('"').to_string(), index, localized })
+    Some(FolderIcon { file: file.trim_matches('"').to_string(), index })
 }
 
 /// The folder's own icon from its desktop.ini (`[.ShellClassInfo]` `IconResource=path,index`, or `IconFile` +
@@ -226,7 +221,70 @@ pub fn set_folder_icon(dir: &Path, icon: Option<(&str, i32)>) -> anyhow::Result<
     Ok(())
 }
 
-/// Expands `%NAME%` references from the process environment (unknown names stay as written).
+/// The variables a folder's `desktop.ini` may use in the path of its icon: the places Windows and programs keep icon files in.
+///
+/// WHY NOT EVERY VARIABLE (a private security report, 2026-12-15). The path is written by whoever made the folder, which on a share,
+/// a USB drive or a synced folder is someone else. Every variable of this process was put into it, so such a file could lift a value
+/// out of the environment (a key or a token kept there) into a path that is then looked up on a server of its choosing.
+const ICON_PATH_VARS: [&str; 21] = [
+    "SystemRoot",
+    "windir",
+    "SystemDrive",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "CommonProgramFiles",
+    "ProgramData",
+    "ALLUSERSPROFILE",
+    "PUBLIC",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "TEMP",
+    "TMP",
+    "CommonProgramFiles(x86)",
+    "OneDrive",
+    "OneDriveConsumer",
+    "OneDriveCommercial",
+];
+
+/// `\\server\share` of a path on another computer, lower case; `Some(String::new())` for a device path, which is no place to read
+/// an icon from at all. `None` for a path on a drive or a relative one. Pure.
+fn remote_root(p: &Path) -> Option<String> {
+    use std::path::{Component, Prefix};
+    match p.components().next() {
+        Some(Component::Prefix(pre)) => match pre.kind() {
+            Prefix::UNC(server, share) | Prefix::VerbatimUNC(server, share) => {
+                Some(format!(r"\\{}\{}", server.to_string_lossy(), share.to_string_lossy()).to_lowercase())
+            }
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => None,
+            _ => Some(String::new()),
+        },
+        _ => {
+            // (`//server/share` and other spellings the parser does not call a prefix)
+            let s = p.to_string_lossy();
+            (s.starts_with(r"\\") || s.starts_with("//")).then(String::new)
+        }
+    }
+}
+
+/// Whether the icon file `icon`, named by a `desktop.ini` or a shortcut found in `from`, is on another computer than `from` itself,
+/// and so must not be opened to draw a row. Pure.
+///
+/// WHY (a private security report, 2026-12-15). Opening a file on `\\host\share` makes Windows sign in to that host with the user's
+/// account. A folder with such an icon path in its `desktop.ini` did that for whoever only LOOKED at the folder above it: no click.
+/// Windows' own shell refuses remote icon paths for the same reason. An icon on the share the folder itself is on stays allowed:
+/// that share is already open, and a NAS's own folder icons live there.
+pub fn icon_on_another_computer(icon: &Path, from: Option<&Path>) -> bool {
+    match remote_root(icon) {
+        None => false,
+        Some(root) => root.is_empty() || from.and_then(remote_root).is_none_or(|own| own != root),
+    }
+}
+
+/// Expands `%NAME%` references to the folders icon files are kept in ([`ICON_PATH_VARS`]); every other name stays as written.
 pub fn expand_env(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
@@ -234,7 +292,7 @@ pub fn expand_env(s: &str) -> String {
         out.push_str(&rest[..a]);
         let after = &rest[a + 1..];
         match after.find('%') {
-            Some(b) if b > 0 && std::env::var(&after[..b]).is_ok() => {
+            Some(b) if b > 0 && ICON_PATH_VARS.iter().any(|v| v.eq_ignore_ascii_case(&after[..b])) && std::env::var(&after[..b]).is_ok() => {
                 out.push_str(&std::env::var(&after[..b]).unwrap_or_default());
                 rest = &after[b + 1..];
             }
@@ -330,6 +388,32 @@ mod tests {
         assert_eq!(expand_env("%NO_SUCH_VAR_X%\\a"), "%NO_SUCH_VAR_X%\\a");
         if let Ok(r) = std::env::var("SystemRoot") {
             assert_eq!(expand_env(r"%SystemRoot%\x"), format!(r"{r}\x"));
+            assert_eq!(expand_env(r"%systemroot%\x"), format!(r"{r}\x"), "any letter case, as Windows reads them");
         }
+        // a variable that is no icon folder stays as written, whatever it holds (PATH is set on every PC)
+        assert!(std::env::var("PATH").is_ok());
+        assert_eq!(expand_env(r"\\host\%PATH%\a.ico"), r"\\host\%PATH%\a.ico");
+    }
+
+    /// The private report of 2026-12-15: an icon on another computer is not opened; one on the folder's own share or on a drive is.
+    #[test]
+    fn an_icon_on_another_computer_is_told_from_one_at_home() {
+        let p = Path::new;
+        // on a drive, or beside the folder: never another computer
+        assert!(!icon_on_another_computer(p(r"C:\Windows\System32\shell32.dll"), Some(p(r"D:\Music"))));
+        assert!(!icon_on_another_computer(p(r"\\?\C:\Icons\a.ico"), None));
+        assert!(!icon_on_another_computer(p("folder.ico"), Some(p(r"\\nas\media\Films"))));
+        // another host, from a local folder, from a shortcut, or from a folder on a different share or server
+        assert!(icon_on_another_computer(p(r"\\evil\x\a.ico"), Some(p(r"D:\Music"))));
+        assert!(icon_on_another_computer(p(r"\\evil\x\a.ico"), None));
+        assert!(icon_on_another_computer(p(r"\\evil\x\a.ico"), Some(p(r"\\nas\media\Films"))));
+        assert!(icon_on_another_computer(p(r"\\nas\other\a.ico"), Some(p(r"\\nas\media\Films"))));
+        assert!(icon_on_another_computer(p(r"\\?\UNC\evil\x\a.ico"), Some(p(r"D:\Music"))));
+        assert!(icon_on_another_computer(p("//evil/x/a.ico"), Some(p(r"D:\Music"))));
+        // the share the folder is on is already open (a NAS's own icons), in any letter case and spelling
+        assert!(!icon_on_another_computer(p(r"\\NAS\Media\icons\a.ico"), Some(p(r"\\nas\media\Films"))));
+        assert!(!icon_on_another_computer(p(r"\\?\UNC\nas\media\a.ico"), Some(p(r"\\nas\media\Films"))));
+        // a device path is no icon file
+        assert!(icon_on_another_computer(p(r"\\.\pipe\x"), Some(p(r"D:\Music"))));
     }
 }

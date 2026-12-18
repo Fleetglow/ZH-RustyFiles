@@ -112,34 +112,60 @@ fn orient(img: DynamicImage, o: u8) -> DynamicImage {
     }
 }
 
+/// The most frames of one animation that are kept, and the most bytes all its kept frames may take together.
+///
+/// WHY (a private security report, 2026-12-15). Every frame was decoded and kept, whatever their number: a frame costs a few bytes in
+/// the file and up to `max_side` squared times four in memory, so a small file could ask for more memory than there is, and a
+/// refused allocation ends the whole program. An animation longer than this plays as far as it was read.
+const MAX_FRAMES: usize = 4096;
+const MAX_FRAME_BYTES: usize = 768 << 20;
+
+/// What a decoder of ours may allocate for one picture: the image crate's own default (512 MB), said out loud because the decoders
+/// made directly (`animated`) start with no limit at all.
+fn decode_limits() -> image::Limits {
+    image::Limits::default()
+}
+
 fn frames_of<'a>(frames: image::Frames<'a>, max_side: u32) -> anyhow::Result<Vec<(Bgra, u32)>> {
     let mut out = Vec::new();
+    let mut kept = 0usize;
     for f in frames {
         let f = f?;
         let (n, d) = f.delay().numer_denom_ms();
         let ms = if d == 0 { 100 } else { (n / d).max(20) };
-        out.push((to_bgra(shrink(f.into_buffer(), max_side)), ms));
+        let frame = to_bgra(shrink(f.into_buffer(), max_side));
+        kept = kept.saturating_add(frame.data.len());
+        out.push((frame, ms));
+        if out.len() >= MAX_FRAMES || kept >= MAX_FRAME_BYTES {
+            break;
+        }
     }
     Ok(out)
 }
 
 /// Animasyonlu GIF / APNG / WebP: birden çok kare varsa onları döner.
 fn animated(bytes: &[u8], format: image::ImageFormat, max_side: u32) -> Option<Vec<(Bgra, u32)>> {
+    use image::ImageDecoder;
     use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
     let frames = match format {
-        image::ImageFormat::Gif => frames_of(GifDecoder::new(Cursor::new(bytes)).ok()?.into_frames(), max_side).ok()?,
+        image::ImageFormat::Gif => {
+            let mut d = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            d.set_limits(decode_limits()).ok()?;
+            frames_of(d.into_frames(), max_side).ok()?
+        }
         image::ImageFormat::Png => {
-            let d = PngDecoder::new(Cursor::new(bytes)).ok()?;
+            let d = PngDecoder::with_limits(Cursor::new(bytes), decode_limits()).ok()?;
             if !d.is_apng().ok()? {
                 return None;
             }
             frames_of(d.apng().ok()?.into_frames(), max_side).ok()?
         }
         image::ImageFormat::WebP => {
-            let d = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut d = WebPDecoder::new(Cursor::new(bytes)).ok()?;
             if !d.has_animation() {
                 return None;
             }
+            d.set_limits(decode_limits()).ok()?;
             frames_of(d.into_frames(), max_side).ok()?
         }
         _ => return None,
@@ -157,9 +183,22 @@ fn with_image_crate_oriented(
     default_orientation: u8,
     resize: fn(RgbaImage, u32) -> RgbaImage,
 ) -> anyhow::Result<Decoded> {
-    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    with_image_crate_frames(bytes, max_side, default_orientation, resize, true)
+}
+
+/// [`with_image_crate_oriented`]; with `animate` false an animation gives its first frame alone and no other is decoded (a
+/// thumbnail shows one picture).
+fn with_image_crate_frames(
+    bytes: &[u8],
+    max_side: u32,
+    default_orientation: u8,
+    resize: fn(RgbaImage, u32) -> RgbaImage,
+    animate: bool,
+) -> anyhow::Result<Decoded> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(decode_limits());
     let format = reader.format().ok_or_else(|| anyhow!("unknown format"))?;
-    if let Some(frames) = animated(bytes, format, max_side) {
+    if animate && let Some(frames) = animated(bytes, format, max_side) {
         let (width, height) = (frames[0].0.width, frames[0].0.height);
         return Ok(Decoded { source: DecodedSource::Image, frames, orientation: 1, exif: Vec::new(), width, height });
     }
@@ -187,10 +226,22 @@ fn svg(bytes: &[u8], max_side: u32) -> anyhow::Result<Decoded> {
     svg_sized(bytes, max_side, false)
 }
 
+/// usvg's options for an SVG file that comes from anywhere: an `<image href>` may only carry its picture inside the file
+/// (`data:`). usvg's default opens whatever path the href names, so showing a folder with an SVG in it made rustyfiles read
+/// any local file, or connect to another computer's share and offer the user's sign-in there (reported privately). Icon packs
+/// were already drawn this way (`icon_theme.rs`).
+pub(crate) fn svg_options<'a>() -> resvg::usvg::Options<'a> {
+    use resvg::usvg;
+    usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver { resolve_data: usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _| None) },
+        ..usvg::Options::default()
+    }
+}
+
 /// `exact`: the converter asked for this longest side, so a small drawing is drawn that big too (the viewer stops at 1024).
 fn svg_sized(bytes: &[u8], max_side: u32, exact: bool) -> anyhow::Result<Decoded> {
     use resvg::{tiny_skia, usvg};
-    let mut opt = usvg::Options::default();
+    let mut opt = svg_options();
     // sistem yazı tipleri yalnız metin içeren SVG'de gerekir; yüklemesi pahalı, bir kez yapılır
     if bytes.windows(5).any(|w| w == b"<text") {
         static FONTS: std::sync::OnceLock<std::sync::Arc<usvg::fontdb::Database>> = std::sync::OnceLock::new();
@@ -207,9 +258,12 @@ fn svg_sized(bytes: &[u8], max_side: u32, exact: bool) -> anyhow::Result<Decoded
     let (w, h) = (size.width().max(1.0), size.height().max(1.0));
     // küçük SVG'ler net görünsün diye en az 1024 piksele büyütülür
     let target = max_side.min(4096).max(1) as f32;
-    let s = (if exact && max_side < u32::MAX { target } else { target.min(w.max(h).max(1024.0)) } / w.max(h)).max(0.01);
-    let (pw, ph) = ((w * s).ceil() as u32, (h * s).ceil() as u32);
-    let mut pix = tiny_skia::Pixmap::new(pw.max(1), ph.max(1)).ok_or_else(|| anyhow!("svg size"))?;
+    let s = if exact && max_side < u32::MAX { target } else { target.min(w.max(h).max(1024.0)) } / w.max(h);
+    // (no floor on the scale: one of 0.01 drew a drawing that declares 2,000,000 px as 20,000 × 20,000, 1.6 GB for a
+    // thumbnail; the longest side is never more than the 4096 asked for at most)
+    let side = |v: f32| ((v * s).ceil() as u32).clamp(1, 4096);
+    let (pw, ph) = (side(w), side(h));
+    let mut pix = tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| anyhow!("svg size"))?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(s, s), &mut pix.as_mut());
     // tiny-skia önceden çarpılmış RGBA verir: düz alfaya çevir
     let mut data = pix.take();
@@ -451,7 +505,7 @@ pub fn dimensions(path: &Path) -> Option<(u32, u32)> {
     }
     if ext == "svg" || ext == "svgz" {
         let bytes = std::fs::read(path).ok()?;
-        let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).ok()?;
+        let tree = resvg::usvg::Tree::from_data(&bytes, &svg_options()).ok()?;
         return Some((tree.size().width().round() as u32, tree.size().height().round() as u32));
     }
     // (issue 1318: read from the file's own header; without Windows' JPEG XL codec the WIC reading below fails and DirectLook's
@@ -542,7 +596,7 @@ fn jxl_size<R: Read + Seek>(r: &mut R) -> Option<(u32, u32)> {
         Some(v)
     };
     let small = bits(1)? == 1;
-    let mut side = |bits: &mut dyn FnMut(usize) -> Option<u32>| -> Option<u32> {
+    let side = |bits: &mut dyn FnMut(usize) -> Option<u32>| -> Option<u32> {
         if small {
             return Some((bits(5)? + 1) * 8);
         }
@@ -637,9 +691,21 @@ fn orient_raw_wic(mut decoded: Decoded, orientation: u8, preview_size: Option<(u
 }
 
 /// A picture's thumbnail from our own decoders alone, its longer side at most `size`, turned upright: for when the shell gives none.
+///
+/// Bounded on purpose (a private security report, 2026-12-15): this runs for every row of a folder nobody clicked in, so a file is
+/// not read at all beyond [`OWN_THUMBNAIL_MAX_FILE`], and of an animation only the first frame is decoded.
 pub(crate) fn own_picture_thumbnail(path: &Path, size: u32) -> Option<Bgra> {
-    decode_full_with_orientation(path, size, None, None).ok()?.frames.into_iter().next().map(|(b, _)| b)
+    if std::fs::metadata(path).ok()?.len() > OWN_THUMBNAIL_MAX_FILE {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let decoded = with_image_crate_frames(&bytes, size, 1, shrink, false).or_else(|_| wic(path, size)).ok()?;
+    decoded.frames.into_iter().next().map(|(b, _)| b)
 }
+
+/// The largest picture file our own decoders make a thumbnail of (a 100-megapixel JPEG or a layered TIFF fits; beyond it the row
+/// keeps its icon).
+const OWN_THUMBNAIL_MAX_FILE: u64 = 256 << 20;
 
 fn decode_full_with_orientation(
     path: &Path,
@@ -700,6 +766,42 @@ fn decode_full_with_orientation(
 
 #[cfg(test)]
 mod tests {
+    /// An SVG's `<image href>` naming a file on the disk draws nothing: only pictures inside the file are drawn.
+    #[test]
+    fn an_svg_does_not_draw_a_file_its_image_names() {
+        let dir = std::env::temp_dir().join(format!("rf-svg-href-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("red.png");
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255])).save(&png).unwrap();
+        let href = png.display().to_string().replace('&', "&amp;");
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image width="8" height="8" href="{href}"/></svg>"#);
+        let d = super::svg_sized(svg.as_bytes(), 16, true).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(d.frames[0].0.data.chunks_exact(4).all(|p| p[3] == 0), "the file's pixels were drawn");
+        // (a picture inside the file still is)
+        let mut data = Vec::new();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([255, 0, 0, 255])).write_to(&mut std::io::Cursor::new(&mut data), image::ImageFormat::Png).unwrap();
+        let b64: String = data
+            .chunks(3)
+            .flat_map(|c| {
+                const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+                (0..4).map(move |i| if i <= c.len() { A[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' })
+            })
+            .collect();
+        let inline = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image width="8" height="8" href="data:image/png;base64,{b64}"/></svg>"#);
+        let d = super::svg_sized(inline.as_bytes(), 16, true).unwrap();
+        assert!(d.frames[0].0.data.chunks_exact(4).any(|p| p[3] == 255));
+    }
+
+    /// A drawing that declares a huge size is drawn no bigger than asked.
+    #[test]
+    fn a_huge_svg_is_drawn_at_the_size_asked() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="2000000" height="2000000"><rect width="100%" height="100%" fill="red"/></svg>"#;
+        let d = super::svg_sized(svg.as_bytes(), 256, false).unwrap();
+        assert!(d.frames[0].0.width <= 256 && d.frames[0].0.height <= 256, "{}x{}", d.frames[0].0.width, d.frames[0].0.height);
+    }
+
     /// Issue 1318: a JPEG XL file's size comes from its own header, so DirectLook fits the window to it even where Windows has no
     /// JPEG XL codec (the picture then came from a thumbnail handler and the window stayed at 800 × 600).
     #[test]
@@ -899,5 +1001,32 @@ mod tests {
         let f = &d.frames[0].0;
         let i = ((2 * f.width + 60) * 4) as usize;
         assert_eq!(&f.data[i..i + 4], &[30, 30, 200, 255]);
+    }
+    /// The private report of 2026-12-15: a thumbnail decodes one frame of an animation, whatever the file is called, and the
+    /// animation itself is read with the decoder's limits on.
+    #[test]
+    fn a_thumbnail_takes_one_frame_of_an_animation_and_the_preview_takes_them_all() {
+        use image::codecs::gif::GifEncoder;
+        let mut gif = Vec::new();
+        {
+            let mut enc = GifEncoder::new(&mut gif);
+            for i in 0..6u8 {
+                let frame = image::Frame::new(RgbaImage::from_pixel(16, 12, image::Rgba([i * 40, 10, 10, 255])));
+                enc.encode_frame(frame).unwrap();
+            }
+        }
+        let all = with_image_crate_frames(&gif, 64, 1, shrink, true).unwrap();
+        assert_eq!(all.frames.len(), 6);
+        let one = with_image_crate_frames(&gif, 64, 1, shrink, false).unwrap();
+        assert_eq!(one.frames.len(), 1);
+        assert_eq!((one.width, one.height), (16, 12));
+        // named as a PNG, the way Windows gives no thumbnail for it and ours is asked
+        let dir = std::env::temp_dir().join(format!("rf-own-thumb-anim-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("animation.png");
+        std::fs::write(&file, &gif).unwrap();
+        let b = own_picture_thumbnail(&file, 64).expect("the first frame");
+        assert_eq!((b.width, b.height), (16, 12));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

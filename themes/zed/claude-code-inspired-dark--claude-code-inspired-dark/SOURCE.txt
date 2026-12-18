@@ -1,0 +1,5 @@
+Repository: https://github.com/ericbuess/claude-code-inspired-dark
+File: themes/claude-code-inspired-dark.json
+Commit: c8c4987c936b917d4d3187dcf19381a65cc7acff
+Zed extension: claude-code-inspired-dark
+Licence: MIT (Copyright (c) 2024 Eric Buess)

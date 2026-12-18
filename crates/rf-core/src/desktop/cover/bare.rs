@@ -94,7 +94,7 @@ pub enum Backdrop {
 /// solid colour), the monitor has one and `readable` says its file can be opened; in every other case the background colour is drawn
 /// (never a black or transparent window). A slideshow or Spotlight background shows the picture Windows reports for the monitor.
 pub fn backdrop_for(wp: &Wallpaper, index: usize, readable: &dyn Fn(&Path) -> bool) -> Backdrop {
-    let picture = wp.pictures().into_iter().nth(index).flatten();
+    let picture = wp.pictures_with(readable).into_iter().nth(index).flatten();
     match picture {
         Some(path) if wp.kind != BackgroundKind::SolidColor && readable(&path) => Backdrop::Picture { path, position: wp.position },
         _ => Backdrop::Colour(wp.background),

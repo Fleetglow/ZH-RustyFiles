@@ -1,0 +1,5 @@
+Repository: https://github.com/rvdeguzman/ars-goetia-zed
+File: themes/barbatos.json
+Commit: e65b6ffe2e5b39003836ada2ebdc3ef4cbd9ddea
+Zed extension: ars-goetia-theme
+Licence: MIT (Copyright (c) 2026 rvdeguzman)

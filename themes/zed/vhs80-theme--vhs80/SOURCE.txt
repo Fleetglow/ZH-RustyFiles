@@ -1,0 +1,5 @@
+Repository: https://github.com/tahayvr/vhs80-zed
+File: themes/vhs80.json
+Commit: 825ad27737cd2b4623ee1eac11517dc3aa901fdb
+Zed extension: vhs80-theme
+Licence: MIT (Copyright (c) 2026 tahayvr)

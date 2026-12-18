@@ -1,0 +1,5 @@
+Repository: https://github.com/hsjoberg/zedsong
+File: themes/earthsong.json
+Commit: b61d08a5ccf7a3b6eb340de4f5933116f79fb57f
+Zed extension: earthsong-theme
+Licence: MIT (Copyright (c) 2014 Dayle Rees)

@@ -1,0 +1,5 @@
+Repository: https://github.com/athxx/zed-theme-rainbow
+File: themes/rainbow.json
+Commit: 7391d2e838f0b0c7635ee88f49f9a5ea90ef56c0
+Zed extension: rainbow
+Licence: MIT (Copyright (c) 2024 Catppuccin)

@@ -981,3 +981,34 @@ fn a_changed_band_of_another_dock_is_told_again_while_explorer_keeps_the_bands()
     c.set_other_bands(&mut w, vec![]);
     assert_eq!(w.calls.last().map(String::as_str), Some("dock.others:"));
 }
+
+#[test]
+fn a_full_screen_program_on_one_monitor_does_not_keep_the_other_monitors_taskbar_visible() {
+    let (mut c, mut w) = settled();
+    // the video is full screen on monitor A; Explorer shows B's taskbar (parked below its edge) again
+    w.fullscreen_active = true;
+    w.fullscreen_on = vec!["A".into()];
+    {
+        let mut desktop = w.desktop.borrow_mut();
+        let secondary = desktop.iter_mut().find(|bar| bar.class == SECONDARY).unwrap();
+        secondary.rect = [-1440, 2357, 0, 2405];
+        secondary.visible = true;
+    }
+    let (sets, dock) = (w.work_sets.len(), w.count("dock."));
+    w.now += 1_000;
+    c.tick(&mut w);
+    assert_eq!(w.count("hide:1002"), 1, "B's taskbar is hidden again: {:?}", w.calls);
+    assert_eq!(w.count("hide:1001"), 0, "the full-screen monitor's own taskbar window is left alone");
+    assert_eq!((w.work_sets.len(), w.count("dock.")), (sets, dock), "no work area and no dock edge change meanwhile");
+}
+
+#[test]
+fn a_taskbar_on_the_full_screen_monitor_is_not_hidden_again() {
+    let (mut c, mut w) = settled();
+    w.fullscreen_active = true;
+    w.fullscreen_on = vec!["A".into()];
+    w.desktop.borrow_mut().iter_mut().find(|bar| bar.class == PRIMARY).unwrap().visible = true;
+    w.now += 1_000;
+    c.tick(&mut w);
+    assert_eq!(w.count("hide:"), 0, "{:?}", w.calls);
+}

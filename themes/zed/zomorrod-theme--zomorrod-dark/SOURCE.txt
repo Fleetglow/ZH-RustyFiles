@@ -1,0 +1,5 @@
+Repository: https://github.com/AliNayreez/zomorrod-theme
+File: themes/zomorrod.json
+Commit: 4cb1d9c85a15323c3fe2055d1f57078ba4fb7dca
+Zed extension: zomorrod-theme
+Licence: MIT (Copyright (c) 2025 Ali Nayreez)

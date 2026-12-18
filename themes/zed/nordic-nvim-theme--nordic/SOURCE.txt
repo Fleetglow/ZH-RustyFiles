@@ -1,0 +1,5 @@
+Repository: https://github.com/kislikjeka/zed-theme-nordic
+File: themes/nordic-nvim.json
+Commit: 01e36542cc2687cdf3c62b585ca95de996d9593a
+Zed extension: nordic-nvim-theme
+Licence: MIT (Copyright (c) 2024 Evgeny Kislichenko)

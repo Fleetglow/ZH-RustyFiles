@@ -1,0 +1,5 @@
+Repository: https://github.com/WangWindow/dracula-theme-zed
+File: themes/dracula-flat.json
+Commit: 354360e9191d534390037ba2a0e2066f5ae67d86
+Zed extension: dracula-flat
+Licence: MIT (Copyright (c) 2025 Dracula Theme)

@@ -1,0 +1,5 @@
+Repository: https://github.com/vikpe/synthwave-alpha-zed
+File: themes/synthwave-alpha.json
+Commit: 41af02088b2372ebb096e5958c0a46b991ad7a84
+Zed extension: synthwave-alpha-theme
+Licence: MIT (Copyright (c) 2025 Viktor Persson)

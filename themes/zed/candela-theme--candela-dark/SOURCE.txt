@@ -1,0 +1,5 @@
+Repository: https://github.com/xXCHAVOTAXx/candela-theme
+File: themes/candela.json
+Commit: 7dcfffa150e27cf557bb8680506f046f10186118
+Zed extension: candela-theme
+Licence: MIT (Copyright (c) 2026 Salvador Hernández Galindo)

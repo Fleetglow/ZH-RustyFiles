@@ -1,0 +1,5 @@
+Repository: https://github.com/Jean-Tinland/zed-theme-night-shift
+File: themes/night-shift.json
+Commit: b0f6c5835920411ec78da64791d5a9ba94870ac5
+Zed extension: night-shift
+Licence: MIT (Copyright (c) 2025 Jean Tinland)

@@ -673,6 +673,36 @@ pub fn shortcut_of(app: &App) -> Option<PathBuf> {
     pick_shortcut(&shortcut_files(), &app.name)
 }
 
+/// A shortcut file for `app`, for a drag out of Start or "Create desktop shortcut": the Start menu's own shortcut for a classic app
+/// ([`shortcut_of`]), and for a packaged app, which has no file (Claude, Calculator, reported on Discord on 2026-12-13), one made in
+/// `cache` from its AppsFolder item and kept there, named after the app (made once; the file is only read after that). `None`: none
+/// could be found or made. Reads and may write the disk: a worker thread.
+pub fn link_for(app: &App, cache: &Path) -> Option<PathBuf> {
+    if !looks_packaged(&app.id) {
+        return shortcut_of(app);
+    }
+    let link = cache.join(format!("{}.lnk", link_file_name(&app.name, &app.id)));
+    if link.is_file() {
+        return Some(link);
+    }
+    std::fs::create_dir_all(cache).ok()?;
+    match crate::shortcut::create_for_item(&link, &format!("shell:AppsFolder\\{}", app.id)) {
+        Ok(()) => Some(link),
+        Err(e) => {
+            log::warn!("start: no shortcut could be made for the packaged app {}: {e:#}", app.id);
+            None
+        }
+    }
+}
+
+/// The file name (without `.lnk`) of a shortcut for an app called `name`: the name with the characters Windows does not allow in a file
+/// name taken out, or the app's id when nothing is left. Pure.
+pub fn link_file_name(name: &str, id: &str) -> String {
+    let clean = |s: &str| s.chars().filter(|c| !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') && !c.is_control()).collect::<String>().trim().trim_end_matches('.').to_string();
+    let n = clean(name);
+    if n.is_empty() { clean(id) } else { n }
+}
+
 /// Copies a shortcut into a folder of its own under `root` and returns the copy, named as the original. THE DRAG CARRIES THE COPY: a
 /// target that moves what it is given (a same-drive drop in a program that moves by default) would otherwise take the shortcut out of
 /// the Start menu, and a move from the all-users folder asks for administrator rights. The copy is the target's to move or copy; the
@@ -893,6 +923,13 @@ mod folder_tests {
 mod tests {
     use super::*;
     use crate::dock::model::IconSource;
+
+    #[test]
+    fn a_packaged_apps_shortcut_is_named_after_the_app() {
+        assert_eq!(link_file_name("Claude", "Claude_pzs8sxrjxfjjc!Claude"), "Claude");
+        assert_eq!(link_file_name("Paint 3D: Edit?", "x!y"), "Paint 3D Edit");
+        assert_eq!(link_file_name("  ...  ", "Microsoft.App_8wekyb3d8bbwe!App"), "Microsoft.App_8wekyb3d8bbwe!App", "nothing left of the name");
+    }
 
     fn pin(id: &str) -> Pin {
         Pin { id: id.into(), name: id.into(), folder: None }

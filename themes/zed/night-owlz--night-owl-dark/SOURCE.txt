@@ -1,0 +1,5 @@
+Repository: https://github.com/elGusto/night-owlz
+File: themes/NightOwl.json
+Commit: 29b5fedfee923b2598d97520962215d26d51d67d
+Zed extension: night-owlz
+Licence: MIT (Copyright (c) 2018 Sarah Drasner)

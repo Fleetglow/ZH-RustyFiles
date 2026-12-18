@@ -1,0 +1,5 @@
+Repository: https://github.com/zacesshq/themes
+File: editors/zed/themes/zacess.json
+Commit: f8180b518250ed34eb8b7998c23f386139f4e546
+Zed extension: zacess-themes
+Licence: MIT (Copyright (c) 2026 Zacess <https://zacess.com>)

@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/yue-theme-zed
+File: themes/yue.json
+Commit: 078f75e28906e2a9c128122ff34c1bbeb5c6cb08
+Zed extension: yue-theme
+Licence: MIT (Copyright (c) 2024 blaqat)

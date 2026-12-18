@@ -1,0 +1,5 @@
+Repository: https://github.com/franqong/nordppuccin-zed
+File: themes/nordppuccin.json
+Commit: 86ca7431af9efe30499d579350b915ca8428a196
+Zed extension: nordppuccin-theme
+Licence: MIT (Copyright (c) 2026 franqong)

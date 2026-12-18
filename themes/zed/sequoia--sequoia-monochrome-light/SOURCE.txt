@@ -1,0 +1,5 @@
+Repository: https://github.com/HarshNarayanJha/zed-sequoia-theme
+File: themes/sequoia.json
+Commit: be0c840510c5c8ed583bc723c3bdfcabdd077859
+Zed extension: sequoia
+Licence: MIT (Copyright (c) 2022 Sequoia Theme)

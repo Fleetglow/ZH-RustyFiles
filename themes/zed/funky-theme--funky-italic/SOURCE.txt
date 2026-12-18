@@ -1,0 +1,5 @@
+Repository: https://github.com/maxgb23/funky-theme
+File: zed/themes/funky-theme.json
+Commit: 094582119c9281602be7a17840f88695df005613
+Zed extension: funky-theme
+Licence: MIT (Copyright (c) 2026 MaxGB23)

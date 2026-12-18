@@ -1,0 +1,5 @@
+Repository: https://github.com/armync/ArminC-Sweet-Dracula-Zed
+File: themes/sweet-dracula.json
+Commit: 43578cbdf3f64795f5cb76c37adccdf5eea8cb99
+Zed extension: sweet-dracula
+Licence: MIT (Copyright (c) 2026 Armin Chanchian)

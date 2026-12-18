@@ -1,0 +1,5 @@
+Repository: https://github.com/aramb-dev/akhdar-by-aramb-dev-theme
+File: themes/new-theme.json
+Commit: d8ce2eb0644658daeda385af42da03a7f9c77e69
+Zed extension: akhdar-by-aramb-dev-theme
+Licence: MIT (Copyright (c) 2025 Abdur-Rahman A. Bilal)

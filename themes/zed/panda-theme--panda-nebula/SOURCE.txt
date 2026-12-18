@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/panda-theme-zed
+File: themes/panda.json
+Commit: 83040d916d5008e3d72aada8d6adab6258ec70f0
+Zed extension: panda-theme
+Licence: MIT (Copyright (c) 2024 blaqat)

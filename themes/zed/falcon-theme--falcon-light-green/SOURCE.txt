@@ -1,0 +1,5 @@
+Repository: https://github.com/panxiaoan/falcon-zed-themes
+File: themes/light-green.json
+Commit: cbe90a43750e7a2bf4dd6b447b891296c2241007
+Zed extension: falcon-theme
+Licence: MIT (Copyright (c) 2026-Present Falcon Zed Themes)

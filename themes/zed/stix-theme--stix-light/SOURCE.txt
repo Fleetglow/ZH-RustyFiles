@@ -1,0 +1,5 @@
+Repository: https://github.com/GhostVox/Stix
+File: themes/subliminal-zed.json
+Commit: 185804b70cab72d6f92ae060b1037b557c22c3e6
+Zed extension: stix-theme
+Licence: MIT (Copyright (c) 2026 Brent)

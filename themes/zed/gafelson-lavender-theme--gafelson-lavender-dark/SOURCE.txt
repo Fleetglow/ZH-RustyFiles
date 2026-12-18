@@ -1,0 +1,5 @@
+Repository: https://github.com/devmor-j/gafelson-lavender-theme
+File: themes/gafelson-lavender.json
+Commit: 49ecd441bd717744dc99078fc8452fe2aa5c053d
+Zed extension: gafelson-lavender-theme
+Licence: MIT (Copyright 2026 Morteza Jamshidi)

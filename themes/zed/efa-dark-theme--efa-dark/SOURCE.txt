@@ -1,0 +1,5 @@
+Repository: https://github.com/valyefimov/zed-theme-efa-dark
+File: themes/efa-dark.json
+Commit: 7c0cb2abf775d0a863dee14aba03a08faa2c5cec
+Zed extension: efa-dark-theme
+Licence: MIT (Copyright (c) 2024 Yefimov Valentyn)

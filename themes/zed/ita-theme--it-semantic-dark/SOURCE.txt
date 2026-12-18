@@ -1,0 +1,5 @@
+Repository: https://github.com/ita-lang/ita-theme
+File: themes/ita-semantic.json
+Commit: a3cfd861d28872a9e6689ef9b590eb93dffc67e9
+Zed extension: ita-theme
+Licence: MIT (Copyright (c) 2026 Gabriel Aderaldo)

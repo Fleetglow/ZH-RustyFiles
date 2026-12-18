@@ -383,18 +383,25 @@ pub struct Metrics {
 pub fn metrics(liquid: bool) -> Metrics {
     // Settings › "Compact menus", at the size of Windows' own: its classic menu's rows are 22 px apart at 100 % with 12 px text; ours
     // keep 2 px more for their rounded highlight
-    if crate::settings::compact_menus() {
-        return if liquid {
+    let m = if crate::settings::compact_menus() {
+        if liquid {
             Metrics { row_h: 26.0, hl_h: 22.0, pad_x: 6.0, pad_y: 4.0, sep_h: 7.0, sep_inset: 8.0 }
         } else {
             Metrics { row_h: 24.0, hl_h: 0.0, pad_x: 4.0, pad_y: 4.0, sep_h: 7.0, sep_inset: 0.0 }
-        };
-    }
-    if liquid {
+        }
+    } else if liquid {
         Metrics { row_h: 34.0, hl_h: 29.0, pad_x: 8.0, pad_y: 6.0, sep_h: 9.0, sep_inset: 10.0 }
     } else {
         Metrics { row_h: 32.0, hl_h: 0.0, pad_x: 4.0, pad_y: 4.0, sep_h: 9.0, sep_inset: 0.0 }
-    }
+    };
+    scaled(m, crate::settings::text_scale())
+}
+
+/// The measures for Settings › Appearance › "Text size": the rows, the panel's padding and the separators grow and shrink with the text,
+/// as the rem paddings inside the rows do, in whole pixels.
+fn scaled(m: Metrics, scale: f32) -> Metrics {
+    let s = |v: f32| (v * scale).round();
+    Metrics { row_h: s(m.row_h), hl_h: s(m.hl_h), pad_x: s(m.pad_x), pad_y: s(m.pad_y), sep_h: s(m.sep_h), sep_inset: s(m.sep_inset) }
 }
 
 /// The top of the highlight capsule for a row whose top is `row_top`: centred in the row.
@@ -512,13 +519,23 @@ mod tests {
     // (named imports: `super::*` would bring gpui's own `test` attribute along and shadow the standard one)
     use super::{
         Glide, LENS_RIM, SL_BOX_H, SL_REST_H, SL_REST_W, SL_TRACK_H, SW_H, SW_STALE, SW_W, SwitchMotion, TickSlot, black, dropdown_fill, glide_pos, has_tick_column, highlight_fill,
-        highlight_top, metrics, row_in_view, slide_progress, slider_centre, slider_layout, slider_thumb, slider_track_fill, switch_thumb, switch_thumb_fill, switch_track_fill, tick_cell, tick_slot, white,
+        highlight_top, metrics, row_in_view, scaled, slide_progress, slider_centre, slider_layout, slider_thumb, slider_track_fill, switch_thumb, switch_thumb_fill, switch_track_fill, tick_cell, tick_slot, white,
     };
     use gpui_kit::{Rgba, hsla};
     use std::time::{Duration, Instant};
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-3
+    }
+
+    #[test]
+    fn rows_follow_the_text_size_in_whole_pixels() {
+        let m = metrics(true);
+        let big = scaled(m, 1.12);
+        assert_eq!((big.row_h, big.hl_h, big.pad_x, big.pad_y, big.sep_h, big.sep_inset), (38.0, 32.0, 9.0, 7.0, 10.0, 11.0));
+        let small = scaled(metrics(false), 0.87);
+        assert_eq!((small.row_h, small.hl_h, small.pad_x, small.pad_y, small.sep_h, small.sep_inset), (28.0, 0.0, 3.0, 3.0, 8.0, 0.0));
+        assert_eq!(scaled(m, 1.0), m);
     }
 
     #[test]

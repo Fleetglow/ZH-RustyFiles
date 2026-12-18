@@ -1,0 +1,5 @@
+Repository: https://github.com/c0mpiler/theme.ninja
+File: zed/themes/ninja.json
+Commit: d5b68d669c05355d9848f0eb1db7a1e800998692
+Zed extension: ninja
+Licence: MIT (Copyright (c) 2025 c0mpiler)

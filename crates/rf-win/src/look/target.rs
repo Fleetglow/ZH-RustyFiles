@@ -161,6 +161,39 @@ pub fn explorer_place_now(hwnd: isize) -> ExplorerPlace {
     }
 }
 
+/// File-system folders currently open in Windows File Explorer windows / tabs (deduplicated).
+/// Blocking COM call: run off the UI thread.
+pub fn open_explorer_folders() -> Vec<PathBuf> {
+    use windows::Win32::UI::Shell::{IFolderView, IPersistFolder2, SHGetNameFromIDList};
+    crate::shell::ensure_com();
+    let Ok(windows) = (unsafe { CoCreateInstance::<_, IShellWindows>(&ShellWindows, None, CLSCTX_ALL) }) else {
+        return Vec::new();
+    };
+    let Ok(count) = (unsafe { windows.Count() }) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for i in 0..count {
+        let Ok(disp) = (unsafe { windows.Item(&VARIANT::from(i)) }) else { continue };
+        let Some(browser) = browser_of(&disp) else { continue };
+        let Ok(view) = (unsafe { browser.QueryActiveShellView() }) else { continue };
+        let Ok(fv) = view.cast::<IFolderView>() else { continue };
+        let Ok(pf) = (unsafe { fv.GetFolder::<IPersistFolder2>() }) else { continue };
+        let Ok(pidl) = (unsafe { pf.GetCurFolder() }) else { continue };
+        let name = unsafe { SHGetNameFromIDList(pidl, SIGDN_FILESYSPATH) };
+        unsafe { CoTaskMemFree(Some(pidl as *const _)) };
+        let Ok(name) = name else { continue };
+        let folder = unsafe { name.to_string() }.ok();
+        unsafe { CoTaskMemFree(Some(name.0 as *const _)) };
+        let Some(f) = folder.filter(|s| !s.is_empty()) else { continue };
+        let p = PathBuf::from(f);
+        if !out.iter().any(|o| o.as_os_str().eq_ignore_ascii_case(p.as_os_str())) {
+            out.push(p);
+        }
+    }
+    out
+}
+
 /// The first selected item of a shell view, as a path.
 fn first_selected(view: &windows::Win32::UI::Shell::IShellView) -> Option<PathBuf> {
     let data: IDataObject = unsafe { view.GetItemObject(SVGIO_SELECTION) }.ok()?;

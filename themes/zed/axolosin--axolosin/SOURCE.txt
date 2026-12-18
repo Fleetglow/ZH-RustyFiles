@@ -1,0 +1,5 @@
+Repository: https://github.com/LightTreasure/axolosin-theme
+File: themes/axolosin.json
+Commit: 7a4c143144c25ede473fd2ad49f4f2d2742fc7fd
+Zed extension: axolosin
+Licence: MIT (Copyright (c) 2025 Alok Meshram)

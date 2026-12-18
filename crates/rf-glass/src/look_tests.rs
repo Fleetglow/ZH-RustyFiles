@@ -359,3 +359,28 @@ fn a_rim_cap_belongs_to_one_window_and_goes_with_its_glass() {
     super::set_rim_cap(0, Some(6.0));
     assert_eq!(super::rim_cap(0), None, "no window, no cap");
 }
+
+#[test]
+fn tint_opacity_override_clamps_and_anchors_on_shipped_midpoint() {
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+    assert_eq!(super::tint_opacity_override(), None);
+    super::set_tint_opacity_override(Some(1.5));
+    assert_eq!(super::tint_opacity_override(), Some(1.0));
+    super::set_tint_opacity_override(Some(f32::NAN));
+    assert_eq!(super::tint_opacity_override(), None);
+
+    for dark in [false, true] {
+        let mut mid = Look::regular(dark, &LookParams::DEFAULT);
+        let base = mid;
+        super::engine::apply_tint_opacity_override(&mut mid, dark, 0.5);
+        assert!(near(mid.tint[3], base.tint[3]) && near(mid.lum, base.lum));
+
+        let mut low = base;
+        super::engine::apply_tint_opacity_override(&mut low, dark, 0.0);
+        assert!(near(low.tint[3], 0.0) && near(low.lum, 1.0));
+
+        let mut high = base;
+        super::engine::apply_tint_opacity_override(&mut high, dark, 1.0);
+        assert!(high.tint[3] > base.tint[3]);
+    }
+}

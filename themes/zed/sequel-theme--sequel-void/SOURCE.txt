@@ -1,0 +1,5 @@
+Repository: https://github.com/sequelcore/zed-theme
+File: themes/sequel.json
+Commit: 32942be5ec720cd05d42a654147fb13934f4cbf4
+Zed extension: sequel-theme
+Licence: MIT (Copyright (c) 2026 Sequel)

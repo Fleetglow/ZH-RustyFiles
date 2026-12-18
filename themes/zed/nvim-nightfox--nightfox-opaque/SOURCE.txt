@@ -1,0 +1,5 @@
+Repository: https://github.com/cange/nightfox.zed
+File: themes/nvim-nightfox.json
+Commit: 4b15a615c35e09ae5aa173d765a07fd57f3ec34c
+Zed extension: nvim-nightfox
+Licence: MIT (Copyright (c) 2024 Christian Angermann)

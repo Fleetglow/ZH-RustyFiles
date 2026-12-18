@@ -34,6 +34,11 @@ pub fn is_msi(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"))
 }
 
+/// A setup information file. Windows gives it an Install verb of its own.
+pub fn is_inf(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("inf"))
+}
+
 /// A disk image Windows can mount as a drive.
 pub fn is_disk_image(p: &Path) -> bool {
     let e = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -126,6 +131,14 @@ mod tests {
         assert!(has_drop_handler(Path::new(r"C:\x\job.BAT")));
         assert!(!has_drop_handler(Path::new(r"C:\x\notes.rf-no-such-type")));
         assert!(!has_drop_handler(Path::new(r"C:\x\no-extension")));
+    }
+
+    #[test]
+    fn an_inf_file_is_told_by_its_extension() {
+        assert!(is_inf(Path::new("cursor.inf")));
+        assert!(is_inf(Path::new("cursor.INF")));
+        assert!(!is_inf(Path::new("cursor.ini")));
+        assert!(!is_inf(Path::new("no-extension")));
     }
 
     #[test]

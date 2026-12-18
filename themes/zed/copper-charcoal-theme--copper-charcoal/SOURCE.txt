@@ -1,0 +1,5 @@
+Repository: https://github.com/AntonZavalniuk/copper-charcoal-theme
+File: themes/copper-charcoal.json
+Commit: b6dbd6b5396e8d2da1bcda198d042081debe3ed9
+Zed extension: copper-charcoal-theme
+Licence: MIT (Copyright (c) 2026 Anton Zavalniuk)

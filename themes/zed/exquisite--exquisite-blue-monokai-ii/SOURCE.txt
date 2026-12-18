@@ -1,0 +1,5 @@
+Repository: https://github.com/xqsit94/zed-xqsit-theme
+File: themes/exquisite.json
+Commit: 6527f4483ad9370c002283c7866f1f443696200a
+Zed extension: exquisite
+Licence: MIT (Copyright (c) 2024 Manikandan B)

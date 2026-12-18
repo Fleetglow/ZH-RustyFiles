@@ -1,0 +1,5 @@
+Repository: https://github.com/chandruscm/intellij-light-theme-zed
+File: themes/intellij-light.json
+Commit: 70c2311a19671b399471066c5e8cf1ab0b504532
+Zed extension: intellij-light-theme
+Licence: MIT (Copyright (c) 2026 Chandramohan Sudar)

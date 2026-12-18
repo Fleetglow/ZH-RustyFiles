@@ -1,0 +1,5 @@
+Repository: https://github.com/skylissh/lotus-theme-zed
+File: themes/lotus.json
+Commit: 45e46ef39b8ca444fcb18572ea52844611b251d4
+Zed extension: lotus-theme
+Licence: MIT (Copyright (c) 2021 Catppuccin)

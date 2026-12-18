@@ -99,6 +99,7 @@ fn icons(pins: &[rf_win::dock::PinnedApp]) {
     let mut srcs: Vec<rf_win::dock::IconSource> = pins.iter().map(|p| p.icon.clone()).collect();
     srcs.push(rf_win::dock::Place::RecycleBin.icon_source());
     srcs.push(rf_win::dock::Place::Downloads.icon_source());
+    srcs.push(rf_win::dock::Place::TaskManager.icon_source());
     let mut total = Duration::ZERO;
     let mut worst = Duration::ZERO;
     for s in &srcs {

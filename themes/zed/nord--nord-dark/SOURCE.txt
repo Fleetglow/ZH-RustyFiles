@@ -1,0 +1,5 @@
+Repository: https://github.com/mikasius/zed-nord-theme
+File: themes/nord.json
+Commit: d0b459c49797aec598622bed992537e4a83688da
+Zed extension: nord
+Licence: MIT (Copyright (c) 2025 Sergei Metlenkin)

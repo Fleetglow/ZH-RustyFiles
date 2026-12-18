@@ -1,0 +1,5 @@
+Repository: https://github.com/nikitapashinsky/zoegi-theme
+File: themes/zoegi.json
+Commit: a21fef7af600ab6a1a21dd8e6e8b63b01f589b72
+Zed extension: zoegi-theme
+Licence: MIT (Copyright (c) 2025 Nikita Pashinsky)

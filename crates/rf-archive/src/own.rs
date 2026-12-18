@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 
-use super::{Cancelled, ExtractStats, PasswordError, Progress, names, sanitize, timeconv};
+use super::{Cancelled, ExtractStats, PasswordError, Progress, names, parwrite, sanitize, timeconv};
 
 /// rarchive's password answers as [`PasswordError`]; anything else as a message for the user.
 pub(crate) fn map_err(e: rarchive::Error) -> anyhow::Error {
@@ -96,11 +96,22 @@ struct Shared<'a> {
 struct DiskSink<'a> {
     sh: &'a Shared<'a>,
     open: Option<OpenFile>,
+    /// Solid archives: small members are collected in `small` and written by the pool.
+    pool: Option<&'a parwrite::ParWriter>,
+    small: Option<SmallFile>,
+}
+
+struct SmallFile {
+    wanted: PathBuf,
+    mtime: Option<std::time::SystemTime>,
+    data: Vec<u8>,
 }
 
 struct OpenFile {
     w: BufWriter<File>,
     target: PathBuf,
+    /// The file it takes the place of once it is whole (`crate::Taken::Replace`).
+    over: Option<PathBuf>,
     mtime: Option<std::time::SystemTime>,
     written: u64,
 }
@@ -196,7 +207,7 @@ impl rarchive::Sink for DiskSink<'_> {
             self.sh.stats.lock().unwrap().skipped += 1;
             return Ok(false);
         }
-        let rel = {
+        let at = {
             let mut relinked = self.sh.relinked.lock().unwrap_or_else(|p| p.into_inner());
             match crate::unlinked(self.sh.dest, &rel, e.is_dir, &mut relinked) {
                 Ok(r) => r,
@@ -206,12 +217,18 @@ impl rarchive::Sink for DiskSink<'_> {
                 }
             }
         };
-        let wanted = self.sh.dest.join(&rel);
+        let (wanted, over) = self.sh.only.settle(&rel, self.sh.dest.join(&at));
         if e.is_dir {
             std::fs::create_dir_all(&wanted)
                 .map_err(|x| self.fail(anyhow::Error::new(x).context(crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &wanted.display().to_string()))))?;
             self.sh.stats.lock().unwrap().dirs += 1;
             return Ok(false);
+        }
+        // the pool only makes new files: one that takes another's place is written below
+        if self.pool.is_some() && !over && e.size <= parwrite::SMALL {
+            *self.sh.current.lock().unwrap() = name;
+            self.small = Some(SmallFile { wanted, mtime: mtime(e), data: Vec::with_capacity(e.size as usize) });
+            return Ok(true);
         }
         if let Some(parent) = wanted.parent() {
             std::fs::create_dir_all(parent)
@@ -232,22 +249,26 @@ impl rarchive::Sink for DiskSink<'_> {
                 }
             }
         };
-        if target != wanted {
+        if target != wanted && !over {
             self.sh.stats.lock().unwrap().renamed += 1;
         }
         *self.sh.current.lock().unwrap() = name;
-        self.open = Some(OpenFile { w: BufWriter::with_capacity(1 << 20, file), target, mtime: mtime(e), written: 0 });
+        let over = (over && target != wanted).then_some(wanted);
+        self.open = Some(OpenFile { w: BufWriter::with_capacity(1 << 20, file), target, over, mtime: mtime(e), written: 0 });
         Ok(true)
     }
 
     fn data(&mut self, b: &[u8]) -> io::Result<()> {
         self.check_cancel()?;
-        let Some(o) = self.open.as_mut() else { return Ok(()) };
-        if let Err(x) = o.w.write_all(b) {
-            let target = o.target.display().to_string();
-            return Err(self.fail(anyhow::Error::new(x).context(crate::tr::tr("Yazılamadı: {target}").replace("{target}", &target.to_string()))));
+        if let Some(s) = self.small.as_mut() {
+            s.data.extend_from_slice(b);
+        } else if let Some(o) = self.open.as_mut() {
+            if let Err(x) = o.w.write_all(b) {
+                let target = o.target.display().to_string();
+                return Err(self.fail(anyhow::Error::new(x).context(crate::tr::tr("Yazılamadı: {target}").replace("{target}", &target.to_string()))));
+            }
+            o.written += b.len() as u64;
         }
-        o.written += b.len() as u64;
         let done = self.sh.done.fetch_add(b.len() as u64, Ordering::Relaxed) + b.len() as u64;
         if done > self.sh.max {
             return Err(self.fail(crate::too_big()));
@@ -256,6 +277,9 @@ impl rarchive::Sink for DiskSink<'_> {
     }
 
     fn end(&mut self, _: &rarchive::Entry) -> io::Result<()> {
+        if let (Some(s), Some(pool)) = (self.small.take(), self.pool) {
+            return pool.submit(s.wanted, s.data, s.mtime).map_err(|x| self.fail(x));
+        }
         let Some(o) = self.open.take() else { return Ok(()) };
         // flush + close (+ the antivirus scan) at normal priority; `file` drops before this
         let _io = IoPriority::raise();
@@ -269,6 +293,11 @@ impl rarchive::Sink for DiskSink<'_> {
         };
         if let Some(t) = o.mtime {
             let _ = file.set_modified(t);
+        }
+        drop(file);
+        if let Some(Err(x)) = o.over.map(|old| crate::put_over(&target, &old)) {
+            let _ = std::fs::remove_file(&target);
+            return Err(self.fail(x));
         }
         let mut st = self.sh.stats.lock().unwrap();
         st.files += 1;
@@ -287,6 +316,42 @@ impl Drop for DiskSink<'_> {
     }
 }
 
+/// Free bytes on the drive holding `dir` that this user may write (`None` where unknown: the check is then skipped).
+#[cfg(windows)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let w: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    unsafe { windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(windows::core::PCWSTR(w.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
+#[cfg(not(windows))]
+fn free_bytes(_: &Path) -> Option<u64> {
+    None
+}
+
+/// `Err` with what is needed and what there is when the unpacked size is known to be more than the free space.
+fn room(need: u64, free: Option<u64>) -> Result<()> {
+    let Some(free) = free.filter(|&f| need > f) else { return Ok(()) };
+    let gb = |n: u64| format!("{:.2} GB", n as f64 / (1u64 << 30) as f64);
+    Err(anyhow::anyhow!(crate::tr::tr("Yeterli yer yok: arşiv {need} olarak açılıyor, hedefte {free} boş yer var.").replace("{need}", &gb(need)).replace("{free}", &gb(free))))
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::room;
+
+    #[test]
+    fn refuses_only_when_it_is_known_not_to_fit() {
+        assert!(room(10, Some(9)).is_err());
+        assert!(room(10, Some(10)).is_ok());
+        assert!(room(10, None).is_ok(), "unknown free space: go ahead as before");
+        let e = room(9 << 30, Some(8 << 30)).unwrap_err().to_string();
+        assert!(e.contains("9.00 GB") && e.contains("8.00 GB"), "{e}");
+    }
+}
+
 /// Extracts with rarchive: members decode in parallel (low priority, so the machine stays
 /// responsive) and go straight to their files; this thread reports progress and relays
 /// cancellation.
@@ -298,14 +363,33 @@ pub(crate) fn extract(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ExtractStats> {
     // Validate every name before writing anything.
-    let mut total = 0u64;
+    let (mut total, mut small) = (0u64, 0usize);
     for e in a.entries() {
         let rel = sanitize(&display_name(e))?;
         if !e.is_dir && rel.as_deref().is_some_and(|r| only.wants(r)) {
             total += e.size;
+            small += (e.size <= parwrite::SMALL) as usize;
         }
     }
     std::fs::create_dir_all(dest).with_context(|| crate::tr::tr("Klasör oluşturulamadı: {path}").replace("{path}", &dest.display().to_string()))?;
+    // (issue 3236) a RAR that unpacks to more than the drive holds failed half way with "could not write"; say it before the first byte
+    let free = free_bytes(dest);
+    if room(total, free).is_err() {
+        // Files already in the destination are written over, and their room comes back: an archive unpacked a second time
+        // over its first copy fits where the plain sum says it does not. They are only looked for when the sum says no, so
+        // an ordinary extraction asks the disk nothing more.
+        let mut taken = 0u64;
+        for e in a.entries() {
+            if let Ok(Some(rel)) = sanitize(&display_name(e))
+                && !e.is_dir
+                && only.wants(&rel)
+                && let Ok(m) = std::fs::metadata(dest.join(&rel))
+            {
+                taken = taken.saturating_add(m.len());
+            }
+        }
+        room(total, free.map(|f| f.saturating_add(taken)))?;
+    }
     let sh = Shared {
         dest,
         only,
@@ -322,11 +406,30 @@ pub(crate) fn extract(
         let current = sh.current.lock().unwrap().clone();
         progress(Progress { done_bytes: sh.done.load(Ordering::Relaxed), total_bytes: total, current });
     };
+    // a solid archive decodes on one thread, which would also create every file, one by one
+    let pool = (a.is_solid() && small > 1).then(|| parwrite::ParWriter::new(parwrite::threads().min(small)));
     let result = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::channel();
         let (a, sh) = (&a, &sh);
         s.spawn(move || {
-            let r = a.extract_parallel(rarchive::threads(), || DiskSink { sh, open: None });
+            let mut r = a.extract_parallel(rarchive::threads(), || DiskSink { sh, open: None, pool: pool.as_ref(), small: None });
+            if let Some(pool) = pool {
+                if r.is_err() {
+                    pool.abandon();
+                }
+                match pool.finish() {
+                    Ok((files, bytes, renamed)) => {
+                        let mut st = sh.stats.lock().unwrap();
+                        st.files += files;
+                        st.bytes += bytes;
+                        st.renamed += renamed;
+                    }
+                    Err(x) => {
+                        sh.error.lock().unwrap().get_or_insert(x);
+                        r = r.and(Err(rarchive::Error::Io(io::Error::other("writing stopped"))));
+                    }
+                }
+            }
             let _ = tx.send(r);
         });
         loop {

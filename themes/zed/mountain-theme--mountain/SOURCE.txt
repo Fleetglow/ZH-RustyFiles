@@ -1,0 +1,5 @@
+Repository: https://github.com/xproklyatx/mountain-theme
+File: themes/mountain.json
+Commit: e689c76e30511199e3648557b9bbe090a6592445
+Zed extension: mountain-theme
+Licence: MIT (Copyright (c) 2024 Mountain)

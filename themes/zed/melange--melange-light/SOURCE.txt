@@ -1,0 +1,5 @@
+Repository: https://github.com/adorabilis/melange-zed
+File: themes/melange.json
+Commit: 7dde65395cacd2f35e1ba9be9660007c139d0bb7
+Zed extension: melange
+Licence: MIT (Copyright (c) 2024 adorabilis)

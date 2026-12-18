@@ -17,7 +17,8 @@ path = "src/bin/directlook.rs"
 # the speed test asks rustyfiles.com for a short result link (already in the tree through velopack)
 # socks-proxy: a SOCKS5 proxy in ALL_PROXY is used, not refused (issue 1243: the update check failed with "Connection refused"). The
 # feature has no dependencies of its own, and it reaches Velopack's downloads too (one ureq in the tree).
-ureq = { version = "3.5", features = ["socks-proxy"] }
+# (3.5 only: ureq 3.6 makes rustls use aws-lc-rs, a C library built with cmake, which the ARM64 build cannot assume)
+ureq = { version = "~3.5", features = ["socks-proxy"] }
 sha2.workspace = true
 rf-core.workspace = true
 # the Open/Save dialog request types (the DLL itself is a separate build output)
@@ -44,7 +45,7 @@ toml.workspace = true
 dirs.workspace = true
 crossbeam-channel.workspace = true
 futures.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "webp"] }
 raw-window-handle.workspace = true
 chrono.workspace = true
 unicode-bidi = "0.3"
@@ -55,8 +56,9 @@ rf-win.workspace = true
 rf-elevate = { path = "../rf-elevate" }
 # installer and auto-update (GitHub Releases)
 velopack = "=1.2.161"
-# Our fork (github.com/gelenmedya/gpui-pre-windows, hybrid GPU/CPU renderer); `gpui_windows::hybrid` is the public API.
-gpui-pre-windows = "0.3.11"
+
+# rf-gpui's Windows layer: the program's own entry points into it (drag and drop effects, smooth wheel, frame light/dark)
+gpui_platform_windows = "=0.3.0"
 windows-registry = "0.6"
 windows.workspace = true
 

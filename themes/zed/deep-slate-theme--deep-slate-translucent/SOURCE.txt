@@ -1,0 +1,5 @@
+Repository: https://github.com/Roter-S/deep-slate-theme
+File: themes/deep-slate.json
+Commit: c24d751085a645afdef217a6880088d12cb22a36
+Zed extension: deep-slate-theme
+Licence: MIT (Copyright (c) 2026 Roter-S)

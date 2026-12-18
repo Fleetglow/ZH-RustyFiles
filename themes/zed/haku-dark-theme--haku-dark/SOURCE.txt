@@ -1,0 +1,5 @@
+Repository: https://github.com/ArthurBrussee/haku_dark
+File: themes/haku-dark.json
+Commit: 8d7710a9ff5190458e139af7ca0a3671a8834c25
+Zed extension: haku-dark-theme
+Licence: MIT (Copyright (c) 2025 Arthur Brussee)

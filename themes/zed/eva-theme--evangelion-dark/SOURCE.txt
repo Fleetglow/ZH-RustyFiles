@@ -1,0 +1,5 @@
+Repository: https://github.com/Oneptica/Zed-Theme-Evangelion
+File: themes/evangelion.json
+Commit: 54db1ebd910f4d6d57a1d492d002c211a7026c52
+Zed extension: eva-theme
+Licence: MIT (Copyright (c) 2026 Oneptica)

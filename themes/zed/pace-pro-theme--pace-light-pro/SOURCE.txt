@@ -1,0 +1,5 @@
+Repository: https://github.com/VMachihin/pace-theme-pro
+File: themes/pace-pro.json
+Commit: 5bf91708531e66e5b7e8a8c7b3cd487a32a310a0
+Zed extension: pace-pro-theme
+Licence: MIT (Copyright (c) 2025 VitMach)

@@ -1,0 +1,5 @@
+Repository: https://github.com/lmarkmann/patina-theme
+File: themes/patina.json
+Commit: 5b789ef7ca0f42378bab8f3fb6e794f08ade0fd6
+Zed extension: patina-theme
+Licence: MIT (Copyright (c) 2026 Luis Markmann)

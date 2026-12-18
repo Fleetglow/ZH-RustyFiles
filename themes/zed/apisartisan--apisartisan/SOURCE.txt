@@ -1,0 +1,5 @@
+Repository: https://github.com/TCeason/zed-theme
+File: themes/apisartisan.json
+Commit: 12f5d0a12bb4081aaf794905549daa1cc6c7176e
+Zed extension: apisartisan
+Licence: MIT (Copyright (c) 2025 TCeason)

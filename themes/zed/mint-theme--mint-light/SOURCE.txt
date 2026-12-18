@@ -1,0 +1,5 @@
+Repository: https://github.com/Ivanopulo124/zed-theme-mint
+File: themes/mint-theme.json
+Commit: 8a68845457550404b9b82e7a81d378d214fe6ad0
+Zed extension: mint-theme
+Licence: MIT (Copyright (c) 2025 Ivan Narushevich.)

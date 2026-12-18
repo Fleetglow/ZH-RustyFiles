@@ -42,9 +42,10 @@
 <p align="center">
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-win-Setup.exe"><img alt="Download für Windows" src="https://img.shields.io/badge/Download_for_Windows-FF6A1A?style=for-the-badge&logo=windows11&logoColor=white"></a>
   <a href="https://github.com/gelenmedya/rustyfiles/releases/latest/download/rustyfiles-mac.dmg"><img alt="Download für macOS (Beta)" src="https://img.shields.io/badge/Download_for_macOS_(beta)-232326?style=for-the-badge&logo=apple&logoColor=white"></a>
+  <a href="https://sourceforge.net/projects/rustyfiles/"><img alt="Download from SourceForge" src="https://img.shields.io/badge/SourceForge-232326?style=for-the-badge&logo=sourceforge&logoColor=white"></a>
   <br>
   <a href="https://rustyfiles.com"><img alt="Website" src="https://img.shields.io/badge/rustyfiles.com-232326?style=flat-square&logo=googlechrome&logoColor=white"></a>
-  <a href="https://discord.gg/K2banZ36zJ"><img alt="Dem Discord beitreten" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
+  <a href="https://discord.gg/rustyfiles"><img alt="Dem Discord beitreten" src="https://img.shields.io/badge/Discord-5865F2?style=flat-square&logo=discord&logoColor=white"></a>
   <a href="https://github.com/sponsors/gelenmedya"><img alt="Auf GitHub sponsern" src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white"></a>
   <a href="https://www.buymeacoffee.com/ozerguzel"><img alt="Spendier mir einen Kaffee" src="https://img.shields.io/badge/Buy_me_a_coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black"></a>
   <br>
@@ -54,8 +55,8 @@
 > [!WARNING]
 > **Microsoft Defender und einige andere Virenscanner melden den Download unter Umständen als Trojaner (zum Beispiel
 > "Trojan:Win32/Wacatac.B!ml"). Das ist ein Fehlalarm.** Es ist eine Einschätzung per maschinellem Lernen über den kleinen Starter, den
-> das Installationsprogramm (Velopack) neben die App legt. Wir arbeiten daran: Die nächste Version ersetzt diesen Starter durch unseren
-> eigenen, aus diesem Repository gebaut, und wir warten auf ein Code-Signing-Zertifikat der SignPath Foundation, um jedes Release zu
+> das Installationsprogramm (Velopack) neben die App legt. Seit 1.1.6 ist dieser Starter unser eigener, aus diesem Repository gebaut (`crates/rf-launcher`), im Installationsprogramm, im portablen ZIP
+> und in jeder aktualisierten Kopie. Wir warten weiterhin auf ein Code-Signing-Zertifikat der SignPath Foundation, um jedes Release zu
 > signieren. Die Dateien wurden an Microsoft gemeldet. Details und Neuigkeiten in [#1200](https://github.com/gelenmedya/rustyfiles/issues/1200).
 
 > [!IMPORTANT]
@@ -230,23 +231,26 @@ Alle Zahlen: ein Rechner (Ryzen 7 9800X3D, 32 GB, NVMe-SSD, Windows 11), Novembe
 
 ## Was es kann
 
-- **Durchsuchen.** Tabs, die Sie in ein eigenes Fenster ziehen können, gespeicherte Sitzungen, zwei Fensterbereiche, Ansichten Details, Raster, Liste und Spalten, Gruppierung, ein Vorschaubereich, Farbmarkierungen, die Shelf, Netzwerkfreigaben und FTP.
+- **Durchsuchen.** Tabs, die Sie in ein eigenes Fenster ziehen können, gespeicherte Sitzungen, zwei Fensterbereiche, Ansichten Details, Raster, Liste, Spalten und Fotos, Gruppierung, ein Vorschaubereich, Farbmarkierungen, die Shelf, Netzwerkfreigaben, FTP und SFTP.
 - **Dateien.** Rückgängig und Wiederholen, Massenumbenennung, Ordnergrößen auf Anfrage, Speicherbelegung mit einer Treemap, das vollständige Kontextmenü des Explorers, Drag & Drop mit jeder anderen App.
 - **Archive.** ZIP, 7z, RAR, tar und ISO öffnen sich wie Ordner; ZIP, 7z und tar können darin bearbeitet werden.
+- **Konvertieren.** Rechtsklick › Konvertieren wandelt Bilder, Ton, Video, Dokumente, Tabellen und Archive in andere Formate um.
 - **Suche.** Ein Namensindex Ihrer Laufwerke und die Schnellsuche (<kbd>Alt</kbd>+<kbd>Space</kbd>) für Apps, Dateien, Lesezeichen und die Einstellungen von Windows.
-- **Windows.** Optional der Standard-Dateimanager, einschließlich <kbd>Win</kbd>+<kbd>E</kbd> und der Öffnen- und Speichern-Dialoge anderer Apps.
+- **Windows.** Optional der Standard-Dateimanager, einschließlich <kbd>Win</kbd>+<kbd>E</kbd> und der Öffnen- und Speichern-Dialoge anderer Apps. Experimentell: das Dock, Start und der Desktop, auch anstelle des Explorers.
 - **49 Sprachen**, die der Systemsprache folgen.
 
 <details>
 <summary><b>Jede Funktion im Detail</b></summary>
 
-**Durchsuchen.** Tabs, die Sie zum Umordnen ziehen oder in ein neues Fenster herausziehen können. Speichern Sie die Tabs eines Fensters, geteilte Bereiche eingeschlossen, als benannte Sitzung und öffnen Sie sie später wieder. Ein neuer Tab öffnet die Startseite oder den Ordner, in dem Sie sich gerade befinden (Einstellungen › Allgemein). Zwei Fensterbereiche. Ansichten Details, Raster, Liste und Spalten (die Liste kann sich spaltenweise füllen, wie im Explorer), kompakte Einträge wie die kompakte Ansicht des Explorers, Gruppierung, ein Vorschaubereich, Suche, Farbmarkierungen, die Shelf, Bibliotheken, Netzwerkfreigaben und FTP. Eine Spalte für den Git-Status. Ordnergrößen auf Anfrage: Klicken Sie auf „Größe berechnen“; sie bleiben über Neustarts hinweg erhalten und können die Größe auf dem Datenträger anzeigen. „Speicherbelegung anzeigen“ bei einem Ordner oder Laufwerk listet auf, was den meisten Platz belegt, das Größte zuerst, neben einer Treemap, in die Sie hineinklicken können. Virtuelle Ordner wie Bibliotheken und Galerie öffnen sich in rustyfiles, und Geräte, die Windows unter Dieser PC auflistet (Telefone über USB oder Phone Link), erscheinen auf der Startseite unter Geräte. Cloud-Ordner, die Windows kennt (OneDrive, Proton Drive, Dropbox, MEGA und andere), stehen in der Seitenleiste.
+**Durchsuchen.** Tabs, die Sie zum Umordnen ziehen oder in ein neues Fenster herausziehen können; ein Tab lässt sich anheften und benennen. Speichern Sie die Tabs eines Fensters, geteilte Bereiche eingeschlossen, als benannte Sitzung und öffnen Sie sie später wieder. Ein neuer Tab öffnet die Startseite oder den Ordner, in dem Sie sich gerade befinden (Einstellungen › Allgemein). Zwei Fensterbereiche. Ansichten Details, Raster, Liste und Spalten (die Liste kann sich spaltenweise füllen, wie im Explorer), eine Fotos-Ansicht, die Bilder in ihren eigenen Formaten anordnet (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>6</kbd>), kompakte Einträge wie die kompakte Ansicht des Explorers, Gruppierung, ein Vorschaubereich, Suche, Farbmarkierungen, die Shelf, Bibliotheken, Netzwerkfreigaben, FTP und SFTP (die Ordner eines Servers öffnen sich in einem Tab). Details lassen sich nach mehreren Spalten sortieren: <kbd>Shift</kbd>+Klick auf eine zweite Überschrift. Vorschaubilder werden auf dem Datenträger aufbewahrt, sodass sich ein Ordner beim zweiten Mal schneller öffnet (Einstellungen › Dateien). Eine Spalte für den Git-Status. Ordnergrößen auf Anfrage: Klicken Sie auf „Größe berechnen“; sie bleiben über Neustarts hinweg erhalten und können die Größe auf dem Datenträger anzeigen. „Speicherbelegung anzeigen“ bei einem Ordner oder Laufwerk listet auf, was den meisten Platz belegt, das Größte zuerst, neben einer Treemap, in die Sie hineinklicken können, und findet Dateien mit gleichem Inhalt, sodass die überzähligen Kopien in den Papierkorb gelegt werden können, eine von jeder bleibt. Virtuelle Ordner wie Bibliotheken und Galerie öffnen sich in rustyfiles, und Geräte, die Windows unter Dieser PC auflistet (Telefone über USB oder Phone Link), erscheinen auf der Startseite unter Geräte. Cloud-Ordner, die Windows kennt (OneDrive, Proton Drive, Dropbox, MEGA und andere), stehen in der Seitenleiste.
 
 **Dateien.** Rückgängig und Wiederholen für Umbenennen, Kopieren, Verschieben, Löschen in den Papierkorb und das Abflachen von Ordnern. Massenumbenennung. Duplizieren, Kopieren oder Verschieben in den anderen Bereich, und kopierten Text oder ein Bild als neue Datei einfügen. Das vollständige Kontextmenü des Explorers mit „Senden an“, Drag & Drop mit dem Explorer, dem Desktop, Browsern und Outlook sowie Ablageziele auf Tabs, angehefteten Ordnern, Ordnern und Programmen. Dateien an Ihre anderen Computer senden mit [Ferry](#ferry) und herunterladen mit [HyperDownload](#hyperdownload).
 
 **Archive.** ZIP, 7z, RAR, die tar-Familie und ISO öffnen sich wie Ordner, passwortgeschützte ZIP-, 7z- und RAR-Dateien eingeschlossen. Hinzufügen, Löschen und Umbenennen innerhalb von ZIP, 7z und tar. Erstellen von ZIP, 7z und tar.zst auf jedem Kern. Das Lesen übernimmt [rarchive](https://github.com/gelenmedya/rarchive), unsere eigene reine Rust-Engine (auch [auf crates.io](https://crates.io/crates/rarchive)): Sie dekodiert ein 1.3 GB großes WinRAR-Archiv zehnmal schneller als UnRAR.
 
-**Windows.** Optional der Standard-Dateimanager: Ordner, <kbd>Win</kbd>+<kbd>E</kbd>, Dieser PC und der Papierkorb öffnen sich in rustyfiles. Optional öffnen sich auch die Dialoge „Öffnen“, „Speichern“ und „Ordner auswählen“ anderer Apps in rustyfiles (Einstellungen › Erweitert), und eine Anheften-Schaltfläche dort merkt sich einen Startordner für jede App. Bilder und Videos, die in Fotos oder einer anderen Store-App geöffnet werden, kommen mit ihrem Ordner, sodass Zurück und Weiter funktionieren. Die Pfade `/select,` und `shell:` des Explorers funktionieren. Mica, dunkler Modus und die Systemakzentfarbe. Wenn ein Spiel oder ein Rendering die GPU auslastet, wechselt das Zeichnen ohne Flackern auf die CPU und wieder zurück.
+**Konvertieren.** Rechtsklick › Konvertieren schreibt Bilder (JPEG, PNG, WebP, AVIF, GIF, ICO, JPEG XL, SVG und Kamera-RAW als Quelle), Ton (MP3, AAC, FLAC, WAV, AIFF, OGG, Opus als Quelle), Video (MP4, nur Ton, ein animiertes GIF, ein Einzelbild als Bild), Dokumente (Markdown, HTML und Text nach PDF und DOCX, Bilder in ein PDF, PDF-Seiten zu Bildern), Tabellen (CSV, TSV, XLSX, ODS, JSON, HTML, Markdown) und Archive (in ZIP, 7z oder tar.zst) in andere Formate, neben die Originale. Der Code ist unser eigener; für AAC und Video nutzt er die Encoder von Windows. Ein Mittelklick auf eine Datei öffnet einen Ring der Formate, in die sie sich umwandeln lässt; <kbd>Shift</kbd>+Klick fragt die Optionen des Formats ab (Qualität, Bitrate und so weiter) und kann sie als Standard behalten. `rustyfiles convert <Dateien> --to <Format>` macht dasselbe im Terminal.
+
+**Windows.** Optional der Standard-Dateimanager: Ordner, <kbd>Win</kbd>+<kbd>E</kbd>, Dieser PC und der Papierkorb öffnen sich in rustyfiles. Optional öffnen sich auch die Dialoge „Öffnen“, „Speichern“ und „Ordner auswählen“ anderer Apps in rustyfiles (Einstellungen › Erweitert), und eine Anheften-Schaltfläche dort merkt sich einen Startordner für jede App. Bilder und Videos, die in Fotos oder einer anderen Store-App geöffnet werden, kommen mit ihrem Ordner, sodass Zurück und Weiter funktionieren. Die Pfade `/select,` und `shell:` des Explorers funktionieren. Mica, dunkler Modus und die Systemakzentfarbe. Wenn ein Spiel oder ein Rendering die GPU auslastet, wechselt das Zeichnen ohne Flackern auf die CPU und wieder zurück. Die Einstellungen haben zwölf Kategorien, und die Schnelleinrichtung auf der Startseite listet auf, was rustyfiles am meisten bringt, jeweils einen Klick entfernt. Screenreader lesen die Dateiliste, die Tabs, die Seitenleiste, die Symbolleiste und das Öffnen- und Speichern-Fenster vor.
 
 **Befehle in der Adressleiste.** Wie im Explorer: Drücken Sie <kbd>Ctrl</kbd>+<kbd>L</kbd>, tippen Sie `cmd`, `powershell`, `wt` oder `code .` und drücken Sie <kbd>Enter</kbd>. Der Text wird zuerst als Ort verstanden (ein Pfad, ein Laufwerk, `%VAR%`, `shell:`); ein Ordner oder eine Datei mit diesem Namen im geöffneten Ordner hat immer Vorrang. Nur wenn es keinen solchen Ort gibt, wird das erste Wort wie im Ausführen-Feld als Programm gesucht und im geöffneten Ordner gestartet. Aus einer Vervollständigung wird nie etwas gestartet, und es werden keine Administratorrechte angefordert. Ein Schalter unter Einstellungen › Dateien und Ordner › Verhalten schaltet es aus.
 
@@ -262,7 +266,7 @@ Alle Zahlen: ein Rechner (Ryzen 7 9800X3D, 32 GB, NVMe-SSD, Windows 11), Novembe
 
 ## DirectLook
 
-Wählen Sie eine Datei und drücken Sie <kbd>Space</kbd>: Video und Audio mit eigenem Player, Bilder, Text und Code, der Inhalt von Archiven und eine Detailkarte für alles andere. Mit den Pfeiltasten wechseln Sie durch den Ordner, während er geöffnet bleibt. Es läuft als eigenes Programm, daher belastet ein schweres Video nie den Dateimanager, und wenn Sie es einschalten, funktioniert es auch im Explorer und auf dem Desktop (Einstellungen › DirectLook).
+Wählen Sie eine Datei und drücken Sie <kbd>Space</kbd>: Video und Audio mit eigenem Player, Bilder, Text und Code, der Inhalt von Archiven und eine Detailkarte für alles andere. Mit den Pfeiltasten wechseln Sie durch den Ordner, während er geöffnet bleibt; wählen Sie zwei Dateien und drücken Sie <kbd>Space</kbd>, um sie zu vergleichen. Text lässt sich auswählen und kopieren. Es läuft als eigenes Programm, daher belastet ein schweres Video nie den Dateimanager, und wenn Sie es einschalten, funktioniert es auch im Explorer und auf dem Desktop (Einstellungen › DirectLook).
 
 ## Ferry
 
@@ -288,9 +292,13 @@ Senden Sie Dateien und Ordner an rustyfiles auf Ihren anderen Computern im selbe
 
 Der eigene Download-Manager von rustyfiles, ein Add-on: Einstellungen › Add-ons › HyperDownload › **Installieren**. Eine Datei über viele Verbindungen gleichzeitig, pausiert und fortgesetzt, dort wo sie aufgehört hat, Torrents und Magnet-Links, eine Downloads-Seite und Videos, die in DirectLook abgespielt werden, bevor sie fertig sind. Es ist ein eigenes Programm ([Quellcode](https://github.com/gelenmedya/hyperdownload), MIT), wird nur heruntergeladen, wenn Sie auf Installieren klicken, vorher gegen seine SHA-256-Prüfsumme geprüft und lässt sich jederzeit entfernen.
 
+## Add-ons
+
+Unter Einstellungen › Add-ons gibt es zwei weitere, auf dieselbe Weise installiert und von uns gemacht (MIT): **HyperTask**, ein Task-Manager, dessen Fenster nie hängt ([Quellcode](https://github.com/gelenmedya/hypertask)), den das Dock statt des Task-Managers von Windows öffnen kann, und **inalterm**, ein GPU-Terminal für Windows (experimentell, [Quellcode](https://github.com/gelenmedya/inalterm)). Bisher nur auf main, im nächsten Release: Die Seite ist ein Store aus Karten, jede als rustyfiles oder Community gekennzeichnet, mit einem Teil Themes, der ein Farbthema installiert und anwendet.
+
 ## Experimentell unter Windows: HyperGlass, das Dock und der Desktop
 
-Standardmäßig aus und noch früh: gebaut und auf einem PC mit zwei Monitoren getestet. Erwarten Sie raue Kanten und melden Sie bitte, was Ihnen auffällt. Der Explorer läuft im Hintergrund weiter; nichts von Windows wird auf der Festplatte entfernt oder ersetzt.
+Standardmäßig aus und noch früh: gebaut und auf einem PC mit zwei Monitoren getestet. Erwarten Sie raue Kanten und melden Sie bitte, was Ihnen auffällt. Bei drei der vier Arten, rustyfiles laufen zu lassen (Einstellungen › Allgemein › Wie rustyfiles läuft), läuft der Explorer im Hintergrund weiter, und nichts von Windows wird auf der Festplatte entfernt oder ersetzt. Die vierte, rustyfiles als Windows-Shell, startet beim Anmelden keinen Explorer; ein kleiner Wächter gibt den Explorer zurück, wenn etwas schiefgeht, und die Deinstallation stellt alles wieder her.
 
 <img alt="Ein Desktop mit dem rustyfiles-Dock unten (drei Inseln: Start und Suche, die angehefteten und laufenden Apps, der Infobereich und die Uhr), links das geöffnete Start-Panel des Docks mit angehefteten Apps und zuletzt verwendeten Dateien, in der Mitte HyperSearch mit den gefundenen Apps für adobe, und rechts das Kontrollzentrum mit WLAN, Bluetooth, Ethernet, dem gerade laufenden Lied, Lautstärke und Helligkeit" src="docs/readme/shell.png" width="100%">
 
@@ -302,6 +310,10 @@ Standardmäßig aus und noch früh: gebaut und auf einem PC mit zwei Monitoren g
 - **HyperGlass** (Einstellungen › Darstellung) ist ein fünfter Hintergrund: Der Hintergrund des Fensters ist Glas, das verzerrt und trübt, was dahinter liegt.
 - **Das Dock** (Einstellungen › Dock, ein Schalter) setzt drei Glasinseln unten auf jeden Monitor anstelle der Taskleiste von Windows: ein eigenes Start-Panel und eine Suche, die laufenden und angehefteten Apps mit Fenstervorschauen, die Symbole des Infobereichs, ein Kontrollzentrum und ein Benachrichtigungspanel. Solange es eingeschaltet ist, öffnet ein Antippen der Windows-Taste das Start-Panel des Docks, und <kbd>Alt</kbd>+<kbd>Tab</kbd> öffnet dessen Umschalter. Schalten Sie das Dock aus, und die von Windows sind wieder da.
 - **Der Desktop**, den rustyfiles zeichnet, kommt mit dem Dock: Ihr Hintergrundbild und Ihre Symbole, mit einer Option für abgerundete Ecken.
+- **Dock-Stil** (Einstellungen › Dock): getrennte Inseln oder eine Leiste, und die Apps können direkt neben Start und Suche sitzen.
+- **HyperIsland** (Einstellungen › Dock › HyperIsland, standardmäßig aus): Die mittlere Insel wächst nach oben und zeigt, was sich gerade geändert hat: die Lautstärke, die Helligkeit, das Lied, das begonnen hat, ein Headset, das Ladegerät, die Tastatursprache, ein USB-Laufwerk, das sicher entfernt werden kann.
+- **Als Shell.** Ohne Explorer funktionieren <kbd>Win</kbd>+<kbd>R</kbd>, <kbd>Win</kbd>+<kbd>I</kbd> und <kbd>Win</kbd>+<kbd>Space</kbd>, die Windows-Einstellungen öffnen sich, und ein Bildschirmausschnitt entsteht mit <kbd>Win</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>, der Schaltfläche des Kontrollzentrums oder `rustyfiles --snip`; seine Meldung kann den Text des Bildes kopieren, gelesen von der eigenen OCR von Windows.
+- **HyperMouse** (bisher nur auf main, standardmäßig aus): Die Bewegung des Mauszeigers verwischt, und der Zeiger wird größer, wenn Sie die Maus schütteln.
 - **Helligkeit für jeden Monitor.** Windows hat einen Regler nur für den eigenen Bildschirm eines Laptops; das Kontrollzentrum des Docks hat einen für jeden Monitor. Externe Monitore werden über DDC/CI eingestellt, was fast jeder Desktop-Monitor der letzten fünfzehn Jahre über DisplayPort, HDMI und DVI spricht. Hat ein Monitor keinen Regler, prüfen Sie, ob DDC/CI in seinem eigenen Menü eingeschaltet ist; manche Docks, KVM-Umschalter und Adapter leiten es nicht durch.
 
 </details>
@@ -333,7 +345,7 @@ scoop bucket add rustyfiles https://github.com/gelenmedya/scoop-rustyfiles
 scoop install rustyfiles/rustyfiles
 ```
 
-**Portabel oder ARM64:** Ein portables ZIP und ein ARM64-Installationsprogramm (`rustyfiles-win-arm64-Setup.exe`) liegen auf der Seite [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 ist erforderlich (Windows 10 ist nicht getestet). Linux ist geplant.
+**Portabel oder ARM64:** Ein portables ZIP und ein ARM64-Installationsprogramm (`rustyfiles-win-arm64-Setup.exe`) liegen auf der Seite [Releases](https://github.com/gelenmedya/rustyfiles/releases). Windows 11 ist erforderlich (Windows 10 ist nicht getestet). Ein Linux-Port ist auf main in Arbeit; einen Linux-Download gibt es noch nicht.
 
 **Ordner und <kbd>Win</kbd>+<kbd>E</kbd> in rustyfiles:** Schalten Sie unter Einstellungen › Erweitert › Als Standard-Dateimanager festlegen ein. Sie können es jederzeit wieder ausschalten.
 
@@ -365,7 +377,7 @@ cd rustyfiles
 
 </details>
 
-**Fragen oder Ideen?** Schauen Sie auf [Discord](https://discord.gg/K2banZ36zJ) vorbei oder besuchen Sie
+**Fragen oder Ideen?** Schauen Sie auf [Discord](https://discord.gg/rustyfiles) vorbei oder besuchen Sie
 [rustyfiles.com](https://rustyfiles.com).
 
 ## Unter der Haube
@@ -380,7 +392,7 @@ cd rustyfiles
 | <kbd>Ctrl</kbd>+<kbd>F</kbd> | Suche (<kbd>Enter</kbd> durchsucht auch Unterordner) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> oder <kbd>F1</kbd> | Befehlspalette |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> | Einen besuchten Ordner finden, einen Tab finden |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>5</kbd> | Details, Raster, Spalten, Karten, Liste |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> … <kbd>6</kbd> | Details, Raster, Spalten, Karten, Liste, Fotos |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>, <kbd>F6</kbd> | Zwei Fensterbereiche, Bereich wechseln |
 | <kbd>Shift</kbd>+<kbd>F5</kbd> / <kbd>Shift</kbd>+<kbd>F6</kbd> | Kopieren, in den anderen Bereich verschieben |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>D</kbd> | Duplizieren |
@@ -404,6 +416,9 @@ Jede Tastenkombination lässt sich unter Einstellungen › Aktionen ändern: Kli
 | `crates/rf-core` | Das Modell, das beide Plattformen teilen: Orte, Verlauf, Einträge, Formate |
 | `crates/rf-archive` | Archivoperationen: durchsuchen, entpacken, erstellen, bearbeiten |
 | `crates/rf-nearby` | Ferry, mit der macOS-App geteilt |
+| `crates/rf-convert` | Der Kern des Konverters: was sich in was verwandelt, und das Schreiben |
+| `crates/rf-launcher` | Der kleine Starter `rustyfiles.exe`, den das Installationsprogramm neben die App legt |
+| `crates/rf-linux` | Der Linux-Port, in Arbeit |
 | `crates/rf-player` | Der Video- und Audioplayer von DirectLook |
 | `crates/rustdecoder` | Unsere eigene Video-Engine, in Arbeit: MP4/MOV und MKV/WebM; H.264, HEVC, VP9 und AV1 werden auf der Grafikkarte über D3D11 Video dekodiert, in den eigenen Tests bitgenau mit ffmpeg / dav1d; ProRes und DNxHR auf der CPU; Audio und A/V-Synchronisation ([Entwurf](docs/design/rustdecoder.md)) |
 | `macos/`, `crates/rf-mac` | Die macOS-App (AppKit) und ihre Brücke zum Rust-Kern |
@@ -447,7 +462,12 @@ Warum Rust: Ein Dateimanager muss mit 100,000 Dateien in einem Ordner schnell bl
 
 ## Status
 
-rustyfiles ist jung, und sein Autor benutzt es jeden Tag anstelle des Explorers. Die macOS-App ist eine erste Beta auf demselben Kern, und Linux kommt danach. Fehlerberichte und Pull Requests sind willkommen.
+rustyfiles ist jung, und sein Autor benutzt es jeden Tag anstelle des Explorers. Die macOS-App ist eine erste Beta auf demselben Kern, und ein Linux-Port wächst auf main. Fehlerberichte und Pull Requests sind willkommen.
+
+## In der Presse
+
+- [Windows File Explorer feels boring after switching to this free, open-source file manager](https://www.howtogeek.com/windows-file-explorer-boring-switching-to-free-open-source-file-manager/), How-To Geek, Dezember 2026
+- [RustyFiles for Windows 11: File Explorer Alternative Adds Dual Panes, Fast Previews and Malware Warnings](https://windowsforum.com/news/rustyfiles-for-windows-11-file-explorer-alternative-adds-dual-panes-fast-previews-and-malware-warnings.456774/), WindowsForum, Dezember 2026
 
 ## Gelistet bei
 
@@ -455,6 +475,14 @@ rustyfiles ist jung, und sein Autor benutzt es jeden Tag anstelle des Explorers.
 - [Awesome GPUI](https://github.com/zed-industries/awesome-gpui#productivity), im Abschnitt Productivity
 - [Awesome Rust](https://github.com/rust-unofficial/awesome-rust#file-manager), im Abschnitt File manager
 - [Scoop](https://scoop.sh), aus dem eigenen Bucket (siehe [Installation](#installation))
+
+## Mitwirkende
+
+Mehr als hundert Menschen haben Code zu rustyfiles beigetragen. Am meisten bisher: [oakawol](https://github.com/oakawol), [denfry](https://github.com/denfry), [ElectroUndead](https://github.com/ElectroUndead), [pham-noah](https://github.com/pham-noah), [MSedgeMC](https://github.com/MSedgeMC), [NKrN2](https://github.com/NKrN2), [jokwa135](https://github.com/jokwa135), [ericplane](https://github.com/ericplane), [EgeKayseri](https://github.com/EgeKayseri), [RightFS](https://github.com/RightFS), [Ruchir317](https://github.com/Ruchir317), [JosueMeserom](https://github.com/JosueMeserom).
+
+Sicherheitsprobleme haben vertraulich gemeldet, damit sie behoben werden konnten, bevor jemand anderes davon wusste: [Ruchir317](https://github.com/Ruchir317), [ericplane](https://github.com/ericplane), [nqt-mnm](https://github.com/nqt-mnm), [Liam-G](https://github.com/Liam-G), [AlvistCruise](https://github.com/AlvistCruise), [pmrochen](https://github.com/pmrochen).
+
+Auch alle, die ein Issue eröffnet, eine Beta getestet oder jemandem auf Discord geantwortet haben, gehören dazu. Die vollständige Liste steht auf [GitHub](https://github.com/gelenmedya/rustyfiles/graphs/contributors).
 
 ## Unterstützer
 

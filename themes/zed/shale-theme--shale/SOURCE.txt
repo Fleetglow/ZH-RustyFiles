@@ -1,0 +1,5 @@
+Repository: https://github.com/smit4k/zed-shale
+File: themes/shale.json
+Commit: b6b239e4b2f28b9f3fc7cc0fff3d38eea08db802
+Zed extension: shale-theme
+Licence: MIT (Copyright (c) 2024 Kevin Camellini)

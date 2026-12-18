@@ -1,0 +1,5 @@
+Repository: https://github.com/gabors0/rapture-zed
+File: themes/rapture.json
+Commit: 52562c55e3e98f71083de5c575daa7061befa99e
+Zed extension: rapture-theme
+Licence: MIT (Copyright (c) 2026 Gabor Simon (Port))

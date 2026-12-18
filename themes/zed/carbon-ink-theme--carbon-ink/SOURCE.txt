@@ -1,0 +1,5 @@
+Repository: https://github.com/small-frappuccino/carbon-ink
+File: themes/carbon-ink.json
+Commit: 770c63e96bd56a0083176585d583e805e89633e2
+Zed extension: carbon-ink-theme
+Licence: MIT (Copyright (c) 2026 small-frappuccino)

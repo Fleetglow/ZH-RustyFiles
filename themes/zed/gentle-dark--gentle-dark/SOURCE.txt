@@ -1,0 +1,5 @@
+Repository: https://github.com/gentlelionstudios/gentle-dark-zed
+File: themes/gentledark.json
+Commit: e77962f7e5cd968b33bbc00e38be4d7ee7d78f16
+Zed extension: gentle-dark
+Licence: MIT (Copyright (c) 2025 Gentle Lion Studios, Inc.)

@@ -1,0 +1,5 @@
+Repository: https://github.com/jjsalinas/PinkCatBooZed
+File: themes/pink-cat-boo.json
+Commit: 7439117759dd1d808ea98ca196d3ed1630ebe550
+Zed extension: pink-cat-boo-theme
+Licence: MIT (Copyright (c) 2015 Jason Milkins)

@@ -88,6 +88,178 @@ pub fn drag_out_copy_only(owner: HWND, ui_thread: u32, items: &[PathBuf]) -> any
     r
 }
 
+/// Runs a modal OLE drag immediately while `ready` extracts the files on a background thread.
+///
+/// WHY (issue 2365): archive drags used to extract first and only then start `SHDoDragDrop`.
+/// If extraction took longer than the user held the mouse button, `drag_data` saw the button
+/// was already up and aborted — so the drag never started. Starting `SHDoDragDrop` right away
+/// with a deferred `CF_HDROP` `IDataObject` begins the drag while the button is still down, and
+/// `GetData(CF_HDROP)` waits for the background extraction only when the drop target asks for
+/// the paths.
+pub fn drag_out_deferred(
+    owner: HWND,
+    ui_thread: u32,
+    ready: std::thread::JoinHandle<anyhow::Result<Vec<PathBuf>>>,
+) -> anyhow::Result<DROPEFFECT> {
+    let resolved = std::sync::Arc::new(std::sync::OnceLock::new());
+    let data = deferred_data_object(ready, resolved.clone());
+    let r = drag_data(owner, ui_thread, data, DROPEFFECT_COPY | DROPEFFECT_LINK);
+    if let Some(Ok(paths)) = resolved.get() {
+        mark_copy_only(paths, AFTER_DRAG);
+    }
+    r
+}
+
+fn deferred_data_object(
+    ready: std::thread::JoinHandle<anyhow::Result<Vec<PathBuf>>>,
+    resolved: std::sync::Arc<std::sync::OnceLock<Result<Vec<PathBuf>, String>>>,
+) -> IDataObject {
+    let preferred_fmt = unsafe {
+        windows::Win32::System::DataExchange::RegisterClipboardFormatW(windows::core::w!("Preferred DropEffect")) as u16
+    };
+    DeferredDrop {
+        ready: Mutex::new(Some(ready)),
+        resolved,
+        preferred_fmt,
+    }
+    .into()
+}
+
+#[windows::core::implement(windows::Win32::System::Com::IDataObject)]
+struct DeferredDrop {
+    ready: Mutex<Option<std::thread::JoinHandle<anyhow::Result<Vec<PathBuf>>>>>,
+    resolved: std::sync::Arc<std::sync::OnceLock<Result<Vec<PathBuf>, String>>>,
+    preferred_fmt: u16,
+}
+
+impl DeferredDrop {
+    fn paths(&self) -> Result<&[PathBuf], &str> {
+        let res = self.resolved.get_or_init(|| {
+            let Some(handle) = self.ready.lock().ok().and_then(|mut g| g.take()) else {
+                return Err("drag: extraction handle already taken".to_string());
+            };
+            match handle.join() {
+                Ok(Ok(paths)) => {
+                    mark_copy_only(&paths, DRAG_LIMIT);
+                    Ok(paths)
+                }
+                Ok(Err(e)) => {
+                    log::warn!("drag: could not extract from the archive: {e:#}");
+                    Err(e.to_string())
+                }
+                Err(_) => {
+                    log::warn!("drag: archive extraction thread panicked");
+                    Err("extraction panicked".to_string())
+                }
+            }
+        });
+        match res {
+            Ok(paths) => Ok(paths.as_slice()),
+            Err(e) => Err(e.as_str()),
+        }
+    }
+}
+
+fn hglobal_medium(bytes: &[u8]) -> windows::core::Result<windows::Win32::System::Com::STGMEDIUM> {
+    use std::mem::ManuallyDrop;
+    use windows::Win32::System::Com::{STGMEDIUM, STGMEDIUM_0, TYMED_HGLOBAL};
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    unsafe {
+        let h = GlobalAlloc(GMEM_MOVEABLE, bytes.len())?;
+        let p = GlobalLock(h) as *mut u8;
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+        let _ = GlobalUnlock(h);
+        Ok(STGMEDIUM {
+            tymed: TYMED_HGLOBAL.0 as u32,
+            u: STGMEDIUM_0 { hGlobal: h },
+            pUnkForRelease: ManuallyDrop::new(None),
+        })
+    }
+}
+
+fn hdrop_bytes(paths: &[PathBuf]) -> Vec<u8> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Shell::DROPFILES;
+    let header = DROPFILES {
+        pFiles: std::mem::size_of::<DROPFILES>() as u32,
+        pt: POINT::default(),
+        fNC: false.into(),
+        fWide: true.into(),
+    };
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(unsafe {
+        std::slice::from_raw_parts(&header as *const _ as *const u8, std::mem::size_of::<DROPFILES>())
+    });
+    for p in paths {
+        for c in crate::wide::wide(p) {
+            bytes.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    bytes
+}
+
+#[allow(non_snake_case)]
+impl windows::Win32::System::Com::IDataObject_Impl for DeferredDrop_Impl {
+    fn GetData(&self, f: *const windows::Win32::System::Com::FORMATETC) -> windows::core::Result<windows::Win32::System::Com::STGMEDIUM> {
+        use windows::Win32::Foundation::{DV_E_FORMATETC, E_FAIL};
+        use windows::Win32::System::Com::TYMED_HGLOBAL;
+        use windows::Win32::System::Ole::CF_HDROP;
+        let f = unsafe { &*f };
+        if f.tymed & (TYMED_HGLOBAL.0 as u32) == 0 {
+            return Err(DV_E_FORMATETC.into());
+        }
+        if f.cfFormat == self.preferred_fmt {
+            return hglobal_medium(&DROPEFFECT_COPY.0.to_le_bytes());
+        }
+        if f.cfFormat == CF_HDROP.0 {
+            let paths = self.paths().map_err(|_| windows::core::Error::from(E_FAIL))?;
+            return hglobal_medium(&hdrop_bytes(paths));
+        }
+        Err(DV_E_FORMATETC.into())
+    }
+    fn GetDataHere(&self, _: *const windows::Win32::System::Com::FORMATETC, _: *mut windows::Win32::System::Com::STGMEDIUM) -> windows::core::Result<()> {
+        Err(windows::Win32::Foundation::E_NOTIMPL.into())
+    }
+    fn QueryGetData(&self, f: *const windows::Win32::System::Com::FORMATETC) -> windows::core::HRESULT {
+        use windows::Win32::Foundation::{DV_E_FORMATETC, S_OK};
+        use windows::Win32::System::Com::TYMED_HGLOBAL;
+        use windows::Win32::System::Ole::CF_HDROP;
+        let f = unsafe { &*f };
+        if f.tymed & (TYMED_HGLOBAL.0 as u32) != 0 && (f.cfFormat == CF_HDROP.0 || f.cfFormat == self.preferred_fmt) {
+            S_OK
+        } else {
+            DV_E_FORMATETC
+        }
+    }
+    fn GetCanonicalFormatEtc(&self, _: *const windows::Win32::System::Com::FORMATETC, _: *mut windows::Win32::System::Com::FORMATETC) -> windows::core::HRESULT {
+        windows::Win32::Foundation::E_NOTIMPL
+    }
+    fn SetData(&self, _: *const windows::Win32::System::Com::FORMATETC, _: *const windows::Win32::System::Com::STGMEDIUM, _: BOOL) -> windows::core::Result<()> {
+        Err(windows::Win32::Foundation::E_NOTIMPL.into())
+    }
+    /// Lists what `GetData` serves (issue 2365): a program that lists a drag's formats before it takes a drop (browsers, mail, Office)
+    /// saw none and refused it. The paths are not asked for here: listing must not wait for the extraction.
+    fn EnumFormatEtc(&self, direction: u32) -> windows::core::Result<windows::Win32::System::Com::IEnumFORMATETC> {
+        use windows::Win32::System::Com::{DATADIR_GET, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Ole::CF_HDROP;
+        if direction != DATADIR_GET.0 as u32 {
+            return Err(windows::Win32::Foundation::E_NOTIMPL.into());
+        }
+        let fmt = |cf: u16| FORMATETC { cfFormat: cf, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        unsafe { windows::Win32::UI::Shell::SHCreateStdEnumFmtEtc(&[fmt(CF_HDROP.0), fmt(self.preferred_fmt)]) }
+    }
+    fn DAdvise(&self, _: *const windows::Win32::System::Com::FORMATETC, _: u32, _: windows::core::Ref<windows::Win32::System::Com::IAdviseSink>) -> windows::core::Result<u32> {
+        Err(windows::Win32::Foundation::OLE_E_ADVISENOTSUPPORTED.into())
+    }
+    fn DUnadvise(&self, _: u32) -> windows::core::Result<()> {
+        Err(windows::Win32::Foundation::OLE_E_ADVISENOTSUPPORTED.into())
+    }
+    fn EnumDAdvise(&self) -> windows::core::Result<windows::Win32::System::Com::IEnumSTATDATA> {
+        Err(windows::Win32::Foundation::OLE_E_ADVISENOTSUPPORTED.into())
+    }
+}
+
 /// How long a copy-only drag may last before its paths stop being marked (a drag that never returns must not mark them for good).
 const DRAG_LIMIT: Duration = Duration::from_secs(600);
 /// How long the paths stay marked after the drag's loop has ended.
@@ -142,7 +314,6 @@ pub(crate) fn drag_data(owner: HWND, ui_thread: u32, data: IDataObject, allowed:
         DRAGGING.store(true, Ordering::SeqCst);
         let began = Instant::now();
         let r = SHDoDragDrop(Some(owner), &data, None, allowed);
-        DRAGGING.store(false, Ordering::SeqCst);
         // (a drag that Windows ends at once never showed: it took the button for up, or could not take the mouse)
         let took = began.elapsed().as_millis();
         if took < 60 {
@@ -151,6 +322,8 @@ pub(crate) fn drag_data(owner: HWND, ui_thread: u32, data: IDataObject, allowed:
         if attached {
             let _ = AttachThreadInput(me, ui_thread, false);
         }
+        // The drag counts as running until the input queues part again. A menu opened before that parting is closed by it (issue 2714).
+        DRAGGING.store(false, Ordering::SeqCst);
         put_away_drag_images(serial);
         Ok(r?)
     }
@@ -448,5 +621,56 @@ mod tests {
         crate::shell::ensure_com();
         assert!(data_object(&[d.join("a.txt")]).is_ok());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn deferred_data_object_answers_query_before_extraction_and_resolves_on_get_data() {
+        use std::sync::mpsc;
+        use windows::Win32::Foundation::S_OK;
+        use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Ole::{CF_HDROP, ReleaseStgMedium};
+        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+        let (tx, rx) = mpsc::channel::<()>();
+        let want = vec![PathBuf::from(r"C:\temp\from-zip\hello.txt")];
+        let want_clone = want.clone();
+        let handle = std::thread::spawn(move || {
+            let _ = rx.recv();
+            Ok(want_clone)
+        });
+        let resolved = std::sync::Arc::new(std::sync::OnceLock::new());
+        let obj = deferred_data_object(handle, resolved.clone());
+
+        let fmt = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        // QueryGetData succeeds immediately even while extraction is still blocked.
+        assert_eq!(unsafe { obj.QueryGetData(&fmt) }, S_OK);
+        assert!(resolved.get().is_none(), "QueryGetData must not block on extraction");
+
+        // The formats are listed at once too (issue 2365: a target that lists them saw none): the file list and the drop effect.
+        let en = unsafe { obj.EnumFormatEtc(windows::Win32::System::Com::DATADIR_GET.0 as u32) }.expect("formats are listed");
+        let mut listed = [FORMATETC::default(); 4];
+        let mut got = 0u32;
+        let _ = unsafe { en.Next(&mut listed, Some(&mut got)) };
+        assert_eq!(got, 2);
+        assert_eq!(listed[0].cfFormat, CF_HDROP.0);
+        assert!(resolved.get().is_none(), "EnumFormatEtc must not block on extraction");
+
+        // Unblock extraction and read CF_HDROP via GetData.
+        tx.send(()).unwrap();
+        let mut medium = unsafe { obj.GetData(&fmt) }.unwrap();
+        let hdrop = HDROP(unsafe { medium.u.hGlobal }.0);
+        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+        assert_eq!(count, 1);
+        let mut buf = vec![0u16; 260];
+        let len = unsafe { DragQueryFileW(hdrop, 0, Some(&mut buf)) } as usize;
+        assert_eq!(PathBuf::from(String::from_utf16_lossy(&buf[..len])), want[0]);
+        unsafe { ReleaseStgMedium(&mut medium) };
+        assert!(copy_only_at(&want, Instant::now()), "extracted paths are marked copy-only");
     }
 }

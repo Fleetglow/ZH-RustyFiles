@@ -1,0 +1,5 @@
+Repository: https://github.com/szymkab/a-touch-of-lilac-theme
+File: themes/a-touch-of-lilac.json
+Commit: 78b900d6c0a3e2e06b0af8342d2f65968d270036
+Zed extension: a-touch-of-lilac-theme
+Licence: MIT (Copyright (c) 2026 Szymon Kabelis)

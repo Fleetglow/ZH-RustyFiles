@@ -1,0 +1,5 @@
+Repository: https://github.com/MartinRybergLaude/zed-theme-codesandbox
+File: themes/codesandbox-theme.json
+Commit: 7d2a0496071412bba9ad0ef55ad433013e08bd0c
+Zed extension: codesandbox-theme
+Licence: MIT (Copyright (c) 2024 Martin Ryberg Laude)

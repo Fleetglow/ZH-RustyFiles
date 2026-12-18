@@ -12,6 +12,11 @@ use crate::t;
 /// Set while "Quit" from the tray closes the windows (so closing them really exits).
 static QUITTING: AtomicBool = AtomicBool::new(false);
 static TRAY_ON: AtomicBool = AtomicBool::new(false);
+/// True when this process holds the single-instance lock for the main app (not `--dock`, `--bar-preview`, `--snip`, or multi-instance tests)
+/// and may promote itself from a `--pick` / `--quick-search` launch into the full main process.
+static PROMOTABLE_PRIMARY: AtomicBool = AtomicBool::new(false);
+/// True once main-process services (Explorer window catch, Win+E keylayer, state pipe, Dock, organizer, Ferry) have been started.
+static MAIN_SERVICES_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Operations shorter than this never notify.
 const NOTIFY_AFTER: Duration = Duration::from_secs(10);
@@ -43,16 +48,48 @@ pub static DIRECTLOOK_PROCESS: AtomicBool = AtomicBool::new(false);
 /// hotkey, and does not start or stop the dock itself.
 pub static DOCK_PROCESS: AtomicBool = AtomicBool::new(false);
 
+/// This process is a one-shot window opened beside an already running elevated instance (issue 2591):
+/// it owns no tray icon, does not stay in the background when closed, and leaves machine-wide
+/// services (Dock, DirectLook, Explorer catch, handover/search pipes) to the elevated instance.
+pub static ONE_SHOT_PROCESS: AtomicBool = AtomicBool::new(false);
+
 /// A process that only helps the main rustyfiles (DirectLook, the dock) and must leave the machine-wide things to it.
 pub fn side_process() -> bool {
     DIRECTLOOK_PROCESS.load(Ordering::Relaxed) || DOCK_PROCESS.load(Ordering::Relaxed)
 }
 
+/// True when this process is a one-shot window opened beside an elevated instance.
+pub fn one_shot() -> bool {
+    ONE_SHOT_PROCESS.load(Ordering::Relaxed)
+}
+
+/// Records whether this process owns the main single-instance lock and can activate main-process services.
+pub fn allow_main_services_promotion(allow: bool) {
+    PROMOTABLE_PRIMARY.store(allow, Ordering::Relaxed);
+}
+
+/// Claims the one-time activation of main-process services. Returns true on the first call when this process is eligible.
+pub fn try_activate_main_services() -> bool {
+    PROMOTABLE_PRIMARY.load(Ordering::Relaxed) && !MAIN_SERVICES_ACTIVE.swap(true, Ordering::AcqRel)
+}
+
+/// Pure decision: whether `sync_explorer_catch` may start/keep the Explorer window hook for this process.
+/// A `--pick` launch starts without it, unless the process has been promoted into the primary main process.
+pub(crate) fn explorer_catch_allowed(side: bool, is_pick: bool, main_active: bool) -> bool {
+    !side && (!is_pick || main_active)
+}
+
+/// Tray residency matters only when the last window closes (#1955).
+pub(crate) fn should_activate_main_services_at_start(is_pick: bool, quick_search: bool) -> bool {
+    !is_pick && !quick_search
+}
+
 /// Settings changed: Explorer windows that other programs open are taken over while the setting is on (issue 37). Only the file
-/// manager's own process watches (not the Dock's, DirectLook's or an Open / Save window's); a window taken over is shown by
-/// starting this program with its place, which a running copy receives.
+/// manager's own process watches (not the Dock's, DirectLook's or a transient Open / Save dialog process); once a `--pick` process
+/// becomes the primary background/main instance, `MAIN_SERVICES_ACTIVE` lifts the skip so Explorer catch turns on too.
 pub fn sync_explorer_catch(on: bool) {
-    if side_process() || std::env::args().nth(1).as_deref() == Some("--pick") {
+    let is_pick = std::env::args().nth(1).as_deref() == Some("--pick");
+    if !explorer_catch_allowed(side_process() || one_shot(), is_pick, MAIN_SERVICES_ACTIVE.load(Ordering::Relaxed)) {
         return;
     }
     rf_win::explorer_catch::set(on, |c| {
@@ -64,11 +101,19 @@ pub fn sync_explorer_catch(on: bool) {
     });
 }
 
-/// Settings changed: the tray icon is there exactly while background mode is on.
-pub fn sync_tray(on: bool) {
-    if side_process() {
+/// Pure decision: whether the main app should show its notification-area (tray) icon (issue 2504).
+/// Side processes (DirectLook, the dock) never own the main app's tray icon; otherwise it is shown
+/// while background mode is on unless the user chose to hide the tray icon.
+pub(crate) fn tray_icon_visible(run_in_background: bool, hide_tray_icon: bool, side: bool) -> bool {
+    !side && run_in_background && !hide_tray_icon
+}
+
+/// Settings changed: the tray icon is there while background mode is on and "Hide system tray icon" is off (issue 2504).
+pub fn sync_tray(run_in_background: bool, hide_tray_icon: bool) {
+    if side_process() || one_shot() {
         return;
     }
+    let on = tray_icon_visible(run_in_background, hide_tray_icon, false);
     if TRAY_ON.swap(on, Ordering::Relaxed) == on {
         return;
     }
@@ -126,7 +171,10 @@ fn on_tray(e: rf_win::tray::TrayEvent, cx: &mut App) {
                 None => crate::open_main_window(None, None, None, cx),
             }
         }
-        TrayEvent::NewWindow => crate::open_main_window(Some(rf_core::Location::Home), None, None, cx),
+        TrayEvent::NewWindow => {
+            let start = crate::workspace::untargeted_launch_tab(cx.global::<crate::settings::Settings>());
+            crate::open_main_window(Some(start), None, None, cx);
+        }
         TrayEvent::Settings => {
             crate::workspace::show_settings(cx);
         }
@@ -191,4 +239,36 @@ pub fn op_finished(ops: &Entity<Ops>, id: u64, cx: &mut App) {
         OpPhase::Cancelled | OpPhase::Running => return,
     };
     rf_win::tray::notify(head, &body);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{explorer_catch_allowed, should_activate_main_services_at_start, tray_icon_visible};
+
+    #[test]
+    fn tray_icon_visibility_respects_background_hide_setting_and_side_process() {
+        assert!(tray_icon_visible(true, false, false));
+        assert!(!tray_icon_visible(true, true, false));
+        assert!(!tray_icon_visible(false, false, false));
+        assert!(!tray_icon_visible(false, true, false));
+        assert!(!tray_icon_visible(true, false, true));
+        assert!(!tray_icon_visible(true, true, true));
+    }
+
+    #[test]
+    fn explorer_catch_skips_side_and_unpromoted_pick_but_runs_when_promoted() {
+        assert!(explorer_catch_allowed(false, false, false));
+        assert!(explorer_catch_allowed(false, false, true));
+        assert!(!explorer_catch_allowed(false, true, false));
+        assert!(explorer_catch_allowed(false, true, true));
+        assert!(!explorer_catch_allowed(true, false, true));
+        assert!(!explorer_catch_allowed(true, true, true));
+    }
+
+    #[test]
+    fn pick_and_quick_search_defer_services_even_when_the_tray_is_enabled() {
+        assert!(should_activate_main_services_at_start(false, false));
+        assert!(!should_activate_main_services_at_start(true, false));
+        assert!(!should_activate_main_services_at_start(false, true));
+    }
 }

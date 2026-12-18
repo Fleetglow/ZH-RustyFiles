@@ -1,0 +1,5 @@
+Repository: https://github.com/berkantay/zed-theme-sl4y
+File: themes/sl4y.json
+Commit: 7b8607547a3d07593bb56ae6749bd2769916f563
+Zed extension: sl4y-theme
+Licence: MIT (Copyright (c) 2025)

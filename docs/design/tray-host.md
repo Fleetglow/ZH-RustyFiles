@@ -481,6 +481,10 @@ handler over fakes.
   first out), so with a SLOW Explorer (seconds per message, for example when the start broadcast makes dozens of programs add at
   once) an outer sender can give up before its reply is ready although Explorer processed its message. That needs an Explorer that is
   already slow; it is not measured, and a lower limit would fail the calls that would have succeeded. `forward_timed_out` counts it.
+  A message delivered to the thread while it waits is passed on WITHOUT waiting (`MsgSender::send_without_waiting`, issue 2195): its
+  sender is answered from the host's own model, so waits cannot stack and the thread stays able to answer Explorer. The cost is that
+  Explorer reads such a message later; a program that freed the icon it named in it is the one risk, the same one a timed-out forward
+  already has.
 * **Rectangle replies are off until the packing is named** (plan D2: "answers Shell_NotifyIconGetRect from the rectangle the
   interface reports"). The code does it, for both packings, tested; the default is Explorer's answer because the packing is unverified.
 * **Dead owners: a check at every click plus a sweep every 5 s on the existing tick**, not `RegisterWaitForSingleObject` per process

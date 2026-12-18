@@ -1,0 +1,5 @@
+Repository: https://github.com/NarmadaWeb/jetbrains-rider-zed
+File: themes/jetbrains-rider-light.json
+Commit: 4d33badc791879bb16927c9129daa6f328cded79
+Zed extension: jetbrains-rider
+Licence: MIT (Copyright (c) 2025 NarmadaWeb)

@@ -1,0 +1,5 @@
+Repository: https://github.com/justbipin/zed-plastic-legacy-theme
+File: themes/PlasticLegacy.json
+Commit: 1837983163a74e803ece0154635db27ec0760670
+Zed extension: plastic-legacy-theme
+Licence: MIT (Copyright (c) 2026 Bipin Thapa)

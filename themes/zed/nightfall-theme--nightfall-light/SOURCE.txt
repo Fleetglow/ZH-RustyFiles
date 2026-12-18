@@ -1,0 +1,5 @@
+Repository: https://github.com/andrewzhuk/nightfall-theme
+File: themes/nightfall.json
+Commit: c7489bdb214572abd5831bb74572d2a7beaa0a3f
+Zed extension: nightfall-theme
+Licence: MIT (Copyright (c) 2026 Andrew Zhuk)

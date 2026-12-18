@@ -109,7 +109,8 @@ impl Source {
         }
     }
 
-    /// The hive of a source (the folders' StartupApproved values live in the hive matching the folder: user -> HKCU, common -> HKLM).
+    /// The hive of a source (machine-wide sources live in HKLM, though their `StartupApproved` choices also take per-user HKCU
+    /// overrides: see `approval_key` and `user_approval_key`).
     pub fn hive(self) -> Hive {
         match self {
             Source::PolicyRunUser | Source::RunUser | Source::RunOnceUser | Source::StartupFolderUser => Hive::CurrentUser,
@@ -140,16 +141,32 @@ impl Source {
         Some((self.hive(), view, path))
     }
 
-    /// The StartupApproved key that holds the user's enable / disable choice for this source (`None`: the source has no such key; the
-    /// policy keys and RunOnce are not listed in Task Manager's Startup tab).
+    /// The `StartupApproved` subkey name for this source (`"Run"`, `"Run32"`, or `"StartupFolder"`), or `None` for sources that have no
+    /// approval key (`PolicyRun*` and `RunOnce*`).
+    pub fn approval_subkey(self) -> Option<&'static str> {
+        match self {
+            Source::RunMachine | Source::RunUser => Some("Run"),
+            Source::RunMachine32 => Some("Run32"),
+            Source::StartupFolderUser | Source::StartupFolderCommon => Some("StartupFolder"),
+            _ => None,
+        }
+    }
+
+    /// The per-user `HKCU` `StartupApproved` key for this source (`None` for `PolicyRun*` and `RunOnce*`).
+    ///
+    /// Windows writes per-user Task Manager overrides here even for machine-wide sources (`RunMachine`, `RunMachine32`,
+    /// `StartupFolderCommon`), overlaying any `HKLM` record.
+    pub fn user_approval_key(self) -> Option<String> {
+        self.approval_subkey().map(|sub| format!(r"{APPROVED_BASE}\{sub}"))
+    }
+
+    /// The primary StartupApproved key for this source (`None`: the source has no such key; the policy keys and RunOnce are not
+    /// listed in Task Manager's Startup tab).
+    ///
+    /// For machine-wide sources this returns `Hive::LocalMachine`; per-user `HKCU` overrides at [`Self::user_approval_key`] overlay
+    /// the machine record when collecting approvals.
     pub fn approval_key(self) -> Option<(Hive, String)> {
-        let sub = match self {
-            Source::RunMachine | Source::RunUser => "Run",
-            Source::RunMachine32 => "Run32",
-            Source::StartupFolderUser | Source::StartupFolderCommon => "StartupFolder",
-            _ => return None,
-        };
-        Some((self.hive(), format!(r"{APPROVED_BASE}\{sub}")))
+        self.approval_subkey().map(|sub| (self.hive(), format!(r"{APPROVED_BASE}\{sub}")))
     }
 }
 

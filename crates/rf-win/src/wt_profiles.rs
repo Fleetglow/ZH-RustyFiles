@@ -29,6 +29,8 @@ pub struct Profile {
     pub name: String,
     /// What `wt.exe -p` is given: the profile's GUID (with braces), or its name for one that has none.
     pub id: String,
+    /// `wt.exe -p <name>` opens this one: no other has the name. Windows Terminal takes the first of a name, hidden ones too.
+    pub unique_name: bool,
     /// `px` x `px` straight BGRA; `None`: no picture could be read (or the icon is an emoji).
     pub icon: Option<Bgra>,
 }
@@ -45,6 +47,7 @@ pub fn profiles(px: u32) -> Vec<Profile> {
     let (mut list, disabled) = parse_list(&text);
     merge_fragments(&mut list, &fragments());
     let installed = Installed::look();
+    let repeated = repeated_names(&list);
     list.into_iter()
         .filter(|p| !p.hidden && !p.name.trim().is_empty() && !disabled.iter().any(|d| Some(d) == p.source.as_ref()) && installed.shows(p))
         .map(|p| {
@@ -59,9 +62,16 @@ pub fn profiles(px: u32) -> Vec<Profile> {
                     let line = p.commandline.clone().or_else(|| built_in.and_then(|d| d.commandline.clone()))?;
                     program_icon(&line, px)
                 });
-            Profile { id: p.guid.clone().unwrap_or_else(|| p.name.clone()), name: p.name, icon }
+            let unique_name = !repeated.contains(&p.name);
+            Profile { id: p.guid.clone().unwrap_or_else(|| p.name.clone()), name: p.name, unique_name, icon }
         })
         .collect()
+}
+
+/// The names more than one profile has, the hidden ones counted.
+fn repeated_names(list: &[Raw]) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    list.iter().filter(|p| !seen.insert(p.name.as_str())).map(|p| p.name.clone()).collect()
 }
 
 /// `settings.json`'s text and the package family it belongs to (`None`: the unpackaged build).
@@ -382,6 +392,8 @@ mod tests {
         assert_eq!(list[0].guid.as_deref(), Some("{61c54bbd-c2c6-5271-96e7-009a87ff44bf}"));
         assert!(list[1].hidden);
         assert_eq!(disabled, ["Windows.Terminal.Azure"]);
+        let twice = r#"{"profiles": [{"name": "Ubuntu", "hidden": true}, {"name": "Ubuntu"}, {"name": "cmd"}]}"#;
+        assert_eq!(repeated_names(&parse_list(twice).0), ["Ubuntu".to_string()].into(), "a hidden one takes the name too");
         let old = r#"{"profiles": [{"name": "cmd", "icon": "ms-appx:///ProfileIcons/x.png"}]}"#;
         assert_eq!(parse_list(old).0[0].icon.as_deref(), Some("ms-appx:///ProfileIcons/x.png"));
         assert!(parse_list("not json").0.is_empty());

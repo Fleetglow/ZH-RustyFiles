@@ -1,0 +1,5 @@
+Repository: https://github.com/ahmedash95/sukun
+File: themes/sukun.json
+Commit: eeac552be8e23291789e636297c44359bf43be96
+Zed extension: sukun-theme
+Licence: MIT (Copyright (c) 2026 Ahmed Ash)

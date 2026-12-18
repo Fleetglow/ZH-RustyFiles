@@ -29,7 +29,7 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DefWindowProcW, GCL_STYLE, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetClassLongPtrW, GetWindowLongPtrW, HWND_TOPMOST, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED,
+    CallWindowProcW, DefWindowProcW, GCL_STYLE, HTCLIENT, SetCursor, WM_SETCURSOR, GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetClassLongPtrW, GetWindowLongPtrW, HWND_TOPMOST, SET_WINDOW_POS_FLAGS, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetClassLongPtrW, SetWindowLongPtrW, SetWindowPos, WINDOWPOS, WM_MOUSEACTIVATE,
     WM_NCDESTROY, WM_WINDOWPOSCHANGING, WNDPROC, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -48,6 +48,8 @@ struct Held {
     prev: isize,
     /// The outer rectangle the window is to have, once placed.
     want: Option<Rect>,
+    /// An overlay: the system's pointer is hidden over it, the overlay draws its own cross (the toolbar and the notice keep it).
+    no_pointer: bool,
 }
 
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
@@ -88,6 +90,14 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     let Some(prev) = prev else { return unsafe { DefWindowProcW(hwnd, msg, wp, lp) } };
     if let Some(reply) = no_activate_reply(msg) {
         return LRESULT(reply);
+    }
+    // The overlay draws its own cross at the pointer. The toolkit's cross cursor was not put up on these windows (they never become
+    // active), so the arrow stayed beside the drawn cross (2026-12-14); over the client area the pointer is taken away instead.
+    if msg == WM_SETCURSOR && (lp.0 & 0xFFFF) as u32 == HTCLIENT && held().iter().any(|h| h.hwnd == key && h.no_pointer) {
+        unsafe {
+            SetCursor(None);
+        }
+        return LRESULT(1);
     }
     match msg {
         WM_WINDOWPOSCHANGING => {
@@ -157,6 +167,9 @@ pub fn prepare(hwnd: isize) -> anyhow::Result<()> {
         set(DWMWA_EXCLUDED_FROM_PEEK, 1);
         install_proc(hwnd)?;
     }
+    if let Some(h) = held().iter_mut().find(|h| h.hwnd == hwnd) {
+        h.no_pointer = true;
+    }
     Ok(())
 }
 
@@ -170,7 +183,7 @@ fn install_proc(hwnd: isize) -> anyhow::Result<()> {
     if old == 0 {
         anyhow::bail!("the window procedure of {hwnd:#x} could not be replaced");
     }
-    held().push(Held { hwnd, prev: old, want: None });
+    held().push(Held { hwnd, prev: old, want: None, no_pointer: false });
     Ok(())
 }
 

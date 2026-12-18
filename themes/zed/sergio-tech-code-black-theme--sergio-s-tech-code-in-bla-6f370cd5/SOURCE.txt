@@ -1,0 +1,5 @@
+Repository: https://github.com/sergios-tech/sergio-tech-code-black-zed-theme
+File: themes/sergio-tech-code-black.json
+Commit: 13865f52d92396acde34a8f80e95fcccaa6f5002
+Zed extension: sergio-tech-code-black-theme
+Licence: MIT (Copyright (c) 2025 Sergio's Tech)

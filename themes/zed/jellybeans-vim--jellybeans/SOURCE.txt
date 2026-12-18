@@ -1,0 +1,5 @@
+Repository: https://github.com/rajerthat1/jellybeans.zed
+File: themes/jellybeans.json
+Commit: b2efda17393838edc3b957398b89db58415a3517
+Zed extension: jellybeans-vim
+Licence: MIT (Copyright (c) 2026 Raj Kashyap)

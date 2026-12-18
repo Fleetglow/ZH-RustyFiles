@@ -1,0 +1,5 @@
+Repository: https://github.com/kiritocode1/Blank-Theme
+File: themes/Blank_Monochrome.json
+Commit: 1b78b4c62ac01abdf3bb10fa078ed6e0a1743bf7
+Zed extension: blank-theme
+Licence: MIT (Copyright (c) 2022 Blank)

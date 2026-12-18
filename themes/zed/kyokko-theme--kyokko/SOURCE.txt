@@ -1,0 +1,5 @@
+Repository: https://github.com/dekunocode/kyokko-theme
+File: zed/themes/kyokko.json
+Commit: bea4f6e0c2ca076d9dc9c5ca2685c31d301af5ec
+Zed extension: kyokko-theme
+Licence: MIT (Copyright (c) 2026 dekunocode)

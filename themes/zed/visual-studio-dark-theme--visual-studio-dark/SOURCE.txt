@@ -1,0 +1,5 @@
+Repository: https://github.com/ralnss/zed-visual-studio-dark
+File: themes/visual-studio-dark.json
+Commit: 5377f45fe6c0d0c326cd33e7126deef5f1b28da8
+Zed extension: visual-studio-dark-theme
+Licence: MIT (Copyright (c) 2026 Microsoft Corporation)

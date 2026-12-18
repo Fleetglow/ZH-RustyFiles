@@ -1,0 +1,5 @@
+Repository: https://github.com/julian-graf/zed-one-dark-vibrant
+File: themes/one-dark-vibrant.json
+Commit: 56835ba82a0ec42d23cc5a0342744a4c4c1bb961
+Zed extension: one-dark-vibrant-theme
+Licence: MIT (Copyright (c) 2026 Julian Graf)

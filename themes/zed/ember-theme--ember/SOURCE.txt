@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/ember-theme-zed
+File: themes/ember.json
+Commit: 4f8a3d595630d455cd34132c8c10f74fa76fc36c
+Zed extension: ember-theme
+Licence: MIT (Copyright (c) 2024 blaqat)

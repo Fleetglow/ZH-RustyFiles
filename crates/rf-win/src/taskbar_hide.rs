@@ -215,6 +215,10 @@ impl HideWorld for RealWorld {
         crate::dock::system::give_back_edge();
     }
 
+    fn taskbar_autohides(&mut self) -> Option<bool> {
+        crate::taskbar_autohide::get()
+    }
+
     fn explorer_keeps_bands(&mut self) -> bool {
         // (a message to Explorer: asked at most twice a second, the edge is looked at more often than that)
         let now = std::time::Instant::now();
@@ -239,6 +243,17 @@ impl HideWorld for RealWorld {
             let [l, t, r, b] = m.rect;
             crate::dock::fullscreen::on_monitor(Rect::new(l, t, r, b))
         })
+    }
+
+    fn fullscreen_rects(&mut self) -> Vec<[i32; 4]> {
+        self.monitors()
+            .into_iter()
+            .filter(|m| {
+                let [l, t, r, b] = m.rect;
+                crate::dock::fullscreen::on_monitor(Rect::new(l, t, r, b))
+            })
+            .map(|m| m.rect)
+            .collect()
     }
 
     fn monitors(&mut self) -> Vec<MonitorGeom> {

@@ -70,8 +70,45 @@ fn locales() {
     std::fs::write(dest, out).expect("write locales.rs");
 }
 
+/// A debug build gets a main-thread stack of 8 MB instead of the linker's 1 MB.
+///
+/// WHY (issue 3304). Unoptimized, three frames of the first render (`Workspace::render` and the sidebar's two) take about 0.9 MB
+/// between them, so the debug program overflowed its stack while drawing the first frame and ended before a window showed: the
+/// command in AGENTS.md for trying a change did nothing. It is not a recursion, and the optimized builds keep those frames small,
+/// so they are left as they are.
+fn debug_stack() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") && std::env::var("OPT_LEVEL").as_deref() == Ok("0") {
+        println!("cargo:rustc-link-arg-bin=rustyfiles=/STACK:8388608");
+    }
+}
+
+/// The libraries the program loads only when the first call into them is made (`/DELAYLOAD`), not while the process is made.
+///
+/// WHY. The program is linked against 50 libraries (Direct3D, DirectWrite, Media Foundation, GDI+, WinINet, UI Automation...), and the
+/// loader maps and starts each of them before `main` runs, in every process of it. That was 12 of the 59 ms and a third of the CPU of
+/// a start that only hands a folder to the running window and ends: most of those libraries are first used by the window itself, in
+/// the process that stays. Only what the loader needs anyway (kernel32, ntdll) and what every early step calls (advapi32 for the
+/// registry, user32, the random numbers of std) stays out of the list.
+fn delay_load() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
+        return;
+    }
+    const LIBRARIES: &[&str] = &[
+        "oleaut32", "ws2_32", "netapi32", "version", "combase", "shell32", "ole32", "icuuc", "comctl32", "shlwapi", "userenv", "uiautomationcore", "bcrypt",
+        "gdiplus", "gdi32", "api-ms-win-core-winrt-error-l1-1-0", "winmm", "api-ms-win-core-winrt-l1-1-0", "imm32", "api-ms-win-shcore-scaling-l1-1-1",
+        "dwmapi", "dcomp", "dxgi", "d3d11", "dwrite", "pdh", "iphlpapi", "dxva2", "psapi", "wlanapi", "mpr", "powrprof", "d3dcompiler_47", "propsys",
+        "oleacc", "mfplat", "setupapi", "cfgmgr32", "mf", "mfreadwrite", "wininet", "crypt32", "wintrust", "winhttp", "rstrtmgr", "secur32",
+    ];
+    println!("cargo:rustc-link-arg-bin=rustyfiles=delayimp.lib");
+    for dll in LIBRARIES {
+        println!("cargo:rustc-link-arg-bin=rustyfiles=/DELAYLOAD:{dll}.dll");
+    }
+}
+
 fn main() {
     build_info();
+    delay_load();
+    debug_stack();
     locales();
     println!("cargo:rerun-if-changed=rustyfiles.rc");
     println!("cargo:rerun-if-changed=directlook.rc");

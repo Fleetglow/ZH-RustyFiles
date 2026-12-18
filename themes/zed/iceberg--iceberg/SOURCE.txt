@@ -1,0 +1,5 @@
+Repository: https://github.com/EFDos/iceberg-zed-theme
+File: themes/iceberg.json
+Commit: e748af4e74c46db7cf5f7434a6258c962f60586e
+Zed extension: iceberg
+Licence: MIT (Copyright (c) 2014 cocopon <cocopon@me.com>)

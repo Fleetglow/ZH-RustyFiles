@@ -80,6 +80,9 @@ pub struct Dup {
     pub modified: u64,
     /// Other names (hard links) of this very file found by the search; they are not copies and free nothing.
     pub links: Vec<PathBuf>,
+    /// In a place Windows or a program keeps on purpose, or marked System: never ticked for removal by itself (#3251). The
+    /// person can still tick it by hand.
+    pub protected: bool,
 }
 
 /// Files with the same content.
@@ -176,6 +179,7 @@ struct Read1 {
     path: PathBuf,
     size: u64,
     modified: u64,
+    protected: bool,
     /// (volume serial number, file index): the same pair is the same file under another name (a hard link).
     id: (u32, u64),
     head: [u8; 32],
@@ -223,6 +227,50 @@ pub fn unchanged(path: &Path, size: u64, modified: u64) -> bool {
     look(path).is_some_and(|(s, m, a)| s == size && m == modified && a & SKIP_ATTRS == 0)
 }
 
+/// The folders Windows and programs keep copies in on purpose: Windows, Program Files (both), ProgramData, as the shell says
+/// where they are now (`SHGetKnownFolderPath`) plus the environment's names for them; lower case, trailing backslash (#3251).
+pub fn protected_roots() -> Vec<String> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_Windows, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    let mut out: Vec<String> = Vec::new();
+    for id in [&FOLDERID_Windows, &FOLDERID_ProgramFiles, &FOLDERID_ProgramFilesX86, &FOLDERID_ProgramData] {
+        // SAFETY: the returned string is freed with CoTaskMemFree after it is copied.
+        if let Ok(p) = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) } {
+            let s = unsafe { p.to_string() }.ok();
+            unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
+            out.extend(s);
+        }
+    }
+    for v in ["windir", "SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData"] {
+        out.extend(std::env::var(v).ok());
+    }
+    let mut out: Vec<String> = out.into_iter().filter(|r| !r.is_empty()).map(|r| format!("{}\\", r.trim_end_matches('\\').to_lowercase())).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Whether a file must not be ticked for removal by itself (#3251): under one of `roots` ([`protected_roots`]); or directly under
+/// the root of any drive in a folder named like one of them (Windows on another drive, an old install's `\Windows`: wrongly
+/// sparing a folder only costs one click, wrongly ticking one can break a driver or Windows); in the Recycle Bin or `System Volume
+/// Information`; or marked System. Pure; case does not matter, and `C:\WindowsApps-mine` is not `C:\Windows`.
+pub fn is_protected(path: &Path, attributes: u32, roots: &[String]) -> bool {
+    if attributes & attrs::SYSTEM != 0 {
+        return true;
+    }
+    let p = format!("{}\\", path.to_string_lossy().to_lowercase());
+    if roots.iter().any(|r| p.starts_with(r.as_str())) {
+        return true;
+    }
+    // below a drive's root (`c:\`): the first folder's name
+    let bytes = p.as_bytes();
+    if bytes.len() > 3 && bytes[1] == b':' && bytes[2] == b'\\' {
+        let first = p[3..].split('\\').next().unwrap_or("");
+        return matches!(first, "windows" | "program files" | "program files (x86)" | "programdata" | "$recycle.bin" | "system volume information");
+    }
+    false
+}
+
 /// Opens a file for reading, letting others read, write and delete it meanwhile (a search must not lock anyone out).
 fn open(path: &Path) -> Option<File> {
     use windows::Win32::Storage::FileSystem::{FILE_FLAG_SEQUENTIAL_SCAN, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE};
@@ -265,7 +313,7 @@ fn hash(f: &mut File, limit: u64, cancel: &AtomicBool, progress: &Progress) -> O
 }
 
 /// The first read of a candidate: rules out what must not be opened or changed, then who the file is and the hash of its start.
-fn read_start(c: &Candidate, cancel: &AtomicBool, progress: &Progress) -> Option<Read1> {
+fn read_start(c: &Candidate, roots: &[String], cancel: &AtomicBool, progress: &Progress) -> Option<Read1> {
     let (size, modified, a) = look(&c.path)?;
     if a & SKIP_ATTRS != 0 || size != c.size {
         return None;
@@ -273,7 +321,7 @@ fn read_start(c: &Candidate, cancel: &AtomicBool, progress: &Progress) -> Option
     let mut f = open(&c.path)?;
     let id = file_id(&f)?;
     let head = hash(&mut f, size.min(HEAD), cancel, progress)?;
-    Some(Read1 { path: c.path.clone(), size, modified, id, head })
+    Some(Read1 { path: c.path.clone(), size, modified, protected: is_protected(&c.path, a, roots), id, head })
 }
 
 /// The whole-content hash of a file whose start was read. The file must still be the one read then.
@@ -307,13 +355,14 @@ pub fn find(groups: Vec<Vec<Candidate>>, threads: usize, cancel: &AtomicBool, pr
 
 fn find_in(groups: Vec<Vec<Candidate>>, cancel: &AtomicBool, progress: &Progress) -> Outcome {
     let skipped = AtomicU32::new(0);
+    let roots = protected_roots();
     let all: Vec<Candidate> = groups.into_iter().flatten().collect();
     progress.start(Phase::Starts, all.len() as u64, all.iter().map(|c| c.size.min(HEAD)).sum());
     // step 2: the starts, every file once
     let read: Vec<Read1> = all
         .par_iter()
         .filter_map(|c| {
-            let r = read_start(c, cancel, progress);
+            let r = read_start(c, &roots, cancel, progress);
             progress.files_done.fetch_add(1, Ordering::Relaxed);
             if r.is_none() && !cancel.load(Ordering::Relaxed) {
                 skipped.fetch_add(1, Ordering::Relaxed);
@@ -367,7 +416,7 @@ fn find_in(groups: Vec<Vec<Candidate>>, cancel: &AtomicBool, progress: &Progress
 fn to_group(g: Vec<(Read1, Vec<PathBuf>)>) -> Group {
     Group {
         size: g[0].0.size,
-        files: g.into_iter().map(|(r, links)| Dup { path: r.path, modified: r.modified, links }).collect(),
+        files: g.into_iter().map(|(r, links)| Dup { path: r.path, modified: r.modified, links, protected: r.protected }).collect(),
     }
 }
 
@@ -460,7 +509,7 @@ mod tests {
 
     #[test]
     fn the_biggest_waste_comes_first() {
-        let d = |p: &str| Dup { path: p.into(), modified: 0, links: Vec::new() };
+        let d = |p: &str| Dup { path: p.into(), modified: 0, links: Vec::new(), protected: false };
         let mut g = vec![
             Group { size: 10, files: vec![d("b"), d("a")] },
             Group { size: 4, files: vec![d("x"), d("y"), d("z"), d("w")] },
@@ -528,7 +577,7 @@ mod tests {
 
     #[test]
     fn a_copy_with_other_names_frees_nothing() {
-        let d = |p: &str, links: usize| Dup { path: p.into(), modified: 0, links: vec![PathBuf::from("other"); links] };
+        let d = |p: &str, links: usize| Dup { path: p.into(), modified: 0, links: vec![PathBuf::from("other"); links], protected: false };
         // three plain copies: two can go
         let g = Group { size: 10, files: vec![d("a", 0), d("b", 0), d("c", 0)] };
         assert_eq!(g.wasted(), 20);
@@ -595,5 +644,39 @@ mod tests {
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].len(), 2);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_windows_and_programs_keep_is_protected() {
+        let roots = vec![r"c:\windows\".to_string(), r"c:\program files\".to_string(), r"c:\programdata\".to_string()];
+        let p = |path: &str, a: u32| is_protected(Path::new(path), a, &roots);
+        assert!(p(r"C:\Windows\System32\DriverStore\FileRepository\nv\a.sys", 0));
+        assert!(p(r"c:\WINDOWS\WinSxS\Backup\a.dll", 0));
+        assert!(p(r"C:\Program Files\App\b.dll", 0));
+        assert!(p(r"C:\ProgramData\NVIDIA Corporation\x.bin", 0));
+        // a name that only starts the same is not the folder
+        assert!(!p(r"C:\WindowsApps-mine\a.dll", 0));
+        assert!(!p(r"C:\Program Files Old\b.dll", 0));
+        assert!(!p(r"C:\Users\me\Documents\a.dll", 0));
+        // marked System anywhere
+        assert!(p(r"C:\Users\me\pagefile.sys", attrs::SYSTEM));
+        assert!(!p(r"C:\Users\me\a.txt", attrs::HIDDEN));
+        // the same folders at the root of another drive (a Windows installed there), the bin, System Volume Information
+        assert!(p(r"D:\Windows\System32\a.dll", 0));
+        assert!(p(r"D:\Program Files (x86)\App\a.dll", 0));
+        assert!(p(r"E:\$Recycle.Bin\S-1-5-21\$R123.txt", 0));
+        assert!(p(r"E:\System Volume Information\x", 0));
+        // below the root only: D:\data\Windows is the person's own folder
+        assert!(!p(r"D:\data\Windows\a.dll", 0));
+        assert!(!p(r"D:\WindowsBackup\a.dll", 0));
+    }
+
+    #[test]
+    fn the_real_system_folders_are_listed() {
+        let roots = protected_roots();
+        assert!(!roots.is_empty());
+        assert!(roots.iter().all(|r| r.ends_with('\\') && *r == r.to_lowercase()));
+        let windir = std::env::var("windir").unwrap();
+        assert!(is_protected(&Path::new(&windir).join("System32").join("kernel32.dll"), 0, &roots));
     }
 }

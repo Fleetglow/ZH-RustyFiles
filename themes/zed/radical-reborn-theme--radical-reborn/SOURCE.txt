@@ -1,0 +1,5 @@
+Repository: https://github.com/AquaOctet/radical-reborn
+File: themes/radical-reborn.json
+Commit: b8a32312da819fd714d7c1130273f6a37cc0569c
+Zed extension: radical-reborn-theme
+Licence: MIT (Copyright (c) 2018 Dan Hedgecock (original "Radical" theme))

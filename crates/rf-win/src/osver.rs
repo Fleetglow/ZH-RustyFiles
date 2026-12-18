@@ -9,6 +9,9 @@
 
 use std::sync::OnceLock;
 
+/// The first build of Windows 11 (21H2).
+pub const WIN11_BUILD: u32 = 22000;
+
 /// The first build that has `DWMWA_SYSTEMBACKDROP_TYPE` (Windows 11 22H2).
 pub const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 
@@ -18,6 +21,11 @@ pub const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 pub fn build() -> u32 {
     static BUILD: OnceLock<u32> = OnceLock::new();
     *BUILD.get_or_init(|| read_build().unwrap_or(0))
+}
+
+/// Whether this is Windows 11 (build 22000 or later).
+pub fn is_win11() -> bool {
+    build() >= WIN11_BUILD
 }
 
 /// Whether this Windows gives a window a material (Mica, Mica Alt, Acrylic). An unreadable build counts as "yes": the program is

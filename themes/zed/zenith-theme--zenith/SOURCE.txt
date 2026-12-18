@@ -1,0 +1,5 @@
+Repository: https://github.com/zepocas/zenith-zed
+File: themes/zenith.json
+Commit: a507d98f6bbc80678904c922dddc0f6b64d7507a
+Zed extension: zenith-theme
+Licence: MIT (Copyright (c) 2026 Zé Poças)

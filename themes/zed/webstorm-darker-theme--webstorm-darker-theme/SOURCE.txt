@@ -1,0 +1,5 @@
+Repository: https://github.com/jxshwa/webstorm-darker-theme
+File: themes/webstorm-darker-theme.json
+Commit: 56c091b706fa76a9b4d4f182c055292c0aa7fc20
+Zed extension: webstorm-darker-theme
+Licence: MIT (Copyright (c) 2026 markjoshuapadilla)

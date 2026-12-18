@@ -1,0 +1,5 @@
+Repository: https://github.com/maikel-479/hadal
+File: themes/hadal.json
+Commit: c4d95738d855c82b7f33dfe28cf0befa6ad0ff24
+Zed extension: hadal-theme
+Licence: MIT (Copyright (c) 2026 maikel)

@@ -1,0 +1,5 @@
+Repository: https://github.com/evoL/evolved-theme
+File: dist/zed/themes/evolved.json
+Commit: 3d7c8cbdebc2f6a3b4643d8d220a9bf9a6ee5426
+Zed extension: evolved-theme
+Licence: MIT (Copyright (c) 2023 Rafał Hirsch)

@@ -1,0 +1,5 @@
+Repository: https://github.com/isunjn/hami-melon-zed
+File: themes/hami-melon.json
+Commit: 9a540ceaa0929ce6f95b2a21c9769a7e7ece9be6
+Zed extension: hami-melon-theme
+Licence: MIT (Copyright (c) 2024 isunjn)

@@ -178,14 +178,16 @@ fn exec(exe: &Path, args: &str, dir: &Path) -> Result<(), ExecError> {
     let file = wide(exe);
     let params = wide(args);
     let cwd = wide(dir);
+    let (mon_mask, monitor) = crate::shell::launch_monitor();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         // no verb: the default one, "open", exactly as a double click; the error boxes are ours to show
-        fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        fMask: mon_mask | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: if args.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
         lpDirectory: PCWSTR(cwd.as_ptr()),
         nShow: SW_SHOWNORMAL.0,
+        Anonymous: monitor,
         ..Default::default()
     };
     // SAFETY: the buffers outlive the call; the call returns after the process was created (NOASYNC)

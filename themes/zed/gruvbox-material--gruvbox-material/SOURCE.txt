@@ -1,0 +1,5 @@
+Repository: https://github.com/tokiory/zed-gruvbox-material
+File: themes/gruvbox-material.json
+Commit: 45664f74f891b134af0509d329bd2ef597fb743a
+Zed extension: gruvbox-material
+Licence: MIT (Copyright (c) 2024 Daniil Shilo)

@@ -32,6 +32,14 @@ fn ends_with_archive_suffix(n: &str) -> bool {
     ARCHIVE_SUFFIXES.iter().any(|s| n.ends_with(s)) || rf_archive::is_numbered_tar_name(n)
 }
 
+/// An archive that is also a program, which a double click starts with its own program as in Explorer (a .jar with Java, a
+/// .vsix with Visual Studio's installer) instead of opening it like a folder: Burp Suite's .jar "did not open" (Discord,
+/// 2026-12-14). Open as archive still lists it.
+pub fn runs_as_program(p: &Path) -> bool {
+    let n = lower_name(p);
+    n.ends_with(".jar") || n.ends_with(".vsix")
+}
+
 /// [`is_browsable`] from the name alone, for the UI thread: it never opens the file. A bare `name.001` (a split set whose format only
 /// the first bytes tell) counts as not browsable here; `name.7z.001` is told by its name.
 pub fn is_browsable_by_name(p: &Path) -> bool {
@@ -43,6 +51,26 @@ pub fn is_browsable_by_name(p: &Path) -> bool {
 /// Never opens the file.
 pub fn may_be_archive_name(p: &Path) -> bool {
     is_browsable_by_name(p) || lower_name(p).ends_with(".001")
+}
+
+/// For a part of a split archive (`x.zip.004`, `x.tar.gz.002`), the archive's extension ("zip", "tar.gz") and the part's number.
+/// By the name alone.
+pub fn split_part(name: &str) -> Option<(&'static str, u32)> {
+    let (base, digits) = name.rsplit_once('.')?;
+    if digits.len() < 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let base = base.to_lowercase();
+    let ext: &'static str = ARCHIVE_SUFFIXES.iter().copied().find(|s| base.len() > s.len() && base.ends_with(s))?;
+    Some((&ext[1..], digits.parse().ok()?))
+}
+
+/// The first part of the split archive that `p` is a later part of (`x.zip.004`: `x.zip.001`). By the name alone.
+pub fn first_part(p: &Path) -> Option<PathBuf> {
+    let name = p.file_name()?.to_str()?;
+    let (_, n) = split_part(name)?;
+    let (base, digits) = name.rsplit_once('.')?;
+    (n > 1).then(|| p.with_file_name(format!("{base}.{:0w$}", 1, w = digits.len())))
 }
 
 /// Whether a change to `name` (a file in the archive's own folder) can have changed the contents of `archive`: the archive file
@@ -90,7 +118,16 @@ pub fn set_password(archive: &Path, pw: Option<String>) {
 }
 
 pub fn options(archive: &Path) -> rf_archive::Options {
-    rf_archive::Options { password: PASSWORDS.lock().unwrap().as_ref().and_then(|m| m.get(archive).cloned()), ..Default::default() }
+    let direct = PASSWORDS.lock().unwrap().as_ref().and_then(|m| m.get(archive).cloned());
+    // the copy of an archive inside another archive (issue 2973) also answers to the password
+    // remembered for its place inside the outer archive: the extract menu asks by that place
+    let password = direct.or_else(|| {
+        let member = NESTED_COPIES.lock().unwrap().as_ref().and_then(|m| {
+            m.iter().find(|(_, real)| real.as_path() == archive).map(|((outer, _, inner), _)| outer.join(inner))
+        })?;
+        PASSWORDS.lock().unwrap().as_ref().and_then(|m| m.get(&member).cloned())
+    });
+    rf_archive::Options { password, ..Default::default() }
 }
 
 /// Prefix of a listing error that asks for the archive's password.
@@ -104,7 +141,7 @@ pub fn password_problem(e: &anyhow::Error) -> Option<bool> {
 /// Before browsing a protected archive: `Some(false)` = a password is needed, `Some(true)` =
 /// the remembered one is wrong (and is forgotten), `None` = go ahead. Disk access.
 pub fn password_gate(archive: &Path) -> Option<bool> {
-    if !rf_archive::needs_password(archive).unwrap_or(false) {
+    if !needs_password_kept(archive) {
         return None;
     }
     let opts = options(archive);
@@ -120,8 +157,32 @@ pub fn password_gate(archive: &Path) -> Option<bool> {
     }
 }
 
-/// Needs a password that we don't have yet? (cheap probe; disk access)
+/// [`rf_archive::needs_password`] kept by the archive's date, as its listing is: every click inside the archive asks it.
+fn needs_password_kept(archive: &Path) -> bool {
+    let m = mtime_ms(archive);
+    if let Some(&(t, b)) = PROBES.lock().unwrap().as_ref().and_then(|c| c.get(archive)) {
+        if t == m {
+            return b;
+        }
+    }
+    let Ok(b) = rf_archive::needs_password(archive) else { return false };
+    let mut g = PROBES.lock().unwrap();
+    let c = g.get_or_insert_with(HashMap::new);
+    if c.len() > 32 {
+        c.clear();
+    }
+    c.insert(archive.to_path_buf(), (m, b));
+    b
+}
+
+/// Needs a password that we don't have yet? Disk access. An archive inside another archive
+/// (issue 2973) is first taken out to its copy so that its own protection can be asked about.
 pub fn needs_password_now(archive: &Path) -> bool {
+    if options(archive).password.is_some() {
+        return false;
+    }
+    let real = if archive.exists() { None } else { member_file(archive) };
+    let archive = real.as_deref().unwrap_or(archive);
     options(archive).password.is_none() && rf_archive::needs_password(archive).unwrap_or(false)
 }
 
@@ -157,8 +218,26 @@ fn finish_write(archive: &Path, cx: &mut gpui_kit::App) {
     crate::workspace::reread_archive(archive, cx);
 }
 
+/// Whether an edit at `place` inside `archive` must be refused: the place is inside an archive
+/// that is itself a member of `archive` (issue 2973). Browsing such an archive reads a copy of
+/// it and writing the copy back into the outer archive is not done. The edit is refused
+/// with a notice instead of quietly landing in the outer archive at the wrong place. The nested
+/// archive itself can still be renamed or deleted: its place is the outer archive.
+fn nested_refusal(cx: &mut gpui_kit::App, archive: &Path, place: &Path) -> bool {
+    if !nested_place(archive, place) {
+        return false;
+    }
+    crate::status_center::start(cx, t!("İç içe arşiv salt okunur").to_string(), |_| {
+        Err(anyhow::anyhow!(t!("İç içe arşiv salt okunur")))
+    });
+    true
+}
+
 /// Paste / drop into an archive's folder view: adds `sources` under `inner`.
-pub fn add_into(cx: &mut gpui_kit::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>) {
+pub fn add_into(cx: &mut gpui_kit::App, archive: PathBuf, inner: PathBuf, sources: Vec<PathBuf>, on_done: Option<crate::status_center::OnDone>) {
+    if nested_refusal(cx, &archive, &inner) {
+        return;
+    }
     let title = format!("{} {} → {}", t!("Arşive ekleniyor:"), crate::i18n::items(sources.len()), rf_core::history::display_name(&archive));
     let inner_dir = inner.to_string_lossy().replace('\\', "/").trim_matches('/').to_string();
     let (started, done) = (archive.clone(), archive);
@@ -176,12 +255,18 @@ pub fn add_into(cx: &mut gpui_kit::App, archive: PathBuf, inner: PathBuf, source
                 Err(e) => Err(e),
             }
         },
-        Some(Box::new(move |_, cx| finish_write(&done, cx))),
+        Some(Box::new(move |ok, cx| {
+            finish_write(&done, cx);
+            if let Some(done) = on_done { done(ok, cx); }
+        })),
     );
 }
 
 /// F2 inside an archive: renames the entry (a folder renames everything below it).
 pub fn rename_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner: String, new_name: String) {
+    if nested_refusal(cx, &archive, Path::new(&inner).parent().unwrap_or(Path::new(""))) {
+        return;
+    }
     let title = format!("{} {} → {new_name}", t!("Arşivde yeniden adlandırılıyor:"), inner.rsplit('/').next().unwrap_or_default());
     let (started, done) = (archive.clone(), archive);
     crate::status_center::start_with(
@@ -203,7 +288,10 @@ pub fn rename_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner: String, ne
 }
 
 /// "New folder" inside an archive.
-pub fn mkdir_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner_dir: String, name: String) {
+pub fn mkdir_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner_dir: String, name: String, on_done: crate::status_center::OnDone) {
+    if nested_refusal(cx, &archive, Path::new(&inner_dir)) {
+        return;
+    }
     let title = format!("{} {name}", t!("Arşivde klasör oluşturuluyor:"));
     let (started, done) = (archive.clone(), archive);
     crate::status_center::start_with(
@@ -220,7 +308,10 @@ pub fn mkdir_inside(cx: &mut gpui_kit::App, archive: PathBuf, inner_dir: String,
                 Err(e) => Err(e),
             }
         },
-        Some(Box::new(move |_, cx| finish_write(&done, cx))),
+        Some(Box::new(move |ok, cx| {
+            finish_write(&done, cx);
+            on_done(ok, cx);
+        })),
     );
 }
 
@@ -239,6 +330,9 @@ pub fn unique_name(base: &str, ext: &str, taken: &[String]) -> String {
 
 /// Delete inside an archive (selection of an archive's folder view).
 pub fn delete_inside(cx: &mut gpui_kit::App, archive: PathBuf, inners: Vec<String>) {
+    if inners.iter().any(|i| nested_refusal(cx, &archive, Path::new(i).parent().unwrap_or(Path::new("")))) {
+        return;
+    }
     let title = format!("{} {} ← {}", t!("Arşivden siliniyor:"), crate::i18n::items(inners.len()), rf_core::history::display_name(&archive));
     let (started, done) = (archive.clone(), archive);
     crate::status_center::start_with(
@@ -296,6 +390,15 @@ pub fn is_browsable_path_by_name(p: &Path) -> bool {
     p.ancestors().any(is_browsable_by_name)
 }
 
+/// The archive file a place inside an archive is in, from the names alone (the command bar asks it on every frame): the Extract
+/// button extracts that archive while it is open like a folder, as Explorer's "Extract all" does. `None` for a plain folder, and for
+/// an archive inside another one, which has no file of its own on the disk to extract.
+pub fn open_archive_by_name(place: &Path) -> Option<PathBuf> {
+    let mut archives = place.ancestors().filter(|a| is_browsable_by_name(a));
+    let archive = archives.next()?;
+    archives.next().is_none().then(|| archive.to_path_buf())
+}
+
 /// Splits a path into (archive file, path inside it) when some ancestor is an archive file.
 /// A plain folder (or a non-existent path outside any archive) gives `None`.
 pub fn split(path: &Path) -> Option<(PathBuf, PathBuf)> {
@@ -328,6 +431,7 @@ pub fn watch_plan(path: &Path) -> Option<(PathBuf, PathBuf)> {
 type Listing = Arc<Vec<rf_archive::ArchiveEntry>>;
 
 static LISTINGS: Mutex<Option<HashMap<PathBuf, (i64, Listing)>>> = Mutex::new(None);
+static PROBES: Mutex<Option<HashMap<PathBuf, (i64, bool)>>> = Mutex::new(None);
 
 fn mtime_ms(p: &Path) -> i64 {
     std::fs::metadata(p)
@@ -358,14 +462,121 @@ fn listing(archive: &Path) -> anyhow::Result<Listing> {
     Ok(l)
 }
 
-/// Drops what is cached for `archive`: its listing, and the copies of its members extracted for DirectLook and the preview pane. A
-/// rewrite of the archive must be read again even when its date did not move (a FAT drive keeps dates to two seconds, and a split
-/// set's volumes bring their own), and a copy kept by the old date shows the old bytes.
+/// The copies of archives that live inside other archives (issue 2973). The key is the outer
+/// archive and its date and the member. The value is the real file the member was taken out
+/// to. Browsing `A.zip\B.zip` reads the copy of B.zip so B.zip opens like an archive on disk.
+/// Before this the place split as B.zip inside A.zip and its listing was empty. A command on
+/// B.zip itself such as extracting it tried to open `A.zip\B.zip` as a file and failed.
+static NESTED_COPIES: Mutex<Option<HashMap<(PathBuf, i64, PathBuf), PathBuf>>> = Mutex::new(None);
+
+/// Whether `inner` is a file member of `archive` told by its listing. A folder inside the
+/// archive that is merely named like an archive is not one: it has no file entry of its own.
+fn is_file_member(archive: &Path, inner: &Path) -> bool {
+    let want = inner.to_string_lossy().replace('\\', "/");
+    let want = want.trim_matches('/');
+    listing(archive).is_ok_and(|es| es.iter().any(|e| !e.is_dir && e.path.replace('\\', "/").trim_matches('/') == want))
+}
+
+/// The first part of `inner` that is an archive file member of `archive` with what is left
+/// after it. `B.zip\sub` in A.zip gives B.zip and sub. None when no part of `inner` is one.
+fn nested_at(archive: &Path, inner: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut prefix = PathBuf::new();
+    let mut rest = inner.components();
+    for comp in inner.components() {
+        rest.next();
+        prefix.push(comp.as_os_str());
+        if is_browsable_by_name(&prefix) && is_file_member(archive, &prefix) {
+            return Some((prefix, rest.collect()));
+        }
+    }
+    None
+}
+
+/// Whether `place` inside `archive` lies inside an archive that is a member of `archive`.
+fn nested_place(archive: &Path, place: &Path) -> bool {
+    nested_at(archive, place).is_some()
+}
+
+/// The real file a nested archive member was taken out to. It is kept while the outer
+/// archive is unchanged. None when it cannot be taken out for example without its password.
+fn nested_copy(archive: &Path, inner: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    let key = (archive.to_path_buf(), mtime_ms(archive), inner.to_path_buf());
+    if let Some(p) = NESTED_COPIES.lock().unwrap().as_ref().and_then(|m| m.get(&key).cloned()).filter(|p| p.exists()) {
+        return Some(p);
+    }
+    clean_temp();
+    static SERIAL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let stem = archive.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let n = SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = temp_root().join(format!("{stem}-nested-{stamp:x}{n}"));
+    let mut opts = options(archive);
+    opts.only = vec![inner.to_string_lossy().replace('\\', "/")];
+    // WHY (issue 3173): this copy was made with no way to stop it, so a Cancel pressed while a big archive inside an archive was
+    // being taken out did nothing until the whole copy was done. A stopped copy is removed, never kept for the next time.
+    if rf_archive::extract_with(archive, &dir, &opts, &mut |_| {}, cancelled).is_err() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    }
+    let real = dir.join(inner);
+    if !real.exists() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    }
+    let mut g = NESTED_COPIES.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    if m.len() > 64 {
+        m.clear();
+    }
+    m.insert(key, real.clone());
+    Some(real)
+}
+
+/// Where a place inside `archive` is really read from: the archive itself or the copy of a
+/// nested archive member with the rest of the place inside it. Nested archives inside nested
+/// archives resolve the same way one level at a time. Disk access: call it off the UI thread.
+pub(crate) fn resolved(archive: PathBuf, inner: PathBuf) -> (PathBuf, PathBuf) {
+    resolved_with(archive, inner, &|| false)
+}
+
+/// [`resolved`] that stops taking a nested archive out when `cancelled` says so (the place is then left as it was given).
+pub(crate) fn resolved_with(archive: PathBuf, inner: PathBuf, cancelled: &dyn Fn() -> bool) -> (PathBuf, PathBuf) {
+    match nested_at(&archive, &inner) {
+        Some((member, rest)) => match nested_copy(&archive, &member, cancelled) {
+            Some(real) => resolved_with(real, rest, cancelled),
+            None => (archive, inner),
+        },
+        None => (archive, inner),
+    }
+}
+
+/// The real file for a path that is itself an archive inside another archive (`A.zip\B.zip`)
+/// so that a command on it works on a file. None for anything else. Disk access.
+pub fn member_file(path: &Path) -> Option<PathBuf> {
+    member_file_with(path, &|| false)
+}
+
+/// [`member_file`] that can be stopped (issue 3173): None then, like for a copy that cannot be made.
+pub fn member_file_with(path: &Path, cancelled: &dyn Fn() -> bool) -> Option<PathBuf> {
+    let (archive, inner) = split_inside(path)?;
+    let (real, rest) = resolved_with(archive.clone(), inner, cancelled);
+    (real != archive && rest.as_os_str().is_empty()).then_some(real)
+}
+
+/// Drops what is cached for `archive`: its listing, whether it needs a password, and the copies of its members extracted for
+/// DirectLook and the preview pane. A rewrite of the archive must be read again even when its date did not move (a FAT drive keeps
+/// dates to two seconds, and a split set's volumes bring their own), and a copy kept by the old date shows the old bytes.
 pub fn forget(archive: &Path) {
     if let Some(c) = LISTINGS.lock().unwrap().as_mut() {
         c.remove(archive);
     }
+    if let Some(c) = PROBES.lock().unwrap().as_mut() {
+        c.remove(archive);
+    }
     if let Some(c) = LOOK_COPIES.lock().unwrap().as_mut() {
+        c.retain(|(a, _, _), _| a != archive);
+    }
+    if let Some(c) = NESTED_COPIES.lock().unwrap().as_mut() {
         c.retain(|(a, _, _), _| a != archive);
     }
 }
@@ -382,8 +593,9 @@ fn member_prefix(inner: &Path) -> String {
 
 /// Directory properties come from the cached member listing (issue 1271).
 pub(crate) fn folder_size(archive: &Path, inner: &Path, cancelled: &dyn Fn() -> bool) -> Option<rf_win::foldersize::FolderSize> {
-    let entries = listing(archive).ok()?;
-    folder_size_from_members(&entries, inner, cancelled)
+    let (archive, inner) = resolved(archive.to_path_buf(), inner.to_path_buf());
+    let entries = listing(&archive).ok()?;
+    folder_size_from_members(&entries, &inner, cancelled)
 }
 
 fn folder_size_from_members(
@@ -447,6 +659,24 @@ pub(crate) fn temp_root() -> PathBuf {
     std::env::temp_dir().join("rustyfiles-arsiv")
 }
 
+/// The copies the last drag out of an archive was made of, each with the member it was extracted from. A drop only sees the
+/// copies in TEMP; let go in the archive's folder they came from they were added to it again as "x (2)".
+static DRAGGED: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+
+/// Remembers that `copies` were extracted from `members` (in order) for a drag out of an archive.
+pub(crate) fn note_dragged(members: &[PathBuf], copies: &[PathBuf]) {
+    if let Ok(mut d) = DRAGGED.lock() {
+        *d = copies.iter().cloned().zip(members.iter().cloned()).collect();
+    }
+}
+
+/// The archive members a drop's `sources` were extracted from, when every one of them is a copy made for the last drag out of an
+/// archive; None for anything else.
+pub(crate) fn dragged_members(sources: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let d = DRAGGED.lock().ok()?;
+    sources.iter().map(|s| d.iter().find(|(copy, _)| copy == s).map(|(_, m)| m.clone())).collect()
+}
+
 /// Extracts the given items (paths inside archives) into a new temp folder per archive and
 /// returns where each one landed, in order. Only the selected members are decoded; paths that
 /// exist on disk pass through unchanged.
@@ -460,6 +690,7 @@ const AUTO_COPY_MAX: u64 = PREVIEW_EXTRACT_RESTED_MAX + (64 << 20);
 
 /// [`extract_items`] with a limit on the bytes written (see `rf_archive::Options::max_bytes`).
 pub fn extract_items_max(paths: &[PathBuf], max_bytes: Option<u64>, cancelled: &dyn Fn() -> bool, progress: &mut dyn FnMut(rf_archive::Progress)) -> anyhow::Result<Vec<PathBuf>> {
+    clean_temp();
     let mut out: Vec<PathBuf> = paths.to_vec();
     // archive → (indexes into `paths`, inner paths)
     let mut groups: Vec<(PathBuf, Vec<usize>, Vec<PathBuf>)> = Vec::new();
@@ -468,6 +699,13 @@ pub fn extract_items_max(paths: &[PathBuf], max_bytes: Option<u64>, cancelled: &
             continue;
         }
         let Some((a, inner)) = split(p) else { continue };
+        // an item inside a nested archive comes out of the nested archive copy (issue 2973).
+        // The nested archive itself still comes out of the outer one as the file it is.
+        let (ra, rinner) = resolved_with(a.clone(), inner.clone(), cancelled);
+        if cancelled() {
+            return Err(rf_archive::Cancelled.into());
+        }
+        let (a, inner) = if rinner.as_os_str().is_empty() { (a, inner) } else { (ra, rinner) };
         match groups.iter_mut().find(|g| g.0 == a) {
             Some(g) => {
                 g.1.push(i);
@@ -501,15 +739,62 @@ pub fn extract_items_max(paths: &[PathBuf], max_bytes: Option<u64>, cancelled: &
     Ok(out)
 }
 
-/// Deletes extraction folders older than two days (an app may still have a newer one open).
+/// The most room extraction folders may keep between extractions (issue 2352). Age alone let repeated opens fill a small drive
+/// inside two days. The newest extraction may take the total past this until the next extraction cleans again.
+const TEMP_MAX_BYTES: u64 = 2 << 30;
+
+fn folder_bytes(path: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(path) else { return 0 };
+    let mut total = 0u64;
+    for e in rd.flatten() {
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            total = total.saturating_add(folder_bytes(&e.path()));
+        } else if kind.is_file() {
+            if let Ok(m) = e.metadata() {
+                total = total.saturating_add(m.len());
+            }
+        }
+    }
+    total
+}
+
+/// Deletes extraction folders older than two days and then the oldest folders until the rest fit the size limit. A folder an app
+/// still holds open may refuse removal on Windows and is left for a later clean.
 pub fn clean_temp() {
-    let Ok(rd) = std::fs::read_dir(temp_root()) else { return };
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+    let last = LAST.load(std::sync::atomic::Ordering::Relaxed);
+    if now.saturating_sub(last) < 60_000 || LAST.compare_exchange(last, now, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed).is_err() {
+        return;
+    }
+    clean_temp_in(&temp_root(), TEMP_MAX_BYTES);
+}
+
+fn clean_temp_in(root: &Path, max_bytes: u64) {
+    let Ok(rd) = std::fs::read_dir(root) else { return };
     let old = std::time::Duration::from_secs(2 * 24 * 3600);
+    let mut folders: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
     for e in rd.flatten() {
         let Ok(m) = e.metadata() else { continue };
-        let age = m.created().or_else(|_| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        if m.is_dir() && age.is_some_and(|a| a > old) {
+        if !m.is_dir() {
+            continue;
+        }
+        let made = m.created().or_else(|_| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        if made.elapsed().is_ok_and(|a| a > old) {
             let _ = std::fs::remove_dir_all(e.path());
+        } else {
+            folders.push((made, e.path(), folder_bytes(&e.path())));
+        }
+    }
+    folders.sort_by_key(|f| f.0);
+    let mut total: u64 = folders.iter().map(|f| f.2).fold(0, u64::saturating_add);
+    for (_, path, bytes) in folders {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(bytes);
         }
     }
 }
@@ -532,6 +817,40 @@ pub fn open_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
         for p in real {
             rf_win::openrules::open(&p)?;
         }
+        Ok(true)
+    });
+}
+
+/// Whether any of `paths` is an item inside an archive with no file of its own on disk.
+pub(crate) fn needs_extract(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|p| !p.exists() && split_inside(p).is_some())
+}
+
+/// Runs `action` on real files for `paths`: an item inside an archive is extracted first with
+/// progress in the Status Center and the copy is handed over. A double click already did this
+/// through [`open_items`]. Open with gave the chosen program the path inside the archive and no
+/// such file exists on disk (issue 2995). Paths already on disk go to `action` at once on this
+/// thread so `action` must not block there.
+pub fn with_real_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>, action: impl FnOnce(Vec<PathBuf>) -> anyhow::Result<()> + Send + 'static) {
+    if paths.is_empty() {
+        return;
+    }
+    if !needs_extract(&paths) {
+        if let Err(e) = action(paths) {
+            log::warn!("open: {e:#}");
+        }
+        return;
+    }
+    let title = format!("{} {}", t!("Arşivden açılıyor:"), names(&paths));
+    crate::status_center::start(cx, title, move |t| {
+        let cancel = t.cancel.clone();
+        let mut prog = crate::status_center::archive_progress_pub(&t);
+        let real = match extract_items(&paths, &|| cancel.load(std::sync::atomic::Ordering::Relaxed), &mut prog) {
+            Ok(r) => r,
+            Err(e) if e.downcast_ref::<rf_archive::Cancelled>().is_some() => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        action(real)?;
         Ok(true)
     });
 }
@@ -565,7 +884,7 @@ pub fn copy_items(cx: &mut gpui_kit::App, paths: Vec<PathBuf>) {
             return Ok(true);
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        rf_win::sta::run(move |owner| {
+        rf_win::sta::run_clipboard(move |owner| {
             let _ = tx.send(rf_win::clipboard::set_files(owner, &real, rf_win::fileops::Transfer::Copy));
         });
         rx.recv().map_err(|_| anyhow::anyhow!("pano"))??;
@@ -679,6 +998,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_jar_or_vsix_starts_its_program_and_other_zips_open_as_folders() {
+        assert!(runs_as_program(Path::new(r"C:\Burp\burpsuite_desktop_v2026.11.2.JAR")));
+        assert!(runs_as_program(Path::new("ext.vsix")));
+        for p in ["a.zip", "app.apk", "pkg.nupkg", "a.jar.zip"] {
+            assert!(!runs_as_program(Path::new(p)), "{p}");
+            assert!(is_browsable(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_split_archives_parts_are_known_by_name() {
+        assert_eq!(split_part("AmazingGame.zip.004"), Some(("zip", 4)));
+        assert_eq!(split_part("Holiday photos.TAR.GZ.002"), Some(("tar.gz", 2)));
+        assert_eq!(split_part("backup.7z.0012"), Some(("7z", 12)));
+        assert_eq!(split_part("backup.001"), None);
+        assert_eq!(split_part("notes.txt.003"), None);
+        assert_eq!(split_part("backup.zip.04"), None);
+        assert_eq!(first_part(Path::new(r"C:\d\AmazingGame.zip.004")), Some(PathBuf::from(r"C:\d\AmazingGame.zip.001")));
+        assert_eq!(first_part(Path::new("backup.7z.0012")), Some(PathBuf::from("backup.7z.0001")));
+        assert_eq!(first_part(Path::new("backup.7z.001")), None);
+    }
+
+    #[test]
     fn numbered_tar_downloads_can_be_browsed_by_name() {
         assert!(is_browsable_by_name(Path::new("Project.TAR (1).GZ")));
         assert!(is_browsable_by_name(Path::new("project.tar (12).xz.001")));
@@ -765,6 +1107,28 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
+    #[test]
+    fn the_password_probe_is_kept_by_the_date_and_dropped_when_the_archive_is_forgotten() {
+        let base = std::env::temp_dir().join(format!("rf-av-probe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let one = base.join("bir.txt");
+        std::fs::write(&one, b"1").unwrap();
+        let zip = base.join("p.zip");
+        rf_archive::compress(&[one.clone()], &zip, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        assert_eq!(password_gate(&zip), None);
+        let date = std::fs::metadata(&zip).unwrap().modified().unwrap();
+        let locked = base.join("locked.zip");
+        let opts = rf_archive::CompressOptions { password: Some("x".into()), ..Default::default() };
+        rf_archive::compress_with(&[one], &locked, rf_archive::Format::Zip, 5, &opts, &mut |_| {}, &|| false).unwrap();
+        std::fs::rename(&locked, &zip).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&zip).unwrap().set_times(std::fs::FileTimes::new().set_modified(date)).unwrap();
+        assert_eq!(password_gate(&zip), None, "the date says nothing has changed");
+        forget(&zip);
+        assert_eq!(password_gate(&zip), Some(false), "a password is needed");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     /// #11: a .zip file itself is not an item inside an archive (deleting it asked to delete ""
     /// from inside it); its entries are.
     #[test]
@@ -780,6 +1144,189 @@ mod tests {
         assert_eq!(split_inside(&zip), None);
         assert_eq!(split_inside(&zip.join("a.txt")), Some((zip.clone(), PathBuf::from("a.txt"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_extract_button_inside_an_archive_finds_the_archive_file() {
+        let zip = PathBuf::from(r"C:\x\Animatronic Eyes.zip");
+        assert_eq!(open_archive_by_name(&zip), Some(zip.clone()));
+        assert_eq!(open_archive_by_name(&zip.join("parts").join("eye")), Some(zip.clone()));
+        assert_eq!(open_archive_by_name(Path::new(r"C:\x\y.tar.gz\a")), Some(PathBuf::from(r"C:\x\y.tar.gz")));
+        assert_eq!(open_archive_by_name(Path::new(r"C:\x\parts")), None);
+        // (B.zip exists only inside A.zip)
+        assert_eq!(open_archive_by_name(&zip.join("B.zip").join("a")), None);
+    }
+
+    /// Open with must extract an item inside an archive first (issue 2995). The archive itself
+    /// and a real file need no extraction.
+    #[test]
+    fn only_an_item_inside_an_archive_needs_extracting_before_it_opens() {
+        let dir = std::env::temp_dir().join(format!("rf-av-openwith-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        let mut eocd = b"PK\x05\x06".to_vec();
+        eocd.resize(22, 0);
+        std::fs::write(&zip, eocd).unwrap();
+        let real = dir.join("a.txt");
+        std::fs::write(&real, b"a").unwrap();
+        assert!(needs_extract(&[zip.join("a.txt")]));
+        assert!(needs_extract(&[real.clone(), zip.join("alt").join("b.txt")]));
+        assert!(!needs_extract(&[zip]));
+        assert!(!needs_extract(&[real]));
+        assert!(!needs_extract(&[dir.join("yok.txt")]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_drag_out_of_an_archive_dropped_back_where_it_came_from_is_known_by_its_members() {
+        let zip = PathBuf::from(r"C:\a\paket.zip");
+        let members = vec![zip.join("doc.txt"), zip.join("sub").join("pic.png")];
+        let copies = vec![PathBuf::from(r"C:\t\paket-1\doc.txt"), PathBuf::from(r"C:\t\paket-1\sub\pic.png")];
+        note_dragged(&members, &copies);
+        assert_eq!(dragged_members(&copies), Some(members.clone()));
+        assert_eq!(dragged_members(&copies[..1]), Some(members[..1].to_vec()));
+        // the copy dropped back into the archive's folder it came from is a drop into its own folder; into another folder it is not
+        let doc = dragged_members(&copies[..1]).unwrap();
+        assert!(rf_win::dnd::is_invalid_drop(&doc, &zip));
+        assert!(!rf_win::dnd::is_invalid_drop(&doc, &zip.join("sub")));
+        // a drop that has anything else in it is a plain drop
+        assert_eq!(dragged_members(&[copies[0].clone(), PathBuf::from(r"C:\other.txt")]), None);
+    }
+
+    /// Issue 2973: A.zip holds B.zip. B.zip opens like an archive on disk and an item inside it
+    /// copies out. B.zip itself still copies out as the file it is. A folder inside an
+    /// archive that is only named like an archive stays a folder.
+    #[test]
+    fn an_archive_inside_an_archive_opens_like_one_on_disk() {
+        let base = std::env::temp_dir().join(format!("rf-av-nested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let hello = base.join("hello.txt");
+        std::fs::write(&hello, b"hello").unwrap();
+        let inner = base.join("B.zip");
+        rf_archive::compress(&[hello], &inner, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        let top = base.join("top.txt");
+        std::fs::write(&top, b"top").unwrap();
+        let outer = base.join("A.zip");
+        rf_archive::compress(&[inner, top], &outer, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+
+        let names = |es: Vec<Entry>| es.into_iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        assert_eq!(names(list_inside(&outer, Path::new("")).unwrap()), ["B.zip", "top.txt"]);
+        // the place A.zip\B.zip is read from the copy of B.zip and lists what B.zip holds
+        let (real, rest) = resolved(outer.clone(), PathBuf::from("B.zip"));
+        assert_ne!(real, outer);
+        assert_eq!(rest, PathBuf::new());
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["hello.txt"]);
+        // the copy is kept while the outer archive is unchanged
+        assert_eq!(resolved(outer.clone(), PathBuf::from("B.zip")).0, real);
+        assert_eq!(member_file(&outer.join("B.zip")), Some(real.clone()));
+        // an item inside the nested archive copies out of it
+        let got = extract_items(&[outer.join("B.zip").join("hello.txt")], &|| false, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&got[0]).unwrap(), b"hello");
+        // the nested archive itself copies out as a file
+        let got = extract_items(&[outer.join("B.zip")], &|| false, &mut |_| {}).unwrap();
+        assert_eq!(got[0].file_name().unwrap(), "B.zip");
+        assert_eq!(names(list_inside(&got[0], Path::new("")).unwrap()), ["hello.txt"]);
+        // edits land in the outer archive only at its own places
+        assert!(nested_place(&outer, Path::new("B.zip")));
+        assert!(nested_place(&outer, Path::new("B.zip").join("sub").as_path()));
+        assert!(!nested_place(&outer, Path::new("")));
+        assert!(!nested_place(&outer, Path::new("sub")));
+
+        // a folder named like an archive is a folder of the outer archive
+        let named = base.join("x.zip");
+        std::fs::create_dir_all(&named).unwrap();
+        std::fs::write(named.join("a.txt"), b"a").unwrap();
+        let outer2 = base.join("C.zip");
+        rf_archive::compress(&[named], &outer2, rf_archive::Format::Zip, 5, &mut |_| {}, &|| false).unwrap();
+        let (real2, rest2) = resolved(outer2.clone(), PathBuf::from("x.zip"));
+        assert_eq!((real2, rest2), (outer2.clone(), PathBuf::from("x.zip")));
+        assert_eq!(names(list_inside(&outer2, Path::new("x.zip")).unwrap()), ["a.txt"]);
+        assert!(!nested_place(&outer2, Path::new("x.zip")));
+        assert_eq!(member_file(&outer2.join("x.zip")), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 3173: Cancel while an archive inside an archive is being taken out stops the copy, keeps no copy and no folder.
+    #[test]
+    fn cancel_stops_taking_a_nested_archive_out() {
+        let base = std::env::temp_dir().join(format!("rf-av-nested-cancel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let data = base.join("data.bin");
+        std::fs::write(&data, vec![7u8; 3 << 20]).unwrap();
+        let inner = base.join("Cn.zip");
+        rf_archive::compress(&[data], &inner, rf_archive::Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
+        let outer = base.join("An.zip");
+        rf_archive::compress(&[inner], &outer, rf_archive::Format::Zip, 0, &mut |_| {}, &|| false).unwrap();
+        // (a copy an earlier run of this test took out stays in TEMP for the session: it is not this run's)
+        let ours = || std::fs::read_dir(temp_root()).into_iter().flatten().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().starts_with("An-nested-")).map(|e| e.path()).collect::<Vec<_>>();
+        for old in ours() {
+            let _ = std::fs::remove_dir_all(old);
+        }
+        assert_eq!(member_file_with(&outer.join("Cn.zip"), &|| true), None);
+        let err = extract_items(&[outer.join("Cn.zip").join("data.bin")], &|| true, &mut |_| {}).unwrap_err();
+        assert!(err.downcast_ref::<rf_archive::Cancelled>().is_some());
+        // (no folder of a stopped copy stays in TEMP; "An-nested-" is only ours)
+        assert_eq!(ours().len(), 0);
+        // the same call without a cancel works: the stopped one left nothing in the way
+        assert!(member_file_with(&outer.join("Cn.zip"), &|| false).is_some());
+        for made in ours() {
+            let _ = std::fs::remove_dir_all(made);
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 3163 (could not be reproduced here, so this keeps what works): an archive inside an archive inside an archive, and a .tar.gz inside a .zip, open one level at a time.
+    #[test]
+    fn archives_nested_three_deep_and_a_tar_gz_in_a_zip_open() {
+        let base = std::env::temp_dir().join(format!("rf-av-deep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let names = |es: Vec<Entry>| es.into_iter().map(|e| e.name.to_string()).collect::<Vec<_>>();
+        let pack = |files: &[PathBuf], to: &Path, f: rf_archive::Format| rf_archive::compress(files, to, f, 5, &mut |_| {}, &|| false).unwrap();
+        let deep = base.join("deep.txt");
+        std::fs::write(&deep, b"deep").unwrap();
+        let c = base.join("C.zip");
+        pack(&[deep], &c, rf_archive::Format::Zip);
+        let mid = base.join("mid.txt");
+        std::fs::write(&mid, b"mid").unwrap();
+        let b = base.join("B.zip");
+        pack(&[c, mid], &b, rf_archive::Format::Zip);
+        let top = base.join("top.txt");
+        std::fs::write(&top, b"top").unwrap();
+        let a = base.join("A.zip");
+        pack(&[b, top], &a, rf_archive::Format::Zip);
+        let _ = std::fs::remove_file(base.join("C.zip"));
+        let _ = std::fs::remove_file(base.join("B.zip"));
+
+        // every level lists what it holds
+        let place = a.join("B.zip");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["C.zip", "mid.txt"]);
+        let place = a.join("B.zip").join("C.zip");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["deep.txt"]);
+        // and a file at the bottom copies out
+        let got = extract_items(&[a.join("B.zip").join("C.zip").join("deep.txt")], &|| false, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(&got[0]).unwrap(), b"deep");
+
+        // a .tar.gz inside a .zip
+        let src = base.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("in_tar.txt"), b"t").unwrap();
+        let tgz = base.join("T.tar.gz");
+        pack(&[src.clone()], &tgz, rf_archive::Format::TarGz);
+        let z = base.join("Z.zip");
+        pack(&[tgz], &z, rf_archive::Format::Zip);
+        let place = z.join("T.tar.gz");
+        let (arc, inner) = split(&place).unwrap();
+        let (real, rest) = resolved(arc, inner);
+        assert_eq!(names(list_inside(&real, &rest).unwrap()), ["src"]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -814,6 +1361,23 @@ mod tests {
         for p in [root.to_path_buf(), again[0].parent().unwrap().parent().unwrap().parent().unwrap().to_path_buf()] {
             let _ = std::fs::remove_dir_all(p);
         }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn temp_clean_keeps_only_the_newest_folders_that_fit() {
+        let base = std::env::temp_dir().join(format!("rf-av-clean-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for name in ["oldest", "middle", "newest"] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(dir.join("inner")).unwrap();
+            std::fs::write(dir.join("inner").join("copy.bin"), vec![7u8; 40]).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        clean_temp_in(&base, 80);
+        assert!(!base.join("oldest").exists());
+        assert!(base.join("middle").join("inner").join("copy.bin").exists());
+        assert!(base.join("newest").join("inner").join("copy.bin").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

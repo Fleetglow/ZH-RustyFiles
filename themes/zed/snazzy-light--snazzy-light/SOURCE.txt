@@ -1,0 +1,5 @@
+Repository: https://github.com/seyhajin/zed-snazzy-light
+File: themes/snazzy-light.json
+Commit: 1d54608af795053e47d4151612c56b49aff6ed9b
+Zed extension: snazzy-light
+Licence: MIT (Copyright (c) 2026 Christophe TES)

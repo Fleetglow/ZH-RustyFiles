@@ -1,0 +1,5 @@
+Repository: https://github.com/heritage-themes/heritage-themes-zed
+File: themes/sardinia.json
+Commit: 2b3476c211f9b7ab9165d0d72ed29f3267ac1120
+Zed extension: heritage-theme
+Licence: MIT (Copyright (c) 2026 Andrzej Piontek)

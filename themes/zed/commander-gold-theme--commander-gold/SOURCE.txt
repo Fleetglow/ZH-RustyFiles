@@ -1,0 +1,5 @@
+Repository: https://github.com/koctep/z-commander-gold-theme
+File: themes/commander-gold.json
+Commit: dec3cd220109dc4b5c332fd55e10aff44880c4e1
+Zed extension: commander-gold-theme
+Licence: MIT (Copyright (c) 2026)

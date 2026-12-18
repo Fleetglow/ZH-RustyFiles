@@ -208,13 +208,21 @@ mod tests {
     }
 
     #[test]
-    fn users_folder_has_a_name() {
-        // C:\Users ships with LocalizedResourceName on every Windows install
-        let users = PathBuf::from(std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\Users");
-        let got = folder_label(&users, None);
+    fn folder_label_resolves_an_indirect_resource() {
+        // The real Users folder need not have the read-only or system attribute.
+        let plain = std::env::temp_dir().join(format!("rf-loc-resource-{}", std::process::id()));
+        std::fs::create_dir(&plain).unwrap();
+        let labeled = plain.join("labeled");
+        std::fs::create_dir(&labeled).unwrap();
+        let ini = "[.ShellClassInfo]\r\nLocalizedResourceName=@%SystemRoot%\\system32\\shell32.dll,-21813\r\n";
+        std::fs::write(labeled.join("desktop.ini"), ini).unwrap();
+
+        let got = folder_label(&labeled, Some(DIRECTORY | READONLY));
+        let missing = folder_label(&plain, None);
+        std::fs::remove_dir_all(&plain).unwrap();
+
         assert!(got.as_deref().is_some_and(|s| !s.is_empty() && !s.starts_with('@')), "{got:?}");
-        // a plain folder has none
-        assert_eq!(folder_label(&std::env::temp_dir(), None), None);
+        assert_eq!(missing, None);
     }
 
     #[test]

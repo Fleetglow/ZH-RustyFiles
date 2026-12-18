@@ -1,0 +1,5 @@
+Repository: https://github.com/blkmlk/RustRover-Zed-Theme
+File: themes/rust-rover.json
+Commit: 55d80bc0d155e2f5424e3a535df61e8a08156c27
+Zed extension: rust-rover-dark-theme
+Licence: MIT (Copyright (c) 2025 Bekbuzarov Islam)

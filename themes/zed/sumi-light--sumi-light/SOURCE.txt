@@ -1,0 +1,5 @@
+Repository: https://github.com/LogicSatinn/sumi-light-zed
+File: themes/sumi-light.json
+Commit: 8e7d96d2465c2d55347f6cc7e0bc426ea55546cb
+Zed extension: sumi-light
+Licence: MIT (Copyright (c) 2024 Nishant Dahiya)

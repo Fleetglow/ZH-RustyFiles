@@ -1,0 +1,5 @@
+Repository: https://github.com/iamngoni/emerald-night-theme
+File: themes/emerald-night.json
+Commit: e3b4b2fc4ab2477281b4327046c9eb0cae71e9af
+Zed extension: emerald-night
+Licence: MIT (Copyright (c) 2025 ModestNerd Developers)

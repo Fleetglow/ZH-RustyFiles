@@ -1,0 +1,5 @@
+Repository: https://github.com/flynt-theme/flynt-zed
+File: themes/flynt-light.json
+Commit: e70bd41b76283c0abf0cb04aa9b64970ecceea5e
+Zed extension: flynt-theme
+Licence: MIT (Copyright (c) 2026 Flynt Theme)

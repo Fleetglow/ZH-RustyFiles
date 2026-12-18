@@ -1,0 +1,5 @@
+Repository: https://github.com/mrzzmrzz/matt-white-theme
+File: themes/matt-white.json
+Commit: cc13f85bda0cf52f359b42eca1d79840bc10c067
+Zed extension: matt-white-theme
+Licence: MIT (Copyright (c) 2026 mrzz)

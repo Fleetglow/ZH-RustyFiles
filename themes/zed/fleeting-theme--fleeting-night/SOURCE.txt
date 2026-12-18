@@ -1,0 +1,5 @@
+Repository: https://github.com/FleetingEcho/zed-fleeting-theme
+File: themes/fleeting-theme.json
+Commit: 59aa4c18373b6ccfbc25ba71f74ee26e2dd6f171
+Zed extension: fleeting-theme
+Licence: MIT (Copyright (c) 2025 FleetingEcho)

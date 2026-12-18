@@ -1,0 +1,5 @@
+Repository: https://github.com/SomeoneWithOptions/zed-solitude
+File: themes/solitude.json
+Commit: e32c4d34a45cc3e746de984168858f0363358c12
+Zed extension: solitude-theme
+Licence: MIT (Copyright (c) 2026 Andres)

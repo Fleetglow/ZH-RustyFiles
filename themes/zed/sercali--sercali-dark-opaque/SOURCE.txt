@@ -1,0 +1,5 @@
+Repository: https://github.com/Bilal-AKAG/Zed-sercali-theme
+File: themes/sercali.json
+Commit: 2c5d923fd3f8066f6910f3aef624e8b5a5ae7edd
+Zed extension: sercali
+Licence: MIT (Copyright (c) 2025 Bilal Ali)

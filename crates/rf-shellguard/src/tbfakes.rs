@@ -48,6 +48,8 @@ pub struct FakeWorld {
     pub now: u64,
     pub explorer_shell: bool,
     pub fullscreen_active: bool,
+    /// Only these monitors (by id) have the full-screen program in front; empty: every monitor does while `fullscreen_active`.
+    pub fullscreen_on: Vec<String>,
     pub list_fails: bool,
     pub hide_fails: Vec<isize>,
     pub show_fails: Vec<isize>,
@@ -108,6 +110,7 @@ impl FakeWorld {
             now: 1_000_000,
             explorer_shell: true,
             fullscreen_active: false,
+            fullscreen_on: vec![],
             list_fails: false,
             hide_fails: vec![],
             show_fails: vec![],
@@ -167,6 +170,13 @@ impl FakeWorld {
 
 impl HideWorld for FakeWorld {
     fn any_fullscreen(&mut self) -> bool { self.fullscreen_active }
+
+    fn fullscreen_rects(&mut self) -> Vec<[i32; 4]> {
+        if !self.fullscreen_active {
+            return Vec::new();
+        }
+        self.monitors.iter().filter(|m| self.fullscreen_on.is_empty() || self.fullscreen_on.contains(&m.id)).map(|m| m.rect).collect()
+    }
 
     fn explorer_keeps_bands(&mut self) -> bool {
         self.autohides

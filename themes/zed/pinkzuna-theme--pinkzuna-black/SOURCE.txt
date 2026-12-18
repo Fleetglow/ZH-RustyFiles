@@ -1,0 +1,5 @@
+Repository: https://github.com/memiux/pinkzuna-zed
+File: themes/pinkzuna.json
+Commit: 8f9245a26f233c65dfa901603e9dab91d224cd81
+Zed extension: pinkzuna-theme
+Licence: MIT (Copyright (c) 2026 memiux)

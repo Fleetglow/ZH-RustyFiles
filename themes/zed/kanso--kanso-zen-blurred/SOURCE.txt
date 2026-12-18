@@ -1,0 +1,5 @@
+Repository: https://github.com/webhooked/kanso-zed
+File: themes/kanso.json
+Commit: d8e074d2f124bd8a61d9705951bb6aeb29c3841c
+Zed extension: kanso
+Licence: MIT (Copyright (c) 2025 Webhooked)

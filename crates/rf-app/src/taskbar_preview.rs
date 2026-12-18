@@ -40,7 +40,7 @@ pub fn open(cx: &mut App) {
         window_background: crate::theme::window_material(WindowBackgroundAppearance::MicaBackdrop),
         ..gpui_kit::component::TitleBar::window_options()
     };
-    let r = gpui_kit::open_window(opts, cx, |window, cx| {
+    let r = crate::look::window::open_root_window_now(opts, cx, |window, cx| {
         crate::app_icon::apply_to_window(window, cx);
         window.set_window_title("rustyfiles bar (preview)");
         let own = crate::look::window::hwnd_of(window);

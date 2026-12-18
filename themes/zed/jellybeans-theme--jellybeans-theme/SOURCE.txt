@@ -1,0 +1,5 @@
+Repository: https://github.com/sdawn29/jellybeans-theme
+File: themes/jellybeans-zed.json
+Commit: 9360e024607b1ed9c74e29891d2bf41ce4f2bfbb
+Zed extension: jellybeans-theme
+Licence: MIT (Copyright (c) 2025 Raj Kashyap)

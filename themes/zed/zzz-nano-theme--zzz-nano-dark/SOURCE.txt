@@ -1,0 +1,5 @@
+Repository: https://github.com/lizyoko9/zzz-nano-theme
+File: zed/themes/zzz-nano.json
+Commit: 3f6f3c171c7f2a8f8bee268e7e310deeba7443ad
+Zed extension: zzz-nano-theme
+Licence: MIT (Copyright (c) 2026 ZZZ Nano Theme Contributors)

@@ -1,0 +1,5 @@
+Repository: https://github.com/talison-cardoso/aira-zed
+File: themes/aira-hope.json
+Commit: abed1425cd9b7b6d583a3037665974acaa30a4a3
+Zed extension: aira
+Licence: MIT (Copyright (c) 2025 Tálison Cardoso)

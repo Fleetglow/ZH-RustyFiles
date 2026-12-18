@@ -1,0 +1,5 @@
+Repository: https://github.com/1ay1/hipster-zed-theme
+File: themes/hipster.json
+Commit: 945c468717c48fa57475c879075e4a7596edae7d
+Zed extension: hipster-green-theme
+Licence: MIT (Copyright (c) 2025 Ayush Bhat)

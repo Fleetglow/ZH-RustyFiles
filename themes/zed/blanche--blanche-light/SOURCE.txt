@@ -1,0 +1,5 @@
+Repository: https://github.com/kwonoj/zed-blanche
+File: themes/blanche.json
+Commit: 8f31f81b652055209a014f694e8936000d464053
+Zed extension: blanche
+Licence: MIT (Copyright (c) 2024 OJ Kwon)

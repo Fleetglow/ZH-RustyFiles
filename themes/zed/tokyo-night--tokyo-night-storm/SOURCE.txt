@@ -1,0 +1,5 @@
+Repository: https://github.com/ssaunderss/zed-tokyo-night
+File: themes/tokyo-night.json
+Commit: 43d436251e5246647d3a0da0d710c04df9cd68f7
+Zed extension: tokyo-night
+Licence: MIT (Copyright (c) 2024 Austin Saunders)

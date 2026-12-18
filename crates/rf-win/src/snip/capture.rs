@@ -24,8 +24,8 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SRCCOPY,
     SelectObject,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, IsIconic, IsWindowVisible, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+use windows::Win32::UI::WindowsAndMessaging::{InternalGetWindowText, 
+    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 use windows::core::BOOL;
 
@@ -202,7 +202,9 @@ unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
             cloaked: cloaked != 0,
             tool_window: ex & WS_EX_TOOLWINDOW.0 != 0,
             no_activate: ex & WS_EX_NOACTIVATE.0 != 0,
-            has_title: GetWindowTextLengthW(hwnd) > 0,
+            // (InternalGetWindowText reads the title Windows keeps and sends the window nothing: GetWindowTextLength asked each window,
+            // and one window of a hung program held the whole list until the snip gave up after 10 s and did not open)
+            has_title: { let mut t = [0u16; 2]; InternalGetWindowText(hwnd, &mut t) > 0 },
             class: &class,
             rect,
             is_cover: crate::desktop::cover::is_cover(hwnd.0 as isize),

@@ -1,0 +1,5 @@
+Repository: https://github.com/rkunev/oceanic-next
+File: themes/oceanic-next.json
+Commit: b4b74218c5fb7152ddaa29943e6b4084addc4eb8
+Zed extension: oceanic-next
+Licence: MIT (Copyright (c) 2024-present, Rosen Kanev)

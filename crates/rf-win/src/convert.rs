@@ -80,6 +80,16 @@ fn workers() -> usize {
 /// `cancel` stops the files not yet begun (one in work is finished: a half-written file is never left). The outcomes come in the
 /// order of `sources`; a file that was not begun is not among them.
 pub fn pictures(sources: &[PathBuf], format: PictureFormat, options: &PictureOptions, cancel: &AtomicBool, progress: &(dyn Fn(u32, u32, &str) + Sync)) -> Vec<Outcome> {
+    pictures_with(sources, cancel, progress, &|source| picture(source, format, options))
+}
+
+/// Run a picture batch with the caller's choice of how to convert each file.
+pub fn pictures_with(
+    sources: &[PathBuf],
+    cancel: &AtomicBool,
+    progress: &(dyn Fn(u32, u32, &str) + Sync),
+    convert: &(dyn Fn(&Path) -> anyhow::Result<PathBuf> + Sync + std::panic::RefUnwindSafe),
+) -> Vec<Outcome> {
     let total = sources.len() as u32;
     let done = AtomicU32::new(0);
     let run = || {
@@ -91,7 +101,7 @@ pub fn pictures(sources: &[PathBuf], format: PictureFormat, options: &PictureOpt
                 }
                 // (a decoder that panics on a broken file ends this file, not the batch. Only where panics unwind: the released
                 // build aborts on a panic, here as for every picture decoder in the app; the lasting answer is a helper process)
-                let result = std::panic::catch_unwind(|| picture(source, format, options)).unwrap_or_else(|_| Err(anyhow::anyhow!("the file could not be read as a picture")));
+                let result = std::panic::catch_unwind(|| convert(source)).unwrap_or_else(|_| Err(anyhow::anyhow!("the file could not be read as a picture")));
                 let name = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 progress(done.fetch_add(1, Ordering::Relaxed) + 1, total, &name);
                 Some(Outcome { source: source.clone(), result })

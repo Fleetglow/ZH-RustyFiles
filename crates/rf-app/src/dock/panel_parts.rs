@@ -27,7 +27,13 @@ impl Look {
     /// in the app) and the colour that goes on it.
     pub fn of(pal: Palette) -> Look {
         let dark = pal.mix < 0.5;
-        let theme = if dark { ThemePalette::dark() } else { ThemePalette::light() };
+        let theme = if super::look::follows_app_theme() {
+            super::look::app_theme(dark)
+        } else if dark {
+            ThemePalette::dark()
+        } else {
+            ThemePalette::light()
+        };
         Look { pal, dark, accent: theme.accent, on_accent: theme.accent_text }
     }
 }

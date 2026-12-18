@@ -1,0 +1,5 @@
+Repository: https://github.com/IosebKoplatadze/tbilisi-night-zed
+File: themes/tbilisi-night.json
+Commit: e5cf63eada3f6cd06ab28a282a935ba99250bb23
+Zed extension: tbilisi-night
+Licence: MIT (Copyright (c) 2025 Ioseb Koplatadze)

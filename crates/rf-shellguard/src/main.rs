@@ -146,6 +146,10 @@ fn run_shell(args: &cli::Args, dir: &std::path::Path, log: &mut dyn FnMut(&str))
         if rf_shellguard::win::procs::darken_desktop_colour(dir) {
             log("action: paint the bare desktop in the wallpaper's colour for this session (the solid Background colour showed before the desktop)");
         }
+        // (before it: ShellAppRuntime would run the start-up programs itself, the ones switched off in Task Manager included)
+        if rf_shellguard::win::procs::mark_startup_run() {
+            log("action: mark this session's start-up programs as run, so that ShellAppRuntime leaves them to the host");
+        }
         match rf_shellguard::win::procs::start_shell_app_runtime() {
             Ok(true) => log("action: start ShellAppRuntime (the Store apps' host Explorer would start)"),
             Ok(false) => {}

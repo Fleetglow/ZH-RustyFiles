@@ -1,0 +1,5 @@
+Repository: https://github.com/Giossue/dark-foundry-theme
+File: themes/dark-foundry-theme.json
+Commit: fa42261150fc91559268ffc93c7641341c51cd17
+Zed extension: dark-foundry-theme
+Licence: MIT (Copyright (c) 2026 Giossue)

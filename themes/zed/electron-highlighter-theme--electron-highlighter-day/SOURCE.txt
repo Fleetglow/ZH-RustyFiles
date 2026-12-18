@@ -1,0 +1,5 @@
+Repository: https://github.com/electron-highlighter/zed
+File: themes/electron-highlighter-day.json
+Commit: 4e5d46fce3c1f526e55223b331d5930ec5289cbf
+Zed extension: electron-highlighter-theme
+Licence: MIT (Copyright (c) 2026 Mike McBride)

@@ -1,0 +1,5 @@
+Repository: https://github.com/mete-sirin/midnight-theme
+File: themes/midnight.json
+Commit: e9f0b90e77cb456d498cdabe2c75ab7889906bdd
+Zed extension: midnight-theme
+Licence: MIT (Copyright (c) 2026 Mete Sirin)

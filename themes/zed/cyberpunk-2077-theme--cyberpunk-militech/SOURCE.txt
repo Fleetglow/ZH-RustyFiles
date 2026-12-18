@@ -1,0 +1,5 @@
+Repository: https://github.com/thomassimmer/cyberpunk-2077-zed-extension
+File: themes/cyberpunk.json
+Commit: 8274e6160d0c6e3a3d34baba9df671e53c37ba22
+Zed extension: cyberpunk-2077-theme
+Licence: MIT (Copyright (c) 2026)

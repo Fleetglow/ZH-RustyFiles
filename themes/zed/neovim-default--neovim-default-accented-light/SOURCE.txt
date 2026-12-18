@@ -1,0 +1,5 @@
+Repository: https://github.com/KimNorgaard/zed-neovim-default
+File: themes/neovim-default.json
+Commit: caca086c7638c5429f6c1cfce934ea1e0ece9d60
+Zed extension: neovim-default
+Licence: MIT (Copyright (c) 2024 Kim Nørgaard)

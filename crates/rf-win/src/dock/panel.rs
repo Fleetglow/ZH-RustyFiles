@@ -77,6 +77,45 @@ pub fn place_on_edge(glass: Rect, size: (f32, f32), scale: f32, side: Side, work
     }
 }
 
+/// The panel `rect` moved sideways to the middle of `work`, kept inside it. The Start panel on a bottom dock with "Start and search in
+/// the middle": Windows 11's Start opens in the middle of the screen, while the panel lined up with its island's left edge stood
+/// off to the left as soon as there were many apps beside Start (Discord, 2026-12-15).
+pub fn centred_in(rect: Rect, work: Rect) -> Rect {
+    let w = rect.width();
+    let left = (work.left + (work.width() - w) / 2).clamp(work.left, (work.right - w).max(work.left));
+    Rect::from_xywh(left, rect.top, w, rect.height())
+}
+
+/// A panel placed by [`place_on_edge`] moved inward until it also stands clear of the other islands in `others`. The side islands
+/// are shorter than the middle one and their bottoms are on one line. A wide panel lined up with a side island therefore reaches
+/// over the middle island while its foot is still below the middle island top. The two then overlap on screen (issue 2492). A panel
+/// that reaches no other island is left where it was. One pushed against the far side of `work` gives up size instead of leaving it.
+pub fn clear_of_islands(panel: Rect, others: &[Rect], scale: f32, work: Rect, edge: DockEdge) -> Rect {
+    let gap = px(GAP, scale);
+    match edge {
+        DockEdge::Bottom => {
+            let bottom = others
+                .iter()
+                .filter(|o| o.width() > 0 && o.height() > 0 && o.left < panel.right && o.right > panel.left)
+                .map(|o| o.top - gap)
+                .fold(panel.bottom, i32::min)
+                .max(work.top + 1);
+            let top = (bottom - panel.height()).max(work.top);
+            Rect::from_xywh(panel.left, top, panel.width(), (bottom - top).max(1))
+        }
+        DockEdge::Right => {
+            let right = others
+                .iter()
+                .filter(|o| o.width() > 0 && o.height() > 0 && o.top < panel.bottom && o.bottom > panel.top)
+                .map(|o| o.left - gap)
+                .fold(panel.right, i32::min)
+                .max(work.left + 1);
+            let left = (right - panel.width()).max(work.left);
+            Rect::from_xywh(left, panel.top, (right - left).max(1), panel.height())
+        }
+    }
+}
+
 /// What a click on a panel's button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toggle {
@@ -408,12 +447,34 @@ pub fn client_origin_in_window(hwnd: isize) -> (i32, i32) {
 /// (`crate::window::bring_to_front`) so it gets the keyboard. `r` (device px, screen coordinates) is where the panel's CLIENT area
 /// goes, which is what `place` worked out and what is seen: a window rectangle that is `r` itself would put the visible panel
 /// inside the invisible frame, 8 px in on three sides, if the window has one.
+///
+/// A move onto a display of another scale changes the logical size the toolkit lays the panel out in, and the toolkit takes the
+/// rectangle Windows suggests for the move: the window's old size times the ratio of the two scales (issue 1842, the 2061 menus).
+/// The dock's menus are not islands, so `island_proc` does not put them back; this does, for every window shown through here,
+/// and asks the toolkit to read its bounds once more afterwards: a panel that was already open on one display and is moved to
+/// another (the clock's, pressed on the other island without closing) kept the logical size of the suggested rectangle and
+/// came out 0.8 of its width, its columns squeezed together though its window was the size asked for (issue 1842 again, on
+/// 1.2.2; the close-then-open path was fixed by #1850). The re-place is not left to whether `GetDpiForWindow` reports a
+/// change: that answers for the window, and the toolkit's own scale is the one the layout follows.
 pub fn show_at(hwnd: isize, r: Rect) -> bool {
     super::island::remember(hwnd, r);
-    let outer = outer_for_client(r, frame_insets(hwnd));
-    unsafe {
-        SetWindowPos(HWND(hwnd as *mut _), Some(HWND_TOPMOST), outer.left, outer.top, outer.width().max(1), outer.height().max(1), SWP_NOACTIVATE | SWP_SHOWWINDOW).is_ok()
+    let h = HWND(hwnd as *mut _);
+    let set = |outer: Rect| unsafe { SetWindowPos(h, Some(HWND_TOPMOST), outer.left, outer.top, outer.width().max(1), outer.height().max(1), SWP_NOACTIVATE | SWP_SHOWWINDOW).is_ok() };
+    let placed = set(outer_for_client(r, frame_insets(hwnd)));
+    if !placed {
+        return false;
     }
+    // Placed again, now at the new scale, the window gets the rectangle asked for (its frame measured again at that scale), and
+    // the toolkit is asked to read its bounds once more, so the size it lays out in is the one the window now has.
+    set(outer_for_client(r, frame_insets(hwnd)));
+    // `WM_USER + 11` is the toolkit's own "read your bounds again" (its `WM_GPUI_REPLAY_BOUNDS`, events.rs): it re-reads the
+    // client rectangle and tells the app the size again at the scale the window is at now. A plain post, like the toolkit's own
+    // replay at the end of a task; a window that is not the toolkit's ignores it.
+    const WM_GPUI_REPLAY_BOUNDS: u32 = 0x0400 + 11;
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(Some(h), WM_GPUI_REPLAY_BOUNDS, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
+    }
+    placed
 }
 
 /// Gives the foreground to `hwnd` (the window that had it before the panel): this process had it a moment ago, so Windows allows it.
@@ -440,6 +501,19 @@ mod tests {
     /// A 1920x1080 monitor at 100 % with the 48 px Windows taskbar: the left island's glass is 330x48 at (12, 974).
     fn left_glass() -> Rect {
         Rect::from_xywh(12, 1032 - 10 - 48, 330, 48)
+    }
+
+    #[test]
+    fn a_centred_panel_stands_in_the_middle_of_the_work_area_and_never_leaves_it() {
+        let work = Rect::from_xywh(0, 0, 1920, 1040);
+        let at_the_left = Rect::from_xywh(200, 300, 642, 600);
+        let c = centred_in(at_the_left, work);
+        assert_eq!((c.left, c.top, c.width(), c.height()), ((1920 - 642) / 2, 300, 642, 600));
+        // a work area that does not start at 0 (a second monitor)
+        let second = Rect::from_xywh(1920, 0, 1280, 1000);
+        assert_eq!(centred_in(Rect::from_xywh(1930, 100, 642, 500), second).left, 1920 + (1280 - 642) / 2);
+        // wider than the room: it keeps its left edge on the work area
+        assert_eq!(centred_in(Rect::from_xywh(5, 0, 700, 100), Rect::from_xywh(0, 0, 600, 500)).left, 0);
     }
 
     #[test]
@@ -527,6 +601,38 @@ mod tests {
         assert_eq!(status, Rect::new(-530, 568, -80, 1068));
         assert!(work.covers(&start));
         assert!(work.covers(&status));
+    }
+
+    #[test]
+    fn a_wide_panel_stands_clear_of_the_taller_middle_island() {
+        // issue 2492: the side island is 48 high and the middle one 72 with their bottoms on one line. The Start panel is wide
+        // enough to reach over the middle island. Placed from the side island alone its foot sat below the middle island top.
+        let work = Rect::new(0, 0, 1920, 1032);
+        let left = Rect::from_xywh(12, 974, 330, 48);
+        let middle = Rect::from_xywh(620, 950, 680, 72);
+        let placed = place(left, (642.0, 720.0), 1.0, Side::Left, work);
+        assert!(placed.right > middle.left && placed.bottom > middle.top, "the overlap the issue shows");
+        let clear = clear_of_islands(placed, &[middle], 1.0, work, DockEdge::Bottom);
+        assert_eq!(clear.bottom, middle.top - 8, "the same gap above the middle island");
+        assert_eq!(clear.height(), placed.height(), "it moves up whole");
+        assert!(work.covers(&clear));
+        // a panel that reaches no other island stays where it was
+        let narrow = place(left, (400.0, 500.0), 1.0, Side::Left, work);
+        assert_eq!(clear_of_islands(narrow, &[middle], 1.0, work, DockEdge::Bottom), narrow);
+        // pushed against the top of the work area it gives up height instead of leaving it
+        let tall = place(left, (642.0, 1000.0), 1.0, Side::Left, work);
+        let clear = clear_of_islands(tall, &[middle], 1.0, work, DockEdge::Bottom);
+        assert_eq!((clear.top, clear.bottom), (work.top, middle.top - 8));
+        // the right edge dock is the same picture turned: the middle column reaches further left than the side one
+        let work = Rect::new(0, 0, 1840, 1080);
+        let top = Rect::from_xywh(1780, 12, 48, 180);
+        let middle = Rect::from_xywh(1756, 300, 72, 480);
+        let placed = place_on_edge(top, (642.0, 720.0), 1.0, Side::Left, work, DockEdge::Right);
+        assert!(placed.bottom > middle.top && placed.right > middle.left, "the overlap turned");
+        let clear = clear_of_islands(placed, &[middle], 1.0, work, DockEdge::Right);
+        assert_eq!(clear.right, middle.left - 8);
+        assert_eq!(clear.width(), placed.width(), "it moves in whole");
+        assert!(work.covers(&clear));
     }
 
     #[test]
@@ -700,6 +806,48 @@ mod tests {
         assert_eq!(outer_for_client(want, [0; 4]), want);
         // a reading that puts the client area outside its window is no frame
         assert_eq!(insets_from(window, (90, 190), (700, 800)), [0; 4]);
+    }
+
+    /// A REAL WINDOW, never shown, whose own procedure takes the rectangle Windows suggests for a move onto a display of another scale
+    /// (the old size times the ratio of the two scales, as the toolkit's does): `show_at` puts it where the dock worked out. A panel
+    /// that was already open on a 125 % display and is moved to a 100 % one came out squeezed sideways anyway (issue 1842).
+    #[test]
+    fn a_panel_moved_to_a_display_of_another_scale_keeps_the_rectangle_it_was_asked_for() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_DPICHANGED, WS_CAPTION,
+            WS_CLIPCHILDREN,
+        };
+        use windows::core::w;
+
+        /// What a window's own procedure does with `WM_DPICHANGED`: take the suggested rectangle.
+        unsafe extern "system" fn takes_the_suggestion(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if msg == WM_DPICHANGED {
+                let suggested = unsafe { *(lp.0 as *const RECT) };
+                unsafe { SetWindowPos(hwnd, None, suggested.left, suggested.top, suggested.right - suggested.left, suggested.bottom - suggested.top, SWP_NOZORDER | SWP_NOACTIVATE) }
+                    .expect("taken");
+                return LRESULT(0);
+            }
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+
+        let h = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_CAPTION | WS_CLIPCHILDREN, 300, 200, 425, 730, None, None, None, None) }.expect("a hidden window");
+        let key = h.0 as isize;
+        let before = unsafe { SetWindowLongPtrW(h, GWLP_WNDPROC, takes_the_suggestion as *const () as isize) };
+        assert_ne!(before, 0, "the window had a procedure of its own to ask");
+        // a panel's window has no frame (`island::make_popup` in the app): its client area is its whole window, so what
+        // `show_at` asks for is what `rect` reads back
+        crate::dock::island::make_popup(key).expect("the window exists");
+        // the clock panel opened on a 125 % display: 340 logical px there is 425 device px across, 584 there is 730
+        let on_primary = Rect::from_xywh(1800, 700, 425, 730);
+        assert!(show_at(key, on_primary), "the window was shown where it was asked");
+        assert_eq!(crate::dock::island::rect(key), Some(on_primary));
+        // the same panel moved to a 100 % display while it stays open: the dock asks for 340 x 584 there, and the move makes Windows
+        // suggest the old rectangle scaled by 96/120 (340 x 584, the first issue's numbers): the window keeps what it was asked for
+        let on_secondary = Rect::from_xywh(3000, 400, 340, 584);
+        assert!(show_at(key, on_secondary), "the window was shown where it was asked");
+        assert_eq!(crate::dock::island::rect(key), Some(on_secondary), "the panel keeps the rectangle its columns were laid out for");
+        unsafe { DestroyWindow(h) }.expect("destroyed");
     }
 
     #[test]

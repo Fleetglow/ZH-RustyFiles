@@ -1,0 +1,5 @@
+Repository: https://github.com/ewwwdp/dark-horizon-zed
+File: themes/darker-horizon.json
+Commit: 7ee28b2b3fb01d191dd7e2e4054d3fb383e99dee
+Zed extension: darker-horizon
+Licence: MIT (Copyright (c) 2025-2026 ewwwdp)

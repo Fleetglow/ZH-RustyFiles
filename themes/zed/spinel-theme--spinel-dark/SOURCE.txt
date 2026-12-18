@@ -1,0 +1,5 @@
+Repository: https://github.com/a-lavis/zed-spinel
+File: themes/spinel.json
+Commit: d53e6ae7defa2670aedd300699b6b4dec3c3dc31
+Zed extension: spinel-theme
+Licence: MIT (Copyright (c) 2026 Aidan Lavis)

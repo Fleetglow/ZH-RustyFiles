@@ -1,0 +1,5 @@
+Repository: https://github.com/huacnlee/zed-theme-macos-classic
+File: themes/macos-classic.json
+Commit: 22266e11c4b8962be2e259011251b4016ff00552
+Zed extension: macos-classic
+Licence: MIT (Copyright (c) 2023 Jason Lee.)

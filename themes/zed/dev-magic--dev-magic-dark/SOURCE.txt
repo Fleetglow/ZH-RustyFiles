@@ -1,0 +1,5 @@
+Repository: https://github.com/susanta96/dev-magic
+File: themes/dev_magic.json
+Commit: e944a6a3e3d58f83167987c2b78e8094b77beca3
+Zed extension: dev-magic
+Licence: MIT (Copyright (c) 2025 Susanta Chakraborty)

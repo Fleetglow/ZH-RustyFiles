@@ -161,8 +161,34 @@ fn client_image(pipe: HANDLE) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
 }
 
+/// Whether two paths name one file. Each is resolved first: Windows gives the client's image with every junction resolved, while the
+/// sidecar file keeps the path rustyfiles was started from, and a Scoop install starts it through `scoop\apps\rustyfiles\current`, a
+/// junction to the version's folder, so the two spellings never matched and every app got Windows' own dialog (issue 2173).
 fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
-    a.to_string_lossy().trim_start_matches(r"\\?\").eq_ignore_ascii_case(b.to_string_lossy().trim_start_matches(r"\\?\"))
+    let plain = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().trim_start_matches(r"\\?\").to_string();
+    plain(a).eq_ignore_ascii_case(&plain(b))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The same file through a junction (as Scoop's `current` folder is) is the same file; another file is not.
+    #[test]
+    fn a_path_through_a_junction_names_the_same_file() {
+        let root = std::env::temp_dir().join(format!("rf-dialog-junction-{}", std::process::id()));
+        let real = root.join("1.2.1");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("rustyfiles.exe"), b"x").unwrap();
+        std::fs::write(real.join("other.exe"), b"y").unwrap();
+        let link = root.join("current");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&real).output().is_ok_and(|o| o.status.success());
+        if made {
+            assert!(super::same_file(&real.join("rustyfiles.exe"), &link.join("rustyfiles.exe")));
+            assert!(!super::same_file(&real.join("other.exe"), &link.join("rustyfiles.exe")));
+        }
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(super::same_file(std::path::Path::new(r"C:\Windows\notepad.exe"), std::path::Path::new(r"\\?\c:\windows\NOTEPAD.EXE")));
+    }
 }
 
 /// Asks rustyfiles. `None`: it couldn't be reached or broke off (the caller shows Windows'

@@ -1,0 +1,5 @@
+Repository: https://github.com/felipetesc/vapor-theme
+File: themes/zed-vapor.json
+Commit: 68b794b6ffabe6443361d8e3797aa40a6a9e0a04
+Zed extension: vapor-theme
+Licence: MIT (Copyright (c) 2024 FTE)

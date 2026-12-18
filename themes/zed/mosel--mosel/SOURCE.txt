@@ -1,0 +1,5 @@
+Repository: https://github.com/pierrenel/mosel
+File: themes/mosel.json
+Commit: d318beb7b525552306774c75842eb6eac0b52de6
+Zed extension: mosel
+Licence: MIT (see LICENSE)

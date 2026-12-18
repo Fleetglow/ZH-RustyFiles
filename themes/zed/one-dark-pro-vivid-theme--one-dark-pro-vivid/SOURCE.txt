@@ -1,0 +1,5 @@
+Repository: https://github.com/navinpeiris/zed-one-dark-pro-vivid
+File: themes/one-dark-pro-vivid.json
+Commit: aceaf9d17f48365e5ffa4f596fe62794845fa63e
+Zed extension: one-dark-pro-vivid-theme
+Licence: MIT (Copyright (c) 2026 Navin Peiris)

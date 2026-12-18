@@ -1,0 +1,5 @@
+Repository: https://github.com/olllayor/zed-themes
+File: pearl/themes/pearl.json
+Commit: 7b71a918d105a2a5bf507cfb84c6606ea1f4ba34
+Zed extension: pearl-theme
+Licence: MIT (Copyright (c) 2026 Ollayor)

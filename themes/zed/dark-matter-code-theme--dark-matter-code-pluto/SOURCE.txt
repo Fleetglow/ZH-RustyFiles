@@ -1,0 +1,5 @@
+Repository: https://github.com/amiralibg/Dark-Matter-Code
+File: zed/themes/dark-matter-code.json
+Commit: 00fad0a7b90ef788f660a0e9bb85b7c4cfd60d4e
+Zed extension: dark-matter-code-theme
+Licence: MIT (Copyright (c) 2024 amiralibg)

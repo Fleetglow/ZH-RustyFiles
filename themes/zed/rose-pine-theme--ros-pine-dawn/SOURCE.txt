@@ -1,0 +1,5 @@
+Repository: https://github.com/rose-pine/zed
+File: themes/rose-pine-dawn.json
+Commit: 1446d31a2eec6bee627883d523ec63ef5c78ec9b
+Zed extension: rose-pine-theme
+Licence: MIT (Copyright (c) Rosé Pine)

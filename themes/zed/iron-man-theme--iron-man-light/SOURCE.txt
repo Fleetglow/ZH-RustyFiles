@@ -1,0 +1,5 @@
+Repository: https://github.com/bkataru/iron-man-zed
+File: themes/ironman.json
+Commit: 2a4005ced3cfca221a02efbf998ec9505a6bb661
+Zed extension: iron-man-theme
+Licence: MIT (Copyright (c) 2026 Baalateja Kataru)

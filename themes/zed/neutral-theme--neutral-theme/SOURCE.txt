@@ -1,0 +1,5 @@
+Repository: https://github.com/dustinbturner/neutral-theme
+File: themes/neutral-theme.json
+Commit: 1ed2398bbb31154c3a9c63de71a3b8530693e14a
+Zed extension: neutral-theme
+Licence: MIT (Copyright (c) 2025 Dustin Turner)

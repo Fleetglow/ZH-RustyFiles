@@ -1,0 +1,5 @@
+Repository: https://github.com/Ceebox/zed-monokai-vibrant-amped
+File: themes/monokai-vibrant-amped.json
+Commit: 8603f82e0ff91c939df96c6886e2a6353ab3f1e5
+Zed extension: monokai-vibrant-amped
+Licence: MIT (Copyright (c) 2025 Chadderbox)

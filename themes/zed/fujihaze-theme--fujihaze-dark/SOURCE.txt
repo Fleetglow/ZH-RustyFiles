@@ -1,0 +1,5 @@
+Repository: https://github.com/BinaryMoura/FujiHaze-Theme
+File: themes/fujihaze.json
+Commit: 1938047c35444bdfbe53add466484f02b73786a8
+Zed extension: fujihaze-theme
+Licence: MIT (Copyright (c) 2026 BinaryMoura)

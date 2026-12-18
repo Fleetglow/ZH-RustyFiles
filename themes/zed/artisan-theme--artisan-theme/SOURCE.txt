@@ -1,0 +1,5 @@
+Repository: https://github.com/VheissuLabs/artisan-theme
+File: zed/themes/artisan-theme.json
+Commit: a25e178e191e8f0e3f4cae6e8f56fa60a255d8a8
+Zed extension: artisan-theme
+Licence: MIT (Copyright (c) 2026 Karl Murray / VheissuLabs)

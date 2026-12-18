@@ -4,7 +4,7 @@
 //! QuickLook listens on the pipe `\\.\pipe\QuickLook.App.Pipe.<the user's SID>` for one line per connection:
 //! `Message|path|options`. `Toggle` opens a preview of the file, or closes the preview when it already shows that file; `Switch`
 //! moves an open preview to another file and does nothing while none is open (so it can be sent whenever the selection moves).
-//! When the pipe is not there, QuickLook is started (the Microsoft Store package or a desktop install) and the message waits for it.
+//! When the pipe is not there, QuickLook is started (a chosen executable, an installed desktop copy, or the Microsoft Store package).
 //!
 //! Everything here blocks (pipe, process start): the callers run it on a worker thread.
 
@@ -60,10 +60,22 @@ fn desktop_exe() -> Option<PathBuf> {
     places.into_iter().find(|p| p.is_file()).or_else(|| rf_win::editors::registered_program("QuickLook", "QuickLook.exe"))
 }
 
+/// A chosen executable must be an absolute path to classic QuickLook, since the preview uses its pipe.
+pub fn valid_override(exe: &Path) -> bool {
+    exe.is_absolute()
+        && exe.to_str().is_some_and(|text| !text.contains(['|', '\0', '\r', '\n']))
+        && exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case("QuickLook.exe"))
+}
+
 /// Starts QuickLook; false when it is not installed (or would not start). The Store package is started the way the Start menu
 /// does it, through Explorer: started by the activation manager (`rf_win::activate`) it ran but never opened its pipe (tried
 /// 2026-11-19 with 4.5.0; through Explorer the pipe was there within a second).
-fn start() -> bool {
+fn start(exe: &Path) -> bool {
+    if !exe.as_os_str().is_empty() {
+        let Some(dir) = exe.parent().filter(|_| valid_override(exe)) else { return false };
+        // A portable copy can keep its plug-ins and other files next to the executable.
+        return std::process::Command::new(exe).current_dir(dir).spawn().is_ok();
+    }
     if let Some(exe) = desktop_exe() {
         return std::process::Command::new(exe).spawn().is_ok();
     }
@@ -84,11 +96,11 @@ fn store_installed() -> bool {
 
 /// Space: QuickLook opens `path`, or closes the preview of it. Starts QuickLook when it is not running; false when it could not be
 /// reached at all (not installed).
-pub fn toggle(path: &Path) -> bool {
+fn toggle(path: &Path, exe: &Path) -> bool {
     if send(TOGGLE, path) {
         return true;
     }
-    if !start() {
+    if !start(exe) {
         log::warn!("quicklook: not running and could not be started");
         return false;
     }
@@ -111,11 +123,31 @@ pub fn follow(path: &Path) {
 static USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static FOLLOWED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
+/// The real file QuickLook can open for `path`: an item inside an archive has no file of its own
+/// on disk so it is extracted first and the copy is handed over (issue 2998). DirectLook already
+/// did this through `archive_view::look_send`. Blocking: call it on a worker.
+fn real_path(path: PathBuf) -> Option<PathBuf> {
+    if path.exists() || crate::archive_view::split_inside(&path).is_none() {
+        return Some(path);
+    }
+    crate::archive_view::real_copy(&path)
+}
+
+/// Whether following the selection to `path` is worth extracting it: passing over a big member
+/// of an archive must not decode it on the way. The same limit DirectLook follows with.
+fn follow_worth_extracting(path: &Path, size: u64) -> bool {
+    crate::archive_view::split_inside(path).is_none() || size <= crate::archive_view::PREVIEW_EXTRACT_MAX
+}
+
 /// Space in the list with QuickLook chosen: on a worker, as everything here blocks.
-pub fn space(path: PathBuf) {
+pub fn space(path: PathBuf, exe: PathBuf) {
     *FOLLOWED.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
     std::thread::spawn(move || {
-        let ok = toggle(&path);
+        let Some(path) = real_path(path) else {
+            log::warn!("quicklook: Space on an archive item that could not be extracted");
+            return;
+        };
+        let ok = toggle(&path, &exe);
         log::info!("quicklook: Space on {} -> {}", path.display(), if ok { "sent" } else { "not reached" });
         if ok {
             USED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -124,7 +156,8 @@ pub fn space(path: PathBuf) {
 }
 
 /// The focused item of the active list (each frame): once QuickLook has been used, a new item is sent to it with `Switch`.
-pub fn selection_is(path: &Path) {
+/// An item inside an archive is extracted first so the preview can follow into an archive too.
+pub fn selection_is(path: &Path, size: u64) {
     if !USED.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -133,8 +166,15 @@ pub fn selection_is(path: &Path) {
         return;
     }
     *last = Some(path.to_path_buf());
+    if !follow_worth_extracting(path, size) {
+        return;
+    }
     let path = path.to_path_buf();
-    std::thread::spawn(move || follow(&path));
+    std::thread::spawn(move || {
+        if let Some(real) = real_path(path) {
+            follow(&real);
+        }
+    });
 }
 
 /// Whether QuickLook is installed (for the setting's description).
@@ -152,6 +192,14 @@ mod tests {
         assert_eq!(line(TOGGLE, Path::new(r"C:\A folder\photo.jpg")), "QuickLook.App.PipeMessages.Toggle|C:\\A folder\\photo.jpg|\r\n");
     }
 
+    #[test]
+    fn an_override_names_classic_quicklook_at_an_absolute_path() {
+        assert!(valid_override(Path::new(r"C:\Portable Apps\QUICKLOOK.EXE")));
+        for path in ["", "QuickLook.exe", r"C:QuickLook.exe", r"C:\Portable\QuickLook.Next.App.exe", r"C:\Portable|Other\QuickLook.exe"] {
+            assert!(!valid_override(Path::new(path)), "{path:?}");
+        }
+    }
+
     /// Manual: `RF_QL_PATH=<file> cargo test -p rf-app --lib quicklook::tests::manual_toggle -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -165,6 +213,34 @@ mod tests {
     fn looking_for_the_store_package_does_not_fail() {
         // (installed on the developer's PC, maybe not on a build machine: only that the registry walk answers)
         let _ = store_installed();
+    }
+
+    #[test]
+    fn an_archive_itself_goes_to_quicklook_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("rf-ql-2998-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        let mut eocd = b"PK\x05\x06".to_vec();
+        eocd.resize(22, 0);
+        std::fs::write(&zip, eocd).unwrap();
+        assert_eq!(real_path(zip.clone()), Some(zip.clone()));
+        // a member of an empty archive cannot be extracted so nothing is handed over
+        assert_eq!(real_path(zip.join("a.txt")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn following_skips_a_big_archive_member() {
+        let dir = std::env::temp_dir().join(format!("rf-ql-follow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip = dir.join("paket.zip");
+        std::fs::write(&zip, b"PK").unwrap();
+        assert!(follow_worth_extracting(&zip.join("a.txt"), crate::archive_view::PREVIEW_EXTRACT_MAX));
+        assert!(!follow_worth_extracting(&zip.join("a.txt"), crate::archive_view::PREVIEW_EXTRACT_MAX + 1));
+        assert!(follow_worth_extracting(&dir.join("big.bin"), u64::MAX));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

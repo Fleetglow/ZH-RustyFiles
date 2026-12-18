@@ -1,0 +1,5 @@
+Repository: https://github.com/leaandropinheiro/lndpnr
+File: themes/lndpnr.json
+Commit: 97c298e9f48ebd74af94975360e8b7ddbc89e399
+Zed extension: lndpnr-theme
+Licence: MIT (Copyright (c) 2026 Leandro Pinheiro Rosa)

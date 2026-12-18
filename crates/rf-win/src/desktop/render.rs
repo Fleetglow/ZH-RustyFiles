@@ -228,14 +228,16 @@ pub fn render_all(wp: &Wallpaper, opts: &RenderOptions, decoder: &dyn Decoder, s
     // monitors by picture path, so each picture is decoded once
     let mut by_path: BTreeMap<PathBuf, Vec<usize>> = BTreeMap::new();
     for (i, slot) in out.iter_mut().enumerate() {
-        let unreadable = std::cell::Cell::new(false);
+        // (the path is said too: "missing" alone left a black desktop unexplained, since which file Windows' settings name could not
+        // be told from the log: Discord, 2026-12-16)
+        let unreadable: std::cell::RefCell<Option<PathBuf>> = Default::default();
         match backdrop_for(wp, i, &|p| {
             let ok = stamp_of(p).is_some();
-            unreadable.set(!ok);
+            *unreadable.borrow_mut() = (!ok).then(|| p.to_path_buf());
             ok
         }) {
             Backdrop::Picture { path, .. } => by_path.entry(path).or_default().push(i),
-            Backdrop::Colour(_) => *slot = Some(solid(i, unreadable.get().then(|| "the picture file is missing".to_string()))),
+            Backdrop::Colour(_) => *slot = Some(solid(i, unreadable.take().map(|p| format!("the picture file is missing: {}", p.display())))),
         }
     }
     for (path, monitors) in by_path {

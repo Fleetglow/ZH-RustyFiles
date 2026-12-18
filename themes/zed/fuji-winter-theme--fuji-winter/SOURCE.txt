@@ -1,0 +1,5 @@
+Repository: https://github.com/justKevv/zed-fuji-winter-theme
+File: themes/fuji-winter.json
+Commit: 3781b7e9b92c1e4ee92a631654e9ea7e2e1ee4bd
+Zed extension: fuji-winter-theme
+Licence: MIT (Copyright (c) 2026 Kevin Bramasta Arvyto Wardhana)

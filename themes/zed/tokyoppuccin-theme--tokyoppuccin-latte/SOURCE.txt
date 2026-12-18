@@ -1,0 +1,5 @@
+Repository: https://github.com/EmmanuelVernet/zed-tokyoppuccin
+File: themes/tokyoppuccin.json
+Commit: 3b1ea65c3dbe2d6442fa4024d2b0eaaca65aa167
+Zed extension: tokyoppuccin-theme
+Licence: MIT (Copyright (c) 2026 Emmanuel Vernet)

@@ -134,6 +134,37 @@ fn shell_window_program() -> Option<String> {
     }
 }
 
+/// Where Explorer, and ShellAppRuntime with it, notes that this session's start-up programs have run (a volatile key).
+pub fn startup_marker_path(session: u32) -> String {
+    format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{session}\RunStuffHasBeenRun")
+}
+
+/// Marks this session's start-up programs as run, before [`start_shell_app_runtime`]. True when the key is there.
+///
+/// WHY: ShellAppRuntime, started for the Store apps, also runs the Run keys of the session when this mark is missing, as Explorer
+/// does, and it does not read Task Manager's Startup apps switches (`StartupApproved`): programs switched off there started at
+/// every sign-in in shell mode (Discord, 2026-12-13; on the user's PC two disabled HKLM Run entries came up with
+/// ShellAppRuntime as their parent). The host's own start-up run (`rf_win::startup`) starts them, the switches honoured. The key
+/// is volatile: it goes with the session, as Explorer's own does.
+pub fn mark_startup_run() -> bool {
+    use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_VOLATILE, RegCloseKey, RegCreateKeyExW};
+    use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+    let mut session = 0u32;
+    // SAFETY: plain queries and a key handle closed below.
+    unsafe {
+        if ProcessIdToSessionId(std::process::id(), &mut session).is_err() {
+            return false;
+        }
+        let path = wide(&startup_marker_path(session));
+        let mut key = HKEY::default();
+        if RegCreateKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, PCWSTR::null(), REG_OPTION_VOLATILE, KEY_WRITE, None, &mut key, None).is_err() {
+            return false;
+        }
+        let _ = RegCloseKey(key);
+    }
+    true
+}
+
 /// Starts Windows' `ShellAppRuntime.exe`, the host Store apps need to finish starting, which Explorer starts at sign-in.
 ///
 /// WHY (issue 771): with rustyfiles as the shell, Settings, the Store and Calculator came up as white splash screens (TWinUI
@@ -469,5 +500,19 @@ impl Processes for RealProcesses {
 impl Drop for RealProcesses {
     fn drop(&mut self) {
         self.close_ready();
+    }
+}
+
+#[cfg(test)]
+mod startup_mark_tests {
+    #[test]
+    fn the_mark_is_explorers_key_for_the_session_and_it_is_there_afterwards() {
+        assert_eq!(super::startup_marker_path(4), r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\4\RunStuffHasBeenRun");
+        // (a signed-in session has it already, from Explorer or ShellAppRuntime: setting it again changes nothing)
+        assert!(super::mark_startup_run());
+        let mut session = 0u32;
+        unsafe { windows::Win32::System::RemoteDesktop::ProcessIdToSessionId(std::process::id(), &mut session) }.unwrap();
+        let out = std::process::Command::new("reg").args(["query", &format!(r"HKCU\{}", super::startup_marker_path(session))]).output().unwrap();
+        assert!(out.status.success());
     }
 }

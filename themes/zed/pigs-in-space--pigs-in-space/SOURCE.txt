@@ -1,0 +1,5 @@
+Repository: https://github.com/kreek/pigs-in-space-zed
+File: themes/pigs-in-space.json
+Commit: 8fc78f82e2fee766bd0276915e5c041ec6e2ff39
+Zed extension: pigs-in-space
+Licence: MIT (Copyright (c) 2025 Alastair Dawson)

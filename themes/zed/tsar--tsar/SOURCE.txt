@@ -1,0 +1,5 @@
+Repository: https://github.com/x032205/argent-zed-theme
+File: themes/argent.json
+Commit: d06a2f2eb51e80531c0eca30766501bff94bc002
+Zed extension: tsar
+Licence: MIT (Copyright (c) 2024 x032205)

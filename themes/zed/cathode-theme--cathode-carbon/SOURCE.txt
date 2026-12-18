@@ -1,0 +1,5 @@
+Repository: https://github.com/devidb/cathode-zed-theme
+File: themes/cathode.json
+Commit: cf606b35e27f982c4209575af18a838dbf60c5a7
+Zed extension: cathode-theme
+Licence: MIT (Copyright (c) 2026 devidb)

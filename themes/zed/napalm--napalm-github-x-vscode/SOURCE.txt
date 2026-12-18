@@ -1,0 +1,5 @@
+Repository: https://github.com/napalmpapalam/napalm-theme-zed
+File: themes/napalm-theme.json
+Commit: e310ae085fe725e56b6be0b26dd574059452fce2
+Zed extension: napalm
+Licence: MIT (Copyright (c) 2024 Semen Loktionov)

@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/gruber-theme-zed
+File: themes/gruber-light.json
+Commit: a076ecda3f703f3fceac4c9cfbfb2b976d4a0b89
+Zed extension: gruber-flavors
+Licence: MIT (Copyright © 2024 blaqat)

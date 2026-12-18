@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use rf_core::openrules::{self, OpenRule};
+use rf_core::{SortDir, SortKey, SortSpec};
 
 static RULES: RwLock<Option<Arc<Vec<OpenRule>>>> = RwLock::new(None);
 
@@ -111,7 +112,7 @@ pub fn together_or_alone(files: Vec<std::path::PathBuf>, own: impl Fn(&Path) -> 
 /// Opens files of one folder at once: those with Windows' default together, by the default command of their shared shell menu (a
 /// player that keeps one copy running gets them all, not the first one or two: issue 1363), the others one by one. Blocks: call off
 /// the UI thread.
-pub fn open_many(files: Vec<std::path::PathBuf>) {
+pub fn open_many(files: Vec<std::path::PathBuf>, sort: SortSpec) {
     let rules = rules();
     let own = |f: &Path| default_for(f, &rules, |p| p.is_dir()).is_some() || opens_with_its_folder(f);
     let (together, alone) = together_or_alone(files, own);
@@ -138,12 +139,19 @@ pub fn open_many(files: Vec<std::path::PathBuf>) {
             }
         }
     };
-    for f in alone.into_iter().chain(together) {
-        match open_in_order(&f, rf_core::sort::SortKey::Name, true) {
-            Ok(_) if f.is_file() => crate::shell::note_recent(&f),
+    // Photos gets a separate folder query for each picture. Each needs the order of the list it came from (issue 2098).
+    open_each(alone.into_iter().chain(together), sort, |f, key, ascending| {
+        match open_in_order(f, key, ascending) {
+            Ok(_) if f.is_file() => crate::shell::note_recent(f),
             Ok(_) => {}
             Err(e) => log::warn!("open {f:?}: {e:#}"),
         }
+    });
+}
+
+fn open_each(files: impl Iterator<Item = std::path::PathBuf>, sort: SortSpec, mut open: impl FnMut(&Path, SortKey, bool)) {
+    for file in files {
+        open(&file, sort.key, sort.dir == SortDir::Asc);
     }
 }
 
@@ -155,6 +163,19 @@ pub fn open_in(program: &str, file: &Path) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_picture_keeps_the_sort_order_of_its_folder() {
+        let files = [r"C:\photos\b.jpg", r"C:\photos\a.jpg"].map(std::path::PathBuf::from);
+        for (key, dir, ascending) in [(SortKey::Name, SortDir::Desc, false), (SortKey::Modified, SortDir::Asc, true)] {
+            let sort = SortSpec { key, dir, ..Default::default() };
+            let mut seen = Vec::new();
+            open_each(files.clone().into_iter(), sort, |path, column, asc| {
+                seen.push((path.to_owned(), column, asc));
+            });
+            assert_eq!(seen, files.clone().map(|p| (p, key, ascending)));
+        }
+    }
 
     /// Issue 1363: several songs opened at once reached the player one or two at a time: each was started on its own, and a player
     /// that keeps one copy running took only the first ones. The files that open with Windows' default go to it together, as in

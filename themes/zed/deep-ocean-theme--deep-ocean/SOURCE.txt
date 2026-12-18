@@ -1,0 +1,5 @@
+Repository: https://github.com/axatbhardwaj/deep-ocean-theme
+File: themes/deep-ocean.json
+Commit: 60ad61a21b22d7bc020fd82d61c70d6b48fb529d
+Zed extension: deep-ocean-theme
+Licence: MIT (Copyright (c) 2026 axatbhardwaj)

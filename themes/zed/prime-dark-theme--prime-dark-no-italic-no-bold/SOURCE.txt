@@ -1,0 +1,5 @@
+Repository: https://github.com/priyanshu00001/prime-dark
+File: themes/prime-dark.json
+Commit: 47da21153283c374aceff199b84cb7dff9525181
+Zed extension: prime-dark-theme
+Licence: MIT (Copyright (c) 2026 Priyanshu)

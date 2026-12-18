@@ -1,0 +1,5 @@
+Repository: https://github.com/zarifpour/xy-zed
+File: themes/xy-zed.json
+Commit: 56bc001327c2a59a0d625d680965ccfb2a87dc59
+Zed extension: xy-zed
+Licence: MIT (Copyright (c) 2024 Daniel Zarifpour)

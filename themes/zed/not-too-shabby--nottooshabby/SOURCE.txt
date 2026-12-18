@@ -1,0 +1,5 @@
+Repository: https://github.com/staleo/zed-nottooshabby-theme
+File: themes/nottooshabby.json
+Commit: cd211d2e91483ce6b5035e31b0de92902898c523
+Zed extension: not-too-shabby
+Licence: MIT (Copyright (c) 2026 Stas Syritsyn)

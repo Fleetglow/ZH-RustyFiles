@@ -1,0 +1,5 @@
+Repository: https://github.com/intherejeet/claude-warm-theme
+File: themes/claude-warm.json
+Commit: 7199e606cff0b003ad7374c9fc2db072ddfe1cf3
+Zed extension: claude-warm-theme
+Licence: MIT (Copyright (c) 2026 Inderjeet Singh)

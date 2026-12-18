@@ -1,0 +1,5 @@
+Repository: https://github.com/emirror-de/papercolor-zed
+File: themes/papercolor.json
+Commit: b013d21f824e5b0c09c5c8716e724a103843a2f9
+Zed extension: papercolor
+Licence: MIT (Copyright (c) 2025 Lewin Probst)

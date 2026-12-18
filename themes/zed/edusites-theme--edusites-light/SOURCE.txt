@@ -1,0 +1,5 @@
+Repository: https://github.com/eduardolecdt/edusites-theme-zed
+File: themes/edusites.json
+Commit: d0c9a323faaabe44ad584beceb4221ed8dc0d9eb
+Zed extension: edusites-theme
+Licence: MIT (Copyright (c) 2026 Eduardo (EduSites))

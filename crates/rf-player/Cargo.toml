@@ -15,7 +15,8 @@ filmcraft-frame.workspace = true
 filmcraft-color.workspace = true
 filmcraft-time.workspace = true
 # the local stream of a file being downloaded (HyperDownload): plain http to 127.0.0.1, no TLS
-ureq = { version = "3.5", default-features = false }
+# (3.5 only, as in rf-app: ureq 3.6 brings aws-lc-rs)
+ureq = { version = "~3.5", default-features = false }
 # shrinking a frame to the window with a proper filter (the same crate and features as rf-win)
 fast_image_resize = { version = "6.2", features = ["only_u8x4"] }
 

@@ -1,0 +1,5 @@
+Repository: https://github.com/loopedautomation/editor-themes
+File: zed/themes/looped.json
+Commit: 497e6dd822ac20e167888442af70a48445af94f6
+Zed extension: looped-themes
+Licence: MIT (Copyright (c) 2025 LOOPED AUTOMATION LLC)

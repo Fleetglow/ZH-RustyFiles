@@ -1,0 +1,5 @@
+Repository: https://github.com/pbsds/railscast-zed
+File: themes/railscast-zed.json
+Commit: 3a19c1e0f3219fbec63511efcdd3f78ee4f6c3b3
+Zed extension: railscast
+Licence: MIT (Copyright (c) 2025 Peder Bergebakken Sundt (pbsds))

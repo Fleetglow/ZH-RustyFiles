@@ -1,0 +1,5 @@
+Repository: https://github.com/lozinsky/zed-gatito-theme
+File: themes/gatito.json
+Commit: 55eb7e687f56764e68f6a8bbb0015cf2ad641e7d
+Zed extension: gatito-theme
+Licence: MIT (Copyright (c) 2026-present, Pavel Lozinsky <pavel@lozinsky.dev>)

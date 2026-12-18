@@ -1,0 +1,5 @@
+Repository: https://github.com/ethangilmore/zed-kanagawa
+File: themes/Kanagawa.json
+Commit: 45b4295e708a5720d75514013a20a00917d50cc5
+Zed extension: kanagawa-themes
+Licence: MIT (Copyright (c) 2024 Ethan Gilmore)

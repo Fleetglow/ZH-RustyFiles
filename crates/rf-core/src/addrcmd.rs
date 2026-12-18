@@ -59,6 +59,22 @@ pub fn looks_like_url(t: &str) -> bool {
     scheme.len() >= 2 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
+/// How the shell is asked for a target: an address it hands to its protocol handler, or an item of its namespace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Launch<'a> {
+    /// An address (`https://…`, `ms-windows-store://…`): it has no ID list, so the shell is not asked for one.
+    pub address: bool,
+    /// The folder the launch runs in: the target's own, and none for an address (its `Path::parent` is
+    /// `https://github.com/gelenmedya`, which is no folder) or for a bare name.
+    pub dir: Option<&'a Path>,
+}
+
+/// What the shell should be given for `target` (issue 2203: the links in Settings did nothing).
+pub fn launch(target: &Path) -> Launch<'_> {
+    let address = looks_like_url(&target.to_string_lossy());
+    Launch { address, dir: if address { None } else { target.parent().filter(|p| !p.as_os_str().is_empty()) } }
+}
+
 /// Text that can only be a place, so the field may go there at once without asking the disk whether anything is there: a
 /// `shell:` place, "home", an `@alias`, a network path, a bare drive, a single path that ends with a separator (a folder is meant)
 /// or a web address. Everything else (a name, a path, a path with spaces and more words) needs a look at the disk first.
@@ -236,6 +252,19 @@ pub fn expand_vars(s: &str, lookup: &dyn Fn(&str) -> Option<String>) -> String {
     out
 }
 
+/// A rooted path with no drive put on the home drive (issue 2446). Windows defines HOMEPATH without a drive so
+/// expanding it alone gives a path that names no folder. Explorer puts it on the current drive. A server path
+/// and a path that already has a drive stay as they are. Nothing happens when no home drive is known.
+pub fn root_on_home_drive(s: &str, home_drive: &str) -> String {
+    let rooted = s.starts_with('\\') && !s.starts_with(r"\\");
+    let drive = home_drive.as_bytes();
+    if rooted && drive.len() == 2 && drive[0].is_ascii_alphabetic() && drive[1] == b':' {
+        format!("{home_drive}{s}")
+    } else {
+        s.to_string()
+    }
+}
+
 /// A typed Windows path the way Explorer writes it: `e:/work//notes` becomes `E:\work\notes`, `//nas/media` becomes `\\nas\media`
 /// (Discord, 2026-12-01: "normalising typed paths, e:/ becomes E:\"). Only a path with a drive letter or a `\\server` start is touched;
 /// anything else (a relative name, `ftp://…`, `shell:…`, an alias) comes back as it was. Nothing is read from the disk.
@@ -271,6 +300,25 @@ pub fn tidy_typed_path(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// Issue 2203: a link in Settings did nothing. An address is no shell item and has no folder.
+    #[test]
+    fn an_address_is_launched_as_an_address() {
+        for url in ["https://github.com/gelenmedya/rustyfiles", "https://rustyfiles.com", "ms-windows-store://pdp/?ProductId=9N240DPGLG00", "ftp://host:21/DCIM"] {
+            let l = launch(Path::new(url));
+            assert_eq!(l.dir, None, "{url}");
+            assert!(l.address, "{url}");
+        }
+        // a file keeps its folder, and a bare name gets none (not an empty one)
+        let file = launch(Path::new("C:/Users/me/a.txt"));
+        assert!(!file.address);
+        assert_eq!(file.dir, Some(Path::new("C:/Users/me")));
+        assert_eq!(launch(Path::new("a.txt")).dir, None);
+        // a namespace place is an item, with no folder of its own
+        let place = launch(Path::new("shell:AppsFolder"));
+        assert!(!place.address);
+        assert_eq!(place.dir, None);
+    }
     #[test]
     fn a_tilde_at_the_start_is_the_users_folder() {
         let home = r"C:\Users\ada";
@@ -430,6 +478,16 @@ mod tests {
         assert_eq!(expand_vars("100% sure", &lookup), "100% sure");
         assert_eq!(expand_vars("%%", &lookup), "%%");
         assert_eq!(expand_vars("a%WINDIR", &lookup), "a%WINDIR");
+    }
+
+    #[test]
+    fn a_rooted_path_without_a_drive_goes_on_the_home_drive() {
+        assert_eq!(root_on_home_drive(r"\Users\ada", "C:"), r"C:\Users\ada");
+        assert_eq!(root_on_home_drive(r"\\nas\media", "C:"), r"\\nas\media");
+        assert_eq!(root_on_home_drive(r"D:\Work", "C:"), r"D:\Work");
+        assert_eq!(root_on_home_drive(r"work\notes", "C:"), r"work\notes");
+        assert_eq!(root_on_home_drive(r"\Users\ada", ""), r"\Users\ada");
+        assert_eq!(root_on_home_drive(r"\Users\ada", "CC"), r"\Users\ada");
     }
 
     #[test]

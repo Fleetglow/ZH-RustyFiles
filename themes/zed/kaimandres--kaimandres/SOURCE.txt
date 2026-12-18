@@ -1,0 +1,5 @@
+Repository: https://github.com/MartelleV/kaimandres-zed
+File: themes/Kaimandres.json
+Commit: 4147a00fbffbb8f4e5c1c012aaa3bb525c95443b
+Zed extension: kaimandres
+Licence: MIT (Copyright (c) 2025 Martelle)

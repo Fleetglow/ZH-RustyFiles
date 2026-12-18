@@ -1,0 +1,5 @@
+Repository: https://github.com/ihssmaheel-dev/zed-titan-themes
+File: themes/beyond-the-walls.json
+Commit: 0860017b25cf1902b0e2bb767c246e209f7bc618
+Zed extension: beyond-the-walls-theme
+Licence: MIT (Copyright (c) 2026 Definitely Not A Titan)

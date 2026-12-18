@@ -1,0 +1,5 @@
+Repository: https://github.com/kcamcam/vscode_dark_modern.zed
+File: themes/vscode-dark-modern.json
+Commit: 7cc9f395cb766e9dbe4fe5a1b7e3272ea0dc6693
+Zed extension: vscode-dark-modern
+Licence: MIT (Copyright (c) 2024 Kevin Camellini)

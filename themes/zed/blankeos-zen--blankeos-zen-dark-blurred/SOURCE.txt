@@ -1,0 +1,5 @@
+Repository: https://github.com/Blankeos/zen.zed
+File: themes/blankeos-zen-dark-blurred.json
+Commit: be037ab0efbf4cd31f04ef9e81f14faf686a0b97
+Zed extension: blankeos-zen
+Licence: MIT (Copyright (c) 2025 Blankeos)

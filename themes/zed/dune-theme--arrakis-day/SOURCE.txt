@@ -1,0 +1,5 @@
+Repository: https://github.com/Anvell/zed-dune-theme
+File: themes/dune.json
+Commit: 596bcf1336bae493e1b92159bcdbc4bd1b97b855
+Zed extension: dune-theme
+Licence: MIT (Copyright (c) 2024, Denis T.)

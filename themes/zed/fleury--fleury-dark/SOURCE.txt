@@ -1,0 +1,5 @@
+Repository: https://github.com/1ay1/fleury-zed-theme
+File: themes/fleury.json
+Commit: c23c6bc25793313236b1b779ca76ec8414534036
+Zed extension: fleury
+Licence: MIT (Copyright (c) 2025 Ayush Bhat)

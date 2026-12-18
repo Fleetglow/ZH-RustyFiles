@@ -1,0 +1,5 @@
+Repository: https://github.com/ningfangbin/zed_code_green
+File: themes/codegreen.json
+Commit: 539b70dca27de24caedb2886b944091b78edc1ae
+Zed extension: green-theme
+Licence: MIT (Copyright (c) 2026 ningfangbin)

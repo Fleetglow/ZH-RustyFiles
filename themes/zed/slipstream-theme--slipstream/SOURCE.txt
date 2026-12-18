@@ -1,0 +1,5 @@
+Repository: https://github.com/kylemcd/zed-slipstream
+File: themes/slipstream.json
+Commit: e7f8e3e6637638bafe2b974d987784473ea45be0
+Zed extension: slipstream-theme
+Licence: MIT (Copyright (c) 2024 Kyle McDonald)

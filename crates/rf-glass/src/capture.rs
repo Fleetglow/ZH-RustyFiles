@@ -274,6 +274,16 @@ impl Monitor {
 
     /// A capture session on the monitor. `Err` is the reason it cannot be had.
     pub(super) unsafe fn open_session(g: &Gpu, hmon: isize, power: Power) -> Result<Monitor, String> {
+        // #2385: on a laptop with two GPUs a session of a monitor on the other adapter makes the system copy every full frame across
+        // GPUs (DWM at 25-50%, a stuttering cursor). Refuse it like the duplication does, so the engine takes its fallback.
+        let l = locate(hmon).map_err(|e| format!("the monitor is not among the DXGI outputs: {e}"))?;
+        let al = l.adapter.GetDesc1().map_err(|e| format!("adapter description: {e}"))?.AdapterLuid;
+        let dl = g.dev.cast::<windows::Win32::Graphics::Dxgi::IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetDesc());
+        if let Ok(d) = dl {
+            if !same_adapter(al, d.AdapterLuid) {
+                return Err(ANOTHER_ADAPTER.into());
+            }
+        }
         SessionMonitor::open(g, hmon, power).map(|s| Monitor::Session(Box::new(s)))
     }
 
@@ -438,6 +448,13 @@ pub(super) struct DupMonitor {
     last_taken: Option<Instant>,
 }
 
+const ANOTHER_ADAPTER: &str = "the monitor is attached to another graphics adapter than the one the glass is drawn on";
+
+/// Whether two adapter ids are the same adapter. Pure, for the tests.
+pub(super) fn same_adapter(a: LUID, b: LUID) -> bool {
+    a.LowPart == b.LowPart && a.HighPart == b.HighPart
+}
+
 /// How much of `gap` is left since `last` (a frame taken), `None` when a frame may be taken now. Pure, for the tests.
 pub(super) fn gap_left(last: Option<Instant>, gap: Duration, now: Instant) -> Option<Duration> {
     let since = now.saturating_duration_since(last?);
@@ -450,8 +467,8 @@ impl DupMonitor {
     unsafe fn open(hmon: isize, luid: LUID) -> Result<DupMonitor, String> {
         let l = locate(hmon).map_err(|e| format!("the monitor is not among the DXGI outputs: {e}"))?;
         let al = l.adapter.GetDesc1().map_err(|e| format!("adapter description: {e}"))?.AdapterLuid;
-        if al.LowPart != luid.LowPart || al.HighPart != luid.HighPart {
-            return Err("the monitor is attached to another graphics adapter than the one the glass is drawn on".into());
+        if !same_adapter(al, luid) {
+            return Err(ANOTHER_ADAPTER.into());
         }
         Ok(DupMonitor {
             hmon,
@@ -654,6 +671,14 @@ impl DupMonitor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adapters_are_the_same_only_when_both_halves_of_the_id_match() {
+        let l = |lo, hi| LUID { LowPart: lo, HighPart: hi };
+        assert!(same_adapter(l(1, 0), l(1, 0)));
+        assert!(!same_adapter(l(1, 0), l(2, 0)));
+        assert!(!same_adapter(l(1, 0), l(1, 1)));
+    }
 
     #[test]
     fn a_duplication_frame_that_stands_for_several_is_taken_as_changed_everywhere() {

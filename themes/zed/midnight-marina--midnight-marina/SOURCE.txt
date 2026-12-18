@@ -1,0 +1,5 @@
+Repository: https://github.com/Muddyblack/midnight-marina-zed
+File: themes/midnight-marina.json
+Commit: 6544aac1ffed7d2c9865304b53b26c4b5b85a192
+Zed extension: midnight-marina
+Licence: MIT (Copyright (c) 2026 Muddyblack)

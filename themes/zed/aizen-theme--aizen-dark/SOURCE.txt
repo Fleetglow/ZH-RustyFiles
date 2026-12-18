@@ -1,0 +1,5 @@
+Repository: https://github.com/vivy-company/zed-aizen-theme
+File: themes/aizen.json
+Commit: 92dea53cfb8edab0817b87d33576aa8527df4040
+Zed extension: aizen-theme
+Licence: MIT (Copyright (c) 2025 Vivy Technologies Co., Limited)

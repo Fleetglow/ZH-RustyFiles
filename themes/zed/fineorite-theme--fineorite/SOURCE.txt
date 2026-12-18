@@ -1,0 +1,5 @@
+Repository: https://github.com/Finorion/zed-fineorite
+File: themes/fineorite.json
+Commit: afb0669e7ac0ab7eaf434678eb61564a0076774a
+Zed extension: fineorite-theme
+Licence: MIT (Copyright (c) 2026 Finorion)

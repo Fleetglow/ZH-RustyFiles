@@ -1,0 +1,5 @@
+Repository: https://github.com/bswinnerton/base16-zed
+File: themes/base16-oxocarbon-dark.json
+Commit: 467071f1a658d00ec4fe7220fd2e711b1edb98bf
+Zed extension: base16
+Licence: MIT (Copyright (c) 2024 Brooks Swinnerton)

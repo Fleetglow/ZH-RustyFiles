@@ -9,9 +9,9 @@ plan are used: Explorer has already started everything.
 In the order Windows handles them (research note 1, section 5.1):
 
 1. `Policies\Explorer\Run` (HKLM, HKLM 32-bit view, HKCU)
-2. `Run` (HKLM, HKLM 32-bit view, HKCU), with the user's on/off choice from `Explorer\StartupApproved\{Run, Run32}`
+2. `Run` (HKLM, HKLM 32-bit view, HKCU), with the user's on/off choice from `Explorer\StartupApproved\{Run, Run32}` (for machine-wide entries, `HKCU` overlays `HKLM`)
 3. `RunOnce` (HKLM, HKLM 32-bit view, HKCU)
-4. the user's Startup folder, then the common one, with `Explorer\StartupApproved\StartupFolder`
+4. the user's Startup folder, then the common one, with `Explorer\StartupApproved\StartupFolder` (for the common folder, `HKCU` overlays `HKLM`)
 
 Per entry: source, name, the command as stored, program and arguments (cut as `CreateProcess` cuts a command line), on/off,
 whether the program exists, whether a process with that image path runs now.
@@ -50,9 +50,7 @@ whether the program exists, whether a process with that image path runs now.
 
 1. Whether Explorer expands `%VARIABLES%` in a plain REG_SZ Run value. Until settled such an entry is skipped
    (`unexpanded-variable`), never started with a command cut at the wrong space.
-2. Where Windows writes the on/off record of a machine-wide entry (HKLM Run, common Startup folder) when a **standard user** switches
-   it off in Task Manager. We read HKLM only; on the development machine (an administrator) every record is there. Test: as a
-   standard user disable an HKLM Run entry, then look for the value under `HKCU` and `HKLM` `...\StartupApproved\Run`.
+2. Confirm on Windows that when a user toggles a machine-wide entry (`RunMachine`, `RunMachine32`, or `StartupFolderCommon`) in Task Manager, Windows writes the override under `HKCU\...\StartupApproved\{Run, Run32, StartupFolder}` and overlays it on `HKLM` (already implemented in `collect::approvals`: `HKLM` is read first and `HKCU` overrides matching names).
 3. The working folder Explorer gives a Run command (we pass none; a shortcut keeps its own).
 4. Whether Explorer enforces the documented 260-character limit on a Run value (we split up to the 32,767 of `CreateProcess`).
 5. Whether the 32-bit view of `Policies\Explorer\Run` is read by Explorer (the notes do not name it; it is listed, and empty here).

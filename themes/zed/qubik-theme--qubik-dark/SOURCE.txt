@@ -1,0 +1,5 @@
+Repository: https://github.com/qnbhd/qubik-zed-theme
+File: themes/qubik.json
+Commit: 9c74c9c0adc28e4b3bd37637ac80908537aaf107
+Zed extension: qubik-theme
+Licence: MIT (Copyright © 2025 Templin Konstantin)

@@ -12,8 +12,9 @@
 //!   letting go adds the app to the end of the dock's own pins (`own_pins::pin_start_app`); the panel closes.
 //! * OUT IN THE OPEN: an app that has a shortcut in the Start menu's folders becomes a real file drag of a COPY of that shortcut, the
 //!   system's own drag (`rf_win::dnd`, the one the file list uses), copy or link only, the moment the pointer leaves the panel; a
-//!   packaged app has no such file and the pointer says "not here". The shortcut is only LOOKED FOR when the press becomes a drag (no
-//!   write); the copy is made when the pointer first leaves the panel, so a reorder inside it writes nothing to the disk. A recommended
+//!   packaged app has no such file, so one is made from its AppsFolder item the first time and kept (`startdrag::link_for`, the
+//!   shortcut Windows' own Start makes for it). The shortcut is LOOKED FOR when the press becomes a drag; the copy is made when the
+//!   pointer first leaves the panel, so a reorder inside it writes nothing but, once per packaged app, that kept shortcut. A recommended
 //!   file is a real file drag from the first moment the press has moved.
 //! * THE DOCK AFTER THE HAND-OVER. The way to the island runs over the desktop, so a classic app's drag has become the system's by
 //!   the time the pointer is over the island. The island is therefore watched while the system's loop runs (lit while the pointer is
@@ -460,7 +461,7 @@ impl StartView {
         if let Some(app) = looking {
             self.drag.shortcut_task = Some(cx.spawn(async move |this, cx| {
                 let who = app.id.clone();
-                let link = cx.background_executor().spawn(async move { rules::shortcut_of(&app) }).await;
+                let link = cx.background_executor().spawn(async move { rules::link_for(&app, &super::app_link_cache()) }).await;
                 let _ = this.update(cx, |me, cx| {
                     if let Some(c) = me.drag.carry.as_mut()
                         && c.picked.app().is_some_and(|a| a.id == who)

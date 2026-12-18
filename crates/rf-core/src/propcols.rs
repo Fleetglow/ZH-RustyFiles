@@ -535,7 +535,7 @@ pub fn category_of_ext(ext: &str) -> Option<Category> {
         Some(Category::Pictures)
     } else if is(&["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "wma", "aiff", "aif", "ape", "alac"]) {
         Some(Category::Music)
-    } else if is(&["mp4", "m4v", "mkv", "mov", "avi", "wmv", "webm", "mts", "m2ts", "mpg", "mpeg", "3gp", "flv"]) {
+    } else if is(&["mp4", "m4v", "mkv", "mov", "avi", "wmv", "webm", "ts", "mts", "m2ts", "mpg", "mpeg", "3gp", "flv"]) {
         Some(Category::Video)
     } else if is(&["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf"]) {
         Some(Category::Documents)
@@ -623,6 +623,7 @@ mod tests {
     #[test]
     fn a_folder_is_of_the_kind_most_of_its_files_are() {
         assert_eq!(category_of_ext("JPG"), Some(Category::Pictures));
+        assert_eq!(category_of_ext("ts"), Some(Category::Video));
         assert_eq!(category_of_ext("txt"), None);
         let photos = [Some("jpg"), Some("jpg"), Some("png"), None, Some("txt")];
         assert_eq!(dominant_category(photos), Some(Category::Pictures));

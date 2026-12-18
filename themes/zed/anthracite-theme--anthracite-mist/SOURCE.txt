@@ -1,0 +1,5 @@
+Repository: https://github.com/boycsuk/anthracite-theme
+File: themes/Anthracite.json
+Commit: eacf20ba599a17e82055c989a0458be74dd69269
+Zed extension: anthracite-theme
+Licence: MIT (Copyright (c) 2025 boycsuk)

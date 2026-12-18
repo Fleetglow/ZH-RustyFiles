@@ -1,0 +1,5 @@
+Repository: https://github.com/bryanbuchanan/unoflat
+File: themes/unoflat.json
+Commit: 557226dc9a2bf80ff49505a37bfe731b6d32ff27
+Zed extension: unoflat
+Licence: MIT (Copyright (c) 2024 Bryan Buchanan)

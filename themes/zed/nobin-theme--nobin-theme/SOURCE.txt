@@ -1,0 +1,5 @@
+Repository: https://github.com/NobinKhan/zed-themes
+File: themes/nobin.json
+Commit: c643b5c70e5061031cab65b1223836baaaf933b3
+Zed extension: nobin-theme
+Licence: MIT (Copyright (c) 2023 Dracula Theme)

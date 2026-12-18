@@ -1,0 +1,5 @@
+Repository: https://github.com/NeroWolfe75/brackets-refined-zed
+File: themes/brackets-refined.json
+Commit: 1768e705136f66b1c01d8c7b7244e88378b05b40
+Zed extension: brackets-refined-theme
+Licence: MIT (Copyright (c) 2026 NeroWolfe75)

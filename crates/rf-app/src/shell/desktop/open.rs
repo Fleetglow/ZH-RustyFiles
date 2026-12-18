@@ -34,12 +34,12 @@ pub fn launch_arg(parsing_name: Option<&str>, loc: &Location) -> Option<String> 
 }
 
 /// The line that makes a RUNNING rustyfiles open the place: what its pipe takes (`workspace::parse_launch` reads it). A folder is its
-/// path, This PC is the empty line (Home), the Recycle Bin and the shell folders have their own words. Places the pipe has no word for
+/// path. Home, the Recycle Bin and the shell folders have their own names. Places the pipe has no word for
 /// give `None` and go by the command line, which resolves them itself.
 pub fn pipe_message(loc: &Location) -> Option<String> {
     match loc {
         Location::Path(p) => Some(p.to_string_lossy().into_owned()),
-        Location::Home => Some(String::new()),
+        Location::Home => Some(rf_core::history::HOME_SHELL_PARSING.to_owned()),
         Location::RecycleBin => Some("shell:RecycleBinFolder".to_string()),
         Location::Shell { parsing, name } => Some(format!("{}{parsing}\t{name}", crate::workspace::SHELL_PREFIX)),
         _ => None,
@@ -145,8 +145,8 @@ mod tests {
     #[test]
     fn the_pipe_gets_the_line_a_second_launch_would_have_sent() {
         assert_eq!(pipe_message(&Location::Path(PathBuf::from(r"C:\Users\x"))).as_deref(), Some(r"C:\Users\x"));
-        // This PC is Home: the empty line, as the launcher sends it
-        assert_eq!(pipe_message(&Location::Home).as_deref(), Some(""));
+        assert_eq!(pipe_message(&Location::Home).as_deref(), Some(rf_core::history::HOME_SHELL_PARSING));
+        assert_eq!(crate::workspace::parse_launch(&pipe_message(&Location::this_pc()).unwrap()).0, Location::this_pc());
         assert_eq!(pipe_message(&Location::RecycleBin).as_deref(), Some("shell:RecycleBinFolder"));
         let shell = Location::Shell { parsing: "::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}".into(), name: "Ağ".into() };
         let m = pipe_message(&shell).unwrap();

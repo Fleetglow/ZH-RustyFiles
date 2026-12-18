@@ -62,12 +62,40 @@ pub struct Media {
 
 /// Dosyayı açar: yalnız dizini okunur, kareler gerektikçe gelir.
 pub fn open(path: &Path) -> anyhow::Result<Media> {
+    open_abortable(path, Arc::new(std::sync::atomic::AtomicBool::new(false)))
+}
+
+/// [`open`], with a switch that stops every read of the file once it is set: the opening (a big Matroska file's index can mean
+/// reading much of the file) and everything after it fail at their next read instead of going on.
+///
+/// WHY (issue 2301: a 75 GB MKV on a NAS was still read at 100 MB/s for minutes after its preview was closed, until the
+/// process was ended by hand; nothing could stop the opening once it had started).
+pub fn open_abortable(path: &Path, abort: Arc<std::sync::atomic::AtomicBool>) -> anyhow::Result<Media> {
     crate::png::register();
-    let reader = FileReader::open(path).with_context(|| path.display().to_string())?;
+    let inner = FileReader::open(path).with_context(|| path.display().to_string())?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let reader = Abortable { inner, abort };
     let src = open_reader_within(&name, Arc::new(reader), &filmcraft_codecs::reader_openers(), &filmcraft_codecs::openers(), WHOLE_FILE_MAX)
         .map_err(|e| anyhow!("{name}: {e}"))?;
     Ok(Media { src })
+}
+
+/// A file's reader that fails every read once `abort` is set (see [`open_abortable`]).
+struct Abortable {
+    inner: FileReader,
+    abort: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl filmcraft_media::ByteReader for Abortable {
+    fn len(&self) -> u64 {
+        filmcraft_media::ByteReader::len(&self.inner)
+    }
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> std::io::Result<()> {
+        if self.abort.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "the file is no longer wanted"));
+        }
+        self.inner.read_at(offset, buf)
+    }
 }
 
 /// Uzantısına göre bu oynatıcının deneyeceği bir dosya mı.
@@ -116,5 +144,26 @@ impl Media {
             }
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod abort_tests {
+    use super::*;
+    use filmcraft_media::ByteReader;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_file_let_go_is_no_longer_read() {
+        // (issue 2301) any file will do: the reader is what is tested
+        let path = std::env::current_exe().unwrap();
+        let abort = Arc::new(AtomicBool::new(false));
+        let r = Abortable { inner: FileReader::open(&path).unwrap(), abort: abort.clone() };
+        let mut buf = [0u8; 16];
+        assert!(r.read_at(0, &mut buf).is_ok(), "read while wanted");
+        abort.store(true, Ordering::Relaxed);
+        let e = r.read_at(16, &mut buf).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::Interrupted);
+        assert_eq!(r.len(), std::fs::metadata(&path).unwrap().len(), "its length is still known");
     }
 }

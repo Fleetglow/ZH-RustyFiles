@@ -1,0 +1,5 @@
+Repository: https://github.com/begprod/quantum-zed
+File: themes/quantum.json
+Commit: 3482c5997c1f30de63613d0ff93a9ffb34e7efa0
+Zed extension: quantum-theme
+Licence: MIT (Copyright (c) 2026 Andrej Aratov)

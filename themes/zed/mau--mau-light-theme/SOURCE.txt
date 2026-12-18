@@ -1,0 +1,5 @@
+Repository: https://github.com/mauscoelho/zed-mau-themes
+File: themes/mau.json
+Commit: 8c07e1e8e3de1768903c5e8bee661c839f16b2a4
+Zed extension: mau
+Licence: MIT (Copyright (c) 2026 Mauricio Coelho)

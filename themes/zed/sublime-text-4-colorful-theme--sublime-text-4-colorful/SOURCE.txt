@@ -1,0 +1,5 @@
+Repository: https://github.com/Fan4Metal/sublime-text-4-colorful-zed
+File: themes/sublime-text-4-colorful.json
+Commit: b06583031775ddd38cdbdbd3363d173e4b709a19
+Zed extension: sublime-text-4-colorful-theme
+Licence: MIT (Copyright (c) 2026 Fan4_Metal (Zed adaptation))

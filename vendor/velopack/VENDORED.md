@@ -1,4 +1,4 @@
-# Velopack 1.2.161, vendored with two changes
+# Velopack 1.2.161, vendored with three changes
 
 This is the `velopack` crate 1.2.161 from crates.io (MIT, https://github.com/velopack/velopack), used through
 `[patch.crates-io]` in the workspace's Cargo.toml.
@@ -14,3 +14,5 @@ if Velopack lets the TLS roots be chosen by then).
 The second change, in `src/manager.rs` (`download_and_apply_delta_updates`): each delta package's download progress is
 passed on into the overall progress (0-70 %) instead of `None`. A single delta showed 0 % until it had arrived, minutes on a slow
 line (a Discord report: "stuck at 0% for ~10 minutes, then suddenly ready").
+
+The third change is also in `src/download.rs`. Requests say rustyfiles in the User-Agent header. A refused answer keeps the reason from its body instead of showing only the status code (rustyfiles issue 2240).

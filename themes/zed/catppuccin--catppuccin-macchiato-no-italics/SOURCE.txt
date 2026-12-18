@@ -1,0 +1,5 @@
+Repository: https://github.com/catppuccin/zed
+File: themes/catppuccin-no-italics-mauve.json
+Commit: 83fe57ba356a3b4dc4ac78b8d98d8ae95e093e45
+Zed extension: catppuccin
+Licence: MIT (Copyright (c) 2021 Catppuccin)

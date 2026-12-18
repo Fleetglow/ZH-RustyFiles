@@ -1,0 +1,5 @@
+Repository: https://github.com/Drew-Chase/electron-vue-themes
+File: themes/electron-vue-theme.json
+Commit: f2aa06dba793da6d0addd8ad28fb58db7978cd38
+Zed extension: electron-vue-theme
+Licence: MIT (Copyright (c) 2025 Drew Chase)

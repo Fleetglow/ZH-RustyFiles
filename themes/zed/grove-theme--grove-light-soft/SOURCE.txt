@@ -1,0 +1,5 @@
+Repository: https://github.com/HimaAramona/grove-theme
+File: themes/grove.json
+Commit: 392b5c27367d73c43214e1d4470d4d2f1f07b9ba
+Zed extension: grove-theme
+Licence: MIT (Copyright (c) 2026 Hima Aramona)

@@ -5,10 +5,11 @@ import AppKit
 /// the Mac's own where it has one, the Windows app's otherwise (F2, Backspace in the list).
 @MainActor
 enum MainMenu {
-    /// `install`: also hand the Window and Help menus to AppKit (false: a copy to read).
+    /// `install`: also hand the Services and Window and Help menus to AppKit (false: a copy to read).
     static func make(install: Bool = true) -> NSMenu {
         let bar = NSMenu()
-        bar.addItem(submenu(appMenu()))
+        let services = NSMenu(title: String(localized: "Services"))
+        bar.addItem(submenu(appMenu(services: services)))
         bar.addItem(submenu(fileMenu()))
         bar.addItem(submenu(editMenu()))
         bar.addItem(submenu(viewMenu()))
@@ -18,6 +19,9 @@ enum MainMenu {
         let help = NSMenu(title: String(localized: "Help"))
         bar.addItem(submenu(help))
         if install {
+            // AppKit fills the Services menu only when the app hands it one. Without this
+            // the app menu and the right click menu show no Services or Quick Actions (issue 2472).
+            NSApp.servicesMenu = services
             NSApp.windowsMenu = window
             NSApp.helpMenu = help
         }
@@ -44,12 +48,14 @@ enum MainMenu {
 
     private typealias W = BrowserWindowController
 
-    private static func appMenu() -> NSMenu {
+    private static func appMenu(services: NSMenu) -> NSMenu {
         let m = NSMenu(title: "rustyfiles")
         m.addItem(item(String(localized: "About rustyfiles"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))))
         m.addItem(item(String(localized: "Check for Updates…"), #selector(AppDelegate.checkForUpdates(_:))))
         m.addItem(.separator())
         m.addItem(item(String(localized: "Settings…"), #selector(W.openSettings(_:)), ","))
+        m.addItem(.separator())
+        m.addItem(submenu(services))
         m.addItem(.separator())
         m.addItem(item(String(localized: "Hide rustyfiles"), #selector(NSApplication.hide(_:)), "h"))
         m.addItem(item(String(localized: "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))

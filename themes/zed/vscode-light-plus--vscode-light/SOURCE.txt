@@ -1,0 +1,5 @@
+Repository: https://github.com/MadLittleMods/zed-theme-vscode-light-plus
+File: themes/vscode-light-plus.json
+Commit: 9c11ec62243968dfc63606ff6666f0559252aa48
+Zed extension: vscode-light-plus
+Licence: MIT (Copyright (c) 2025 Eric Eastwood <contact@ericeastwood.com>)

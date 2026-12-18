@@ -229,11 +229,17 @@ fn palette_tiff(b: &[u8]) -> Option<RgbaImage> {
     if w as u64 * h as u64 > PIXELS_MAX || offsets.len() != counts.len() {
         return None;
     }
-    let mut data = Vec::with_capacity((w * h * spp) as usize);
+    let need = (w as usize).checked_mul(h as usize)?.checked_mul(spp as usize)?;
+    // (strips are taken only up to what the image needs: they may all point at the same bytes, and appending every one
+    // first let a small file grow this without end and end the program; reported privately)
+    let mut data = Vec::with_capacity(need);
     for (&o, &n) in offsets.iter().zip(&counts) {
-        data.extend_from_slice(b.get(o as usize..(o as usize).checked_add(n as usize)?)?);
+        let n = (n as usize).min(need - data.len());
+        data.extend_from_slice(b.get(o as usize..(o as usize).checked_add(n)?)?);
+        if data.len() == need {
+            break;
+        }
     }
-    let need = (w * h * spp) as usize;
     if data.len() < need {
         return None;
     }

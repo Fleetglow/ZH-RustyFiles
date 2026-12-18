@@ -1,0 +1,5 @@
+Repository: https://github.com/kennyheard/zed-theme-zen
+File: themes/zen.json
+Commit: 0b3c0e91d8799744c1797a1169664f5d7784bca4
+Zed extension: zen
+Licence: MIT (Copyright (c) 2026 Kenny Heard)

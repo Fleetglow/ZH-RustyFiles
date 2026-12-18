@@ -229,6 +229,30 @@ pub fn make_popup(hwnd: isize) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// [`make_popup`] for a pop-up that only SHOWS something and is never pointed at (the input language shown at the caret,
+/// `lang_hint.rs`): every click and the pointer's moves go through it to whatever lies under it, in any process, as if it were not
+/// there.
+///
+/// WHY LAYERED AND TRANSPARENT (and not the islands' window region, `hit.rs`): the region keeps the part of the window it covers, and
+/// such a sign covers the text the user is clicking into, all of it. `WS_EX_LAYERED | WS_EX_TRANSPARENT` is the pair Windows lets the
+/// pointer through for the whole window; the window is layered at full opacity (a layered window that was never given its attributes
+/// is not shown at all), which leaves what the app draws as it is.
+pub fn make_click_through(hwnd: isize) -> anyhow::Result<()> {
+    use windows::Win32::Foundation::COLORREF;
+    use windows::Win32::UI::WindowsAndMessaging::{LWA_ALPHA, SetLayeredWindowAttributes, WS_EX_LAYERED, WS_EX_TRANSPARENT};
+    make_popup(hwnd)?;
+    let h = hwnd_of(hwnd);
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        let new = ex | WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0;
+        if new != ex {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, new as isize);
+        }
+        SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA)?;
+    }
+    Ok(())
+}
+
 /// Moves and sizes the island so that its CLIENT AREA is `r` (device px, screen coordinates) and keeps it on top, without activating
 /// it and without changing whether it is shown. Returns false when Windows refused.
 ///
@@ -283,7 +307,10 @@ pub fn is_above(above: isize, below: isize) -> bool {
 /// Shows or hides the island without activating anything (a full-screen application is in front: hide; it left: show).
 pub fn set_visible(hwnd: isize, visible: bool) {
     unsafe {
-        let _ = ShowWindow(hwnd_of(hwnd), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        let was_visible = ShowWindow(hwnd_of(hwnd), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        if visible && !was_visible.as_bool() {
+            crate::glass::shown(hwnd);
+        }
     }
     if visible {
         raise(hwnd);

@@ -28,11 +28,25 @@ const MAX_NAMES: usize = 256;
 /// during a burst that never pauses (files renamed in the background without end) at least every
 /// `debounce` × 5, so the view never falls behind for long.
 pub fn watch_dir(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
-    watch_dir_changes(dir, debounce, move |_| on_change())
+    watch_dir_mode(dir, RecursiveMode::NonRecursive, debounce, move |_| on_change())
+}
+
+/// Like [`watch_dir`], but watches subdirectories as well (e.g. Start Menu `Programs` folders: issue 2662).
+pub fn watch_dir_tree(dir: &Path, debounce: Duration, on_change: impl Fn() + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
+    watch_dir_mode(dir, RecursiveMode::Recursive, debounce, move |_| on_change())
 }
 
 /// [`watch_dir`] telling what changed: the names, or that the folder must be listed again.
 pub fn watch_dir_changes(dir: &Path, debounce: Duration, on_change: impl Fn(Changes) + Send + Sync + 'static) -> anyhow::Result<DirWatch> {
+    watch_dir_mode(dir, RecursiveMode::NonRecursive, debounce, on_change)
+}
+
+fn watch_dir_mode(
+    dir: &Path,
+    mode: RecursiveMode,
+    debounce: Duration,
+    on_change: impl Fn(Changes) + Send + Sync + 'static,
+) -> anyhow::Result<DirWatch> {
     enum Ev {
         Paths(Vec<std::path::PathBuf>),
         Rescan,
@@ -67,7 +81,7 @@ pub fn watch_dir_changes(dir: &Path, debounce: Duration, on_change: impl Fn(Chan
     } else {
         dir.to_path_buf()
     };
-    w.watch(&target, RecursiveMode::NonRecursive)?;
+    w.watch(&target, mode)?;
     let on_change = Arc::new(on_change);
     let max_wait = debounce * 5;
     std::thread::Builder::new().name("rf-watch".into()).spawn(move || {

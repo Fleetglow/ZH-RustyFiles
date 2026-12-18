@@ -1,6 +1,7 @@
-//! One global keyboard shortcut (RegisterHotKey) for the quick search: works whichever app is
-//! in front. It lives on a thread of its own with a hidden window, because a hotkey belongs to
-//! the thread that registered it and arrives as WM_HOTKEY in that thread's queue.
+//! Two global keyboard shortcuts (RegisterHotKey) on one hidden window: the first for the quick
+//! search, the second for stopping/resuming a USB drive (#3065). Each works whichever app is in
+//! front. They live on a thread of their own, because a hotkey belongs to the thread that
+//! registered it and arrives as WM_HOTKEY in that thread's queue.
 
 use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
@@ -18,7 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 const ID: i32 = 0x5251; // "RQ"
+const ID_SECOND: i32 = 0x5252; // "RR"
 const WM_SET: u32 = WM_APP + 31;
+const WM_SET_SECOND: u32 = WM_APP + 32;
 
 /// Why a shortcut can't be the hotkey.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,9 @@ struct Hotkey {
     /// Commands for the hotkey thread: the shortcut to hold (None: none) and where to answer.
     pending: Mutex<Option<(Option<(HOT_KEY_MODIFIERS, u32)>, Sender<Result<(), HotkeyError>>)>>,
     on_press: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// The same pair for the second hotkey, kept apart so setting one never disturbs the other.
+    pending_second: Mutex<Option<(Option<(HOT_KEY_MODIFIERS, u32)>, Sender<Result<(), HotkeyError>>)>>,
+    on_press_second: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 fn hotkey() -> &'static Hotkey {
@@ -58,8 +64,28 @@ fn hotkey() -> &'static Hotkey {
                 }
             })
             .expect("spawn hotkey thread");
-        Hotkey { hwnd: rx.recv().unwrap_or(0), pending: Mutex::new(None), on_press: Mutex::new(None) }
+        Hotkey {
+            hwnd: rx.recv().unwrap_or(0),
+            pending: Mutex::new(None),
+            on_press: Mutex::new(None),
+            pending_second: Mutex::new(None),
+            on_press_second: Mutex::new(None),
+        }
     })
+}
+
+/// Applies one pending "hold this shortcut (or none)" command for hotkey `id`.
+fn apply_pending(hwnd: HWND, id: i32, pending: &Mutex<Option<(Option<(HOT_KEY_MODIFIERS, u32)>, Sender<Result<(), HotkeyError>>)>>) {
+    if let Some((keys, reply)) = pending.lock().take() {
+        unsafe {
+            let _ = UnregisterHotKey(Some(hwnd), id);
+        }
+        let r = match keys {
+            None => Ok(()),
+            Some((mods, vk)) => unsafe { RegisterHotKey(Some(hwnd), id, mods | MOD_NOREPEAT, vk) }.map_err(|_| HotkeyError::Taken),
+        };
+        let _ = reply.send(r);
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -70,17 +96,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_SET => {
-            if let Some((keys, reply)) = hotkey().pending.lock().take() {
-                unsafe {
-                    let _ = UnregisterHotKey(Some(hwnd), ID);
-                }
-                let r = match keys {
-                    None => Ok(()),
-                    Some((mods, vk)) => unsafe { RegisterHotKey(Some(hwnd), ID, mods | MOD_NOREPEAT, vk) }.map_err(|_| HotkeyError::Taken),
-                };
-                let _ = reply.send(r);
+        WM_HOTKEY if wp.0 as i32 == ID_SECOND => {
+            if let Some(f) = hotkey().on_press_second.lock().as_ref() {
+                f();
             }
+            LRESULT(0)
+        }
+        WM_SET => {
+            apply_pending(hwnd, ID, &hotkey().pending);
+            LRESULT(0)
+        }
+        WM_SET_SECOND => {
+            apply_pending(hwnd, ID_SECOND, &hotkey().pending_second);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -92,10 +119,12 @@ pub fn set_handler(f: impl Fn() + Send + 'static) {
     *hotkey().on_press.lock() = Some(Box::new(f));
 }
 
-/// Makes `keys` (GPUI's syntax, as the shortcut editor records it: "alt-space",
-/// "ctrl-shift-k") the hotkey, or drops it (`None`). Waits for the answer: `Taken` when another
-/// app holds the shortcut.
-pub fn set(keys: Option<&str>) -> Result<(), HotkeyError> {
+/// Where a press of the second hotkey goes (called on the hotkey thread; the newest caller wins).
+pub fn set_second_handler(f: impl Fn() + Send + 'static) {
+    *hotkey().on_press_second.lock() = Some(Box::new(f));
+}
+
+fn set_on(pending: &Mutex<Option<(Option<(HOT_KEY_MODIFIERS, u32)>, Sender<Result<(), HotkeyError>>)>>, wm_set: u32, keys: Option<&str>) -> Result<(), HotkeyError> {
     let parsed = match keys {
         None => None,
         Some(k) => Some(parse(k).ok_or(HotkeyError::Invalid)?),
@@ -105,11 +134,24 @@ pub fn set(keys: Option<&str>) -> Result<(), HotkeyError> {
         return Err(HotkeyError::Taken);
     }
     let (tx, rx) = channel();
-    *h.pending.lock() = Some((parsed, tx));
+    *pending.lock() = Some((parsed, tx));
     unsafe {
-        let _ = PostMessageW(Some(HWND(h.hwnd as *mut _)), WM_SET, WPARAM(0), LPARAM(0));
+        let _ = PostMessageW(Some(HWND(h.hwnd as *mut _)), wm_set, WPARAM(0), LPARAM(0));
     }
     rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(Err(HotkeyError::Taken))
+}
+
+/// Makes `keys` (GPUI's syntax, as the shortcut editor records it: "alt-space",
+/// "ctrl-shift-k") the hotkey, or drops it (`None`). Waits for the answer: `Taken` when another
+/// app holds the shortcut.
+pub fn set(keys: Option<&str>) -> Result<(), HotkeyError> {
+    set_on(&hotkey().pending, WM_SET, keys)
+}
+
+/// The second hotkey (USB stop/resume): makes `keys` the hotkey, or drops it (`None` unregisters
+/// it). Same answer as [`set`].
+pub fn set_second(keys: Option<&str>) -> Result<(), HotkeyError> {
+    set_on(&hotkey().pending_second, WM_SET_SECOND, keys)
 }
 
 /// "alt-space" → (MOD_ALT, VK_SPACE). A modifier is required (a bare key would be taken from
@@ -193,5 +235,13 @@ mod tests {
         assert_eq!(set(Some("ctrl-alt-shift-f23")), Ok(()));
         assert_eq!(set(None), Ok(()));
         assert_eq!(set(Some("space")), Err(HotkeyError::Invalid));
+    }
+
+    /// The second hotkey registers and unregisters on its own, without touching the first.
+    #[test]
+    fn registers_and_drops_the_second() {
+        assert_eq!(set_second(Some("ctrl-alt-shift-f22")), Ok(()));
+        assert_eq!(set_second(None), Ok(()));
+        assert_eq!(set_second(Some("space")), Err(HotkeyError::Invalid));
     }
 }

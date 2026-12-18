@@ -1,0 +1,5 @@
+Repository: https://github.com/xtrasmal/zed-theme-tsarcasm
+File: themes/tsarcasm.json
+Commit: 32e078bf3cde277b605cadee4fc86b7319e423a8
+Zed extension: tsarcasm
+Licence: MIT (Copyright (c) 2024 xtrasmal)

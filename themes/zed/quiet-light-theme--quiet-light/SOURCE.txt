@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/quiet-light-theme-zed
+File: themes/quiet-light.json
+Commit: 7f24917cb3ac2e1b74b7f166a43a437e7c9a167d
+Zed extension: quiet-light-theme
+Licence: MIT (Copyright © 2024 blaqat)

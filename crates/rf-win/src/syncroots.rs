@@ -21,6 +21,24 @@ pub struct SyncRoot {
     pub path: PathBuf,
     /// The provider's part of the id ("ProtonDrive", "OneDrive").
     pub provider: String,
+    /// The CLSID of the root's registered navigation-pane item (a root's `NamespaceCLSID`, a pinned folder's own class).
+    pub namespace: Option<String>,
+}
+
+impl SyncRoot {
+    /// The shell's name of the root's navigation-pane item ("::{CLSID}"), whose picture Explorer shows for it.
+    pub fn shell_item(&self) -> Option<String> {
+        self.namespace.as_ref().map(|c| format!("::{c}"))
+    }
+}
+
+/// The pinned folders that are not the navigation-pane item of one of `roots` (Proton Drive pins its account folder as its root's
+/// item, and Explorer shows the two as one).
+pub fn without_root_items(pinned: Vec<SyncRoot>, roots: &[SyncRoot]) -> Vec<SyncRoot> {
+    let is_root_item = |p: &SyncRoot| {
+        p.namespace.as_deref().is_some_and(|c| roots.iter().any(|r| r.namespace.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(c))))
+    };
+    pinned.into_iter().filter(|p| !is_root_item(p)).collect()
 }
 
 /// The parts of a sync root id: (provider, user SID, account). An id without them gives the whole id as the provider.
@@ -55,6 +73,7 @@ pub fn list() -> Vec<SyncRoot> {
     let Some(sid) = crate::dock::startuser::current_sid() else { return Vec::new() };
     let Ok(root) = windows_registry::LOCAL_MACHINE.open(KEY) else { return Vec::new() };
     let Ok(ids) = root.keys() else { return Vec::new() };
+    let classes = windows_registry::CLASSES_ROOT.open("CLSID").ok();
     let mut out: Vec<SyncRoot> = Vec::new();
     for id in ids {
         let Ok(key) = root.open(&id) else { continue };
@@ -64,7 +83,13 @@ pub fn list() -> Vec<SyncRoot> {
             continue;
         }
         let display = key.get_string("DisplayNameResource").ok().and_then(|d| if d.starts_with('@') { resolve_resource(&d) } else { Some(d) });
-        out.push(SyncRoot { name: shown_name(display.as_deref(), &id), path, provider: id_parts(&id).0.to_string() });
+        // only a registered class has a shell item and a picture
+        let namespace = key
+            .get_string("NamespaceCLSID")
+            .ok()
+            .map(|c| c.trim().to_string())
+            .filter(|c| c.starts_with('{') && classes.as_ref().is_some_and(|k| k.open(c).is_ok()));
+        out.push(SyncRoot { name: shown_name(display.as_deref(), &id), path, provider: id_parts(&id).0.to_string(), namespace });
     }
     out
 }
@@ -96,7 +121,7 @@ fn pinned_in(hive: &windows_registry::Key, namespace: &str, classes: &windows_re
         }
         let provider = ns.open(&id).and_then(|k| k.get_string("")).unwrap_or_default().trim().to_string();
         let label = class.get_string("").unwrap_or_default();
-        out.push(SyncRoot { name: pinned_name(&provider, &label, &path), path, provider });
+        out.push(SyncRoot { name: pinned_name(&provider, &label, &path), path, provider, namespace: Some(id) });
     }
     out
 }
@@ -132,7 +157,33 @@ mod tests {
         let classes = cu.open(format!(r"{base}\CLSID")).unwrap();
         let got = pinned_in(cu, &ns, &classes);
         let _ = cu.remove_tree(r"Software\rustyfiles-test");
-        assert_eq!(got, [SyncRoot { name: "MEGA (Projects)".into(), path: PathBuf::from(r"D:\Work\Projects"), provider: "MEGA".into() }]);
+        assert_eq!(
+            got,
+            [SyncRoot { name: "MEGA (Projects)".into(), path: PathBuf::from(r"D:\Work\Projects"), provider: "MEGA".into(), namespace: Some(mega.into()) }]
+        );
+        assert_eq!(got[0].shell_item().as_deref(), Some("::{11111111-2222-3333-4444-555555555555}"));
+    }
+
+    #[test]
+    fn the_item_a_root_names_as_its_own_is_not_a_place_of_its_own() {
+        let place = |name: &str, path: &str, namespace: Option<&str>| SyncRoot {
+            name: name.into(),
+            path: PathBuf::from(path),
+            provider: String::new(),
+            namespace: namespace.map(Into::into),
+        };
+        let proton = "{098E20FC-E4CD-4D83-A719-7F5348048FFB}";
+        let roots = [place("Proton Drive - My files", r"C:\Users\a\Proton Drive\main\My files", Some(proton))];
+        let pinned = vec![
+            // (the case of the letters differs between the two keys on some machines)
+            place("Proton Drive", r"C:\Users\a\Proton Drive\main", Some(proton.to_lowercase().as_str())),
+            place("MEGA (Projects)", r"D:\Work\Projects", Some("{11111111-2222-3333-4444-555555555555}")),
+        ];
+        let kept: Vec<String> = without_root_items(pinned, &roots).into_iter().map(|p| p.name).collect();
+        assert_eq!(kept, ["MEGA (Projects)"]);
+        // a root without an item of its own leaves every pinned folder where it was
+        let bare = [place("pCloud", r"P:\", None)];
+        assert_eq!(without_root_items(vec![place("Box", r"C:\Users\a\Box", Some("{22222222-2222-3333-4444-555555555555}"))], &bare).len(), 1);
     }
 
     #[test]

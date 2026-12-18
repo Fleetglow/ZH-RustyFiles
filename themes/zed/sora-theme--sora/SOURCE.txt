@@ -1,0 +1,5 @@
+Repository: https://github.com/Aejkatappaja/sora
+File: extras/zed/themes/sora.json
+Commit: 823a786dfea9f2b04e729cdd9ad7f33ecee621c7
+Zed extension: sora-theme
+Licence: MIT (Copyright (c) 2026 aejkatappaja)

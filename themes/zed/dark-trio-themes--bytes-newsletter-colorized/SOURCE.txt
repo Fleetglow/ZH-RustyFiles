@@ -1,0 +1,5 @@
+Repository: https://github.com/2u841r/dark-trio
+File: themes/bytes-newsletter-colorized.json
+Commit: 88254d3b1a9fdf4d8d83f6c014d3f10b0e5d87fc
+Zed extension: dark-trio-themes
+Licence: MIT (Copyright (c) 2026 Zubair Ibn Zamir)

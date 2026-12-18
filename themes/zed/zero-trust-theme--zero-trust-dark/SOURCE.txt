@@ -1,0 +1,5 @@
+Repository: https://github.com/yannickboog/zero-trust-theme
+File: themes/zero-trust.json
+Commit: d394c17887674a3c39d9d79cb634e6314d8bc12a
+Zed extension: zero-trust-theme
+Licence: MIT (Copyright (c) 2025 Yannick Boog)

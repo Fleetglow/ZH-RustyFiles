@@ -1,19 +1,23 @@
 //! Recycle Bin through the shell namespace (list / restore / empty / info).
 //! Blocking + COM: call off the UI thread.
 
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
 use windows::Win32::Foundation::{HWND, PROPERTYKEY, S_OK};
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::Common::{ITEMIDLIST, STRRET};
 use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::System::Variant::{PSTF_UTC, VARIANT, VariantToFileTime, VariantToStringAlloc, VariantToUInt64};
 use windows::Win32::UI::Shell::{
-    CMF_NORMAL, CMINVOKECOMMANDINFO, FOLDERID_RecycleBinFolder, IContextMenu, IEnumIDList, IShellFolder2,
+    CMF_NORMAL, CMINVOKECOMMANDINFO, FOLDERID_RecycleBinFolder, IContextMenu, IEnumIDList, IShellFolder, IShellFolder2,
     KF_FLAG_DEFAULT, SHBindToObject, SHCONTF_FOLDERS, SHCONTF_INCLUDEHIDDEN, SHCONTF_NONFOLDERS,
     SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHGDN_FORPARSING, SHGDN_NORMAL,
     FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHCreateShellItemArray, SHGetKnownFolderIDList, SHQUERYRBINFO, SHQueryRecycleBinW, StrRetToBufW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreatePopupMenu, DestroyMenu, SW_SHOWNORMAL};
-use windows::core::{GUID, PCSTR, PCWSTR, s};
+use windows::core::{GUID, Interface, PCSTR, PCWSTR, s};
 
 use crate::shell::ensure_com;
 
@@ -153,8 +157,7 @@ pub fn attribute_survey() -> anyhow::Result<(usize, usize, usize, usize, usize)>
     Ok(s)
 }
 
-/// The keys ([`rf_core::recycle_bin::key_of`]) of everything in the bin, and nothing else is read from the items (no sizes, dates or
-/// attributes): the deletion lists the bin before and after, and a full listing of a big bin on the shared shell thread is costly.
+/// The keys as the shell lists them, for comparison with the direct listing.
 pub fn list_keys_only() -> anyhow::Result<Vec<String>> {
     let folder = bin_folder()?;
     let mut out = Vec::new();
@@ -182,8 +185,7 @@ pub fn list() -> anyhow::Result<Vec<RecycleItem>> {
 }
 
 /// Restores `items` to their original locations by invoking the shell's "undelete" verb
-/// (name-collision prompts come from the shell). Items no longer in the bin are ignored;
-/// errors if none matched.
+/// (name-collision prompts come from the shell). Do not silently restore only part of a selection.
 pub fn restore(items: &[RecycleItem]) -> anyhow::Result<()> {
     if items.is_empty() {
         return Ok(());
@@ -272,7 +274,7 @@ pub fn cut(items: &[RecycleItem]) -> anyhow::Result<()> {
 fn data_object(keys: &[String]) -> anyhow::Result<windows::Win32::System::Com::IDataObject> {
     let folder = bin_folder()?;
     let found = find_by_keys(&folder, keys)?;
-    anyhow::ensure!(!found.is_empty(), crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı"));
+    anyhow::ensure!(!found.is_empty() && found.len() == keys.len(), crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı"));
     let raw: Vec<*const ITEMIDLIST> = found.iter().map(|p| p.0 as *const _).collect();
     Ok(unsafe { folder.GetUIObjectOf(HWND::default(), &raw, None)? })
 }
@@ -291,7 +293,7 @@ pub fn drag_out(owner: HWND, ui_thread: u32, keys: &[String]) -> anyhow::Result<
 pub fn drop_into(owner: HWND, dir: &std::path::Path, bin_paths: &[std::path::PathBuf]) -> anyhow::Result<()> {
     // (the shell's file engine does the move: with no shell window it would sit in its own progress window for ever)
     refuse_without_shell(crate::engine_guard::Op::RestoreFromBin)?;
-    let keys: Vec<String> = bin_paths.iter().map(|p| rf_core::recycle_bin::key_of(&p.to_string_lossy())).collect();
+    let keys: Vec<String> = bin_paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let data = data_object(&keys)?;
     crate::sendto::drop_data(owner, dir, &data, windows::Win32::System::Ole::DROPEFFECT_MOVE)
 }
@@ -304,27 +306,11 @@ pub fn in_bin(path: &std::path::Path) -> bool {
 /// Invokes the bin's verb `verb` on the items of the bin that are `items`.
 fn invoke_on(items: &[RecycleItem], verb: PCSTR) -> anyhow::Result<()> {
     let folder = bin_folder()?;
-    let wanted: Vec<String> = items.iter().map(|i| i.parsing_path.to_lowercase()).collect();
-    // Keep the matching pidls alive past enumeration.
-    let mut found: Vec<Pidl> = Vec::new();
+    let wanted: Vec<String> = items.iter().map(|i| i.parsing_path.clone()).collect();
+    // (the ID lists are kept alive past the lookup: the verb is invoked on them)
+    let found = find_by_keys(&folder, &wanted)?;
+    anyhow::ensure!(!found.is_empty() && found.len() == wanted.len(), crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı"));
     unsafe {
-        let mut en: Option<IEnumIDList> = None;
-        let flags = (SHCONTF_FOLDERS.0 | SHCONTF_NONFOLDERS.0 | SHCONTF_INCLUDEHIDDEN.0) as u32;
-        let hr = folder.EnumObjects(HWND::default(), flags, &mut en);
-        if let (S_OK, Some(en)) = (hr, en) {
-            loop {
-                let mut item = [std::ptr::null_mut::<ITEMIDLIST>()];
-                let mut fetched = 0u32;
-                if en.Next(&mut item, Some(&mut fetched)) != S_OK || fetched == 0 {
-                    break;
-                }
-                let p = Pidl(item[0]);
-                if wanted.contains(&display_name(&folder, p.0, SHGDN_FORPARSING).to_lowercase()) {
-                    found.push(p);
-                }
-            }
-        }
-        anyhow::ensure!(!found.is_empty(), crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı"));
         let raw: Vec<*const ITEMIDLIST> = found.iter().map(|p| p.0 as *const _).collect();
         let cm: IContextMenu = folder.GetUIObjectOf(HWND::default(), &raw, None)?;
         let menu = CreatePopupMenu()?;
@@ -344,30 +330,41 @@ fn invoke_on(items: &[RecycleItem], verb: PCSTR) -> anyhow::Result<()> {
     }
 }
 
-/// The items of the bin whose key (`rf_core::recycle_bin::key_of` of the parsing path) is in `wanted`. Keeps the matching ID lists
-/// alive for the caller; nothing is changed.
+/// Keep the spelling for ParseDisplayName (issue 2113). Unicode lowercasing can change a path's length.
 fn find_by_keys(folder: &IShellFolder2, wanted: &[String]) -> anyhow::Result<Vec<Pidl>> {
-    let mut found: Vec<Pidl> = Vec::new();
-    unsafe {
-        let mut en: Option<IEnumIDList> = None;
-        let flags = (SHCONTF_FOLDERS.0 | SHCONTF_NONFOLDERS.0 | SHCONTF_INCLUDEHIDDEN.0) as u32;
-        let hr = folder.EnumObjects(HWND::default(), flags, &mut en);
-        if let (S_OK, Some(en)) = (hr, en) {
-            loop {
-                let mut item = [std::ptr::null_mut::<ITEMIDLIST>()];
-                let mut fetched = 0u32;
-                if en.Next(&mut item, Some(&mut fetched)) != S_OK || fetched == 0 {
-                    break;
-                }
-                let p = Pidl(item[0]);
-                let key = rf_core::recycle_bin::key_of(&display_name(folder, p.0, SHGDN_FORPARSING));
-                if !key.is_empty() && wanted.contains(&key) {
-                    found.push(p);
-                }
-            }
+    let bin: IShellFolder = folder.cast()?;
+    let mut asked = HashSet::new();
+    let mut found = Vec::new();
+    for path in wanted {
+        let key = rf_core::recycle_bin::key_of(path);
+        if path.is_empty() || !asked.insert(key.clone()) {
+            continue;
         }
+        let w: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
+        let mut child = std::ptr::null_mut();
+        let result = unsafe { bin.ParseDisplayName(HWND::default(), None, PCWSTR(w.as_ptr()), None, &mut child, std::ptr::null_mut()) };
+        if let Err(e) = result {
+            // Only a missing item may be skipped. A partial selection on a shell error would silently omit files.
+            if std::fs::symlink_metadata(path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) {
+                continue;
+            }
+            return Err(e.into());
+        }
+        let pidl = Pidl(child);
+        anyhow::ensure!(!child.is_null() && rf_core::recycle_bin::key_of(&display_name(folder, child, SHGDN_FORPARSING)) == key,
+            crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı"));
+        found.push(pidl);
     }
     Ok(found)
+}
+
+/// The items of the bin whose keys are `keys`, as the shell's listing shows them, found from the keys themselves. A key the bin
+/// does not have any more is left out. What the undo of a delete asks for instead of listing the whole bin and keeping the items
+/// whose path matched (issue 2113: that listing asks the file system for every item one after the other, minutes for a big bin).
+pub fn items_by_keys(keys: &[String]) -> anyhow::Result<Vec<RecycleItem>> {
+    let folder = bin_folder()?;
+    let found = find_by_keys(&folder, keys)?;
+    Ok(found.iter().map(|p| read_item(&folder, p.0)).collect())
 }
 
 /// Deletes exactly the items whose keys are given, for good: the shell's file engine deletes the bin's own items (built from the
@@ -404,20 +401,31 @@ fn finish_delete_items(aborted: bool, notify: impl FnOnce()) -> anyhow::Result<(
     Ok(())
 }
 
-/// [`rf_core::recycle_bin::BinBackend`] on the real bin. Both calls go through the shell thread ([`crate::sta::call`]).
-pub struct ShellBin;
+/// Keep the same directories for both checks (issue 2113). A disconnected drive must make verification
+/// fail, not turn every item on it into a successful deletion. Only the selected drives can be affected.
+pub struct ShellBin {
+    dirs: Vec<PathBuf>,
+    paths: HashMap<String, String>,
+}
 
-/// How long a listing or a deletion may keep the caller waiting.
+impl ShellBin {
+    pub fn new(paths: &[String]) -> Self {
+        let dirs: HashSet<_> = paths.iter().filter_map(|p| Path::new(p).parent().map(Path::to_owned)).collect();
+        let paths = paths.iter().map(|p| (rf_core::recycle_bin::key_of(p), p.clone())).collect();
+        Self { dirs: dirs.into_iter().collect(), paths }
+    }
+}
+
 const SHELL_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl rf_core::recycle_bin::BinBackend for ShellBin {
     fn list_keys(&self) -> anyhow::Result<Vec<String>> {
-        crate::sta::call(SHELL_LIMIT, list_keys_only).unwrap_or_else(|| Err(anyhow::Error::new(rf_core::recycle_bin::TimedOut)))
+        keys_of_dirs(&self.dirs)
     }
     fn delete_keys(&self, keys: &[String]) -> anyhow::Result<()> {
-        let keys = keys.to_vec();
-        // (on a timeout the job is still queued on the shell thread and may run later: the caller is told it is unknown)
-        crate::sta::call(SHELL_LIMIT, move || delete_by_keys(&keys)).unwrap_or_else(|| Err(anyhow::Error::new(rf_core::recycle_bin::TimedOut)))
+        let paths = keys.iter().map(|k| self.paths.get(k).cloned()).collect::<Option<Vec<_>>>()
+            .ok_or_else(|| anyhow::anyhow!(crate::tr::tr("Öğeler Geri Dönüşüm Kutusu'nda bulunamadı")))?;
+        crate::sta::call(SHELL_LIMIT, move || delete_by_keys(&paths)).unwrap_or_else(|| Err(anyhow::Error::new(rf_core::recycle_bin::TimedOut)))
     }
 }
 
@@ -435,6 +443,279 @@ pub fn info() -> anyhow::Result<(u64, u64)> {
     let mut i = SHQUERYRBINFO { cbSize: std::mem::size_of::<SHQUERYRBINFO>() as u32, ..Default::default() };
     unsafe { SHQueryRecycleBinW(PCWSTR::null(), &mut i)? };
     Ok((i.i64NumItems.max(0) as u64, i.i64Size.max(0) as u64))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reading the bin from its own files
+// ---------------------------------------------------------------------------------------------------------------------
+//
+// WHY (issue 2113): the shell's view of the bin asks the file system for every item one after the other (125,000 items took the shell thread
+// half an hour of one core, and the shared shell thread is the one the start menu's app list, the dock's icons and the context
+// menus wait on). The bin keeps the same facts in a small `$I...` record beside every item (`crate::fastrecycle` writes them
+// itself), and listing the folders took 168 ms. So what only asks "what is in the bin" reads those records and never touches
+// the shell thread; restore, delete and drag are still the shell's own verbs, but they no longer look their items up in a listing
+// of the whole bin either: a key is the item's path inside the bin's storage, and the bin folder finds an item from it at once.
+
+/// The longest a record is taken to be. The longest path Windows can write is 32,767 characters (65,534 bytes with the header).
+const RECORD_MAX: u64 = 128 * 1024;
+
+/// What a bin record (`$I...`) says about the item beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InfoRecord {
+    /// The item's size in bytes when it was recycled.
+    pub size: u64,
+    /// The deletion time as a FILETIME (UTC).
+    pub deleted: u64,
+    /// Where the item was deleted from, as a full path.
+    pub original: String,
+}
+
+/// Reads a bin record, in either format Windows writes (`crate::fastrecycle::info_bytes` makes version 2). `None` when the
+/// bytes are not a record of a version this knows, or say nothing about a path.
+pub fn parse_info_record(bytes: &[u8]) -> Option<InfoRecord> {
+    let word = |at: usize| -> Option<u64> { bytes.get(at..at + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap())) };
+    let version = word(0)?;
+    let size = word(8)?;
+    let deleted = word(16)?;
+    let units: Vec<u16> = match version {
+        // (the path's length in UTF-16 units comes first, the NUL at its end counted)
+        2 => {
+            let len = u32::from_le_bytes(bytes.get(24..28)?.try_into().ok()?) as usize;
+            bytes.get(28..28usize.checked_add(len.checked_mul(2)?)?)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
+        }
+        // (Windows Vista and 7: no length, the path always takes 260 characters)
+        1 => bytes.get(24..24 + 260 * 2)?.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect(),
+        _ => return None,
+    };
+    let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    let original = String::from_utf16_lossy(&units[..end]);
+    (!original.is_empty()).then_some(InfoRecord { size, deleted, original })
+}
+
+fn read_record(input: impl std::io::Read) -> std::io::Result<Option<InfoRecord>> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(544);
+    input.take(RECORD_MAX + 1).read_to_end(&mut bytes)?;
+    Ok(if bytes.len() as u64 > RECORD_MAX { None } else { parse_info_record(&bytes) })
+}
+
+/// One-shot reads include removable disks (issue 622). Network drives may be offline. The second
+/// result says whether all local folders could be checked, so a failed check cannot mean "empty".
+fn user_dirs() -> anyhow::Result<(Vec<PathBuf>, bool)> {
+    let sid = crate::dock::startuser::current_sid().ok_or_else(|| anyhow::anyhow!("missing user SID"))?;
+    let mask = unsafe { GetLogicalDrives() };
+    anyhow::ensure!(mask != 0, std::io::Error::last_os_error());
+    let letters: Vec<char> = (0..26u32)
+        .filter(|i| mask & (1 << i) != 0)
+        .map(|i| (b'A' + i as u8) as char)
+        .filter(|c| {
+            let root: Vec<u16> = format!("{c}:\\").encode_utf16().chain(std::iter::once(0)).collect();
+            let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+            matches!(kind, 2 | 3 | 6) // removable, fixed or RAM disk
+        })
+        .collect();
+    let mut complete = true;
+    let dirs = crate::desktop::binwatch::bin_dirs(&letters, &sid).into_iter().filter(|d| match d.try_exists() {
+        Ok(exists) => exists,
+        // Empty card readers can have a drive letter but no mounted medium.
+        Err(e) if e.raw_os_error() == Some(windows::Win32::Foundation::ERROR_NOT_READY.0 as i32) => false,
+        Err(e) => {
+            complete = false;
+            log::debug!("recycle bin {}: {e}", d.display());
+            false
+        }
+    }).collect();
+    Ok((dirs, complete))
+}
+
+fn directory_attribute(attributes: u32) -> bool {
+    attributes & windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY.0 != 0
+}
+
+/// The bin item the record `record` (an `$I...` file's name) in the bin folder `dir` stands for, as the shell's listing shows it.
+/// `None` when the item's own `$R...` file is not there any more (the bin no longer has it, and the shell does not show it).
+fn item_of_record(dir: &Path, record: &str, rec: &InfoRecord) -> std::io::Result<Option<RecycleItem>> {
+    use std::os::windows::fs::MetadataExt;
+    let Some(rest) = record.strip_prefix("$I") else { return Ok(None) };
+    let parsing = dir.join(format!("$R{rest}"));
+    let meta = match std::fs::symlink_metadata(&parsing) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    // The directory attribute distinguishes file and directory links without following either target.
+    let is_dir = directory_attribute(meta.file_attributes());
+    let (original_location, name) = match rec.original.rsplit_once('\\') {
+        // (the shell shows the root of a drive with its backslash: "D:\", not "D:")
+        Some((folder, name)) => (if folder.ends_with(':') { format!("{folder}\\") } else { folder.to_string() }, name.to_string()),
+        None => (String::new(), rec.original.clone()),
+    };
+    Ok(Some(RecycleItem {
+        name,
+        original_location,
+        deleted_ms: rf_core::format::filetime_to_unix_ms(rec.deleted),
+        size: rec.size,
+        parsing_path: parsing.to_string_lossy().into_owned(),
+        is_dir,
+    }))
+}
+
+/// A broken pair is not a row. Keep read errors separate so an unavailable drive never counts as empty.
+#[derive(Default)]
+pub struct Listing {
+    pub skipped: usize,
+    pub errors: usize,
+}
+
+fn visit_records(dirs: &[PathBuf], cancel: &dyn Fn() -> bool, mut visit: impl FnMut(RecycleItem) -> bool) -> Listing {
+    let mut result = Listing::default();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            result.errors += 1;
+            continue;
+        };
+        for entry in entries {
+            if cancel() {
+                return result;
+            }
+            let Ok(e) = entry else {
+                result.errors += 1;
+                continue;
+            };
+            let record = e.file_name();
+            let record = record.to_string_lossy();
+            if !record.starts_with("$I") {
+                continue;
+            }
+            match std::fs::File::open(e.path()).and_then(read_record).and_then(|rec| match rec {
+                Some(rec) => item_of_record(dir, &record, &rec),
+                None => Ok(None),
+            }) {
+                Ok(Some(item)) => if !visit(item) { return result; },
+                Ok(None) => result.skipped += 1,
+                Err(_) => result.errors += 1,
+            }
+        }
+    }
+    result
+}
+
+fn list_records(dirs: &[PathBuf], batch: usize, cancel: &dyn Fn() -> bool, on_batch: &mut dyn FnMut(Vec<RecycleItem>)) -> Listing {
+    let mut out = Vec::new();
+    let result = visit_records(dirs, cancel, |item| {
+        out.push(item);
+        if out.len() >= batch.max(1) {
+            on_batch(std::mem::take(&mut out));
+        }
+        true
+    });
+    if !out.is_empty() && !cancel() {
+        on_batch(out);
+    }
+    result
+}
+
+pub fn load_records(batch: usize, cancel: &dyn Fn() -> bool, on_batch: &mut dyn FnMut(Vec<RecycleItem>)) -> anyhow::Result<Listing> {
+    let (dirs, complete) = user_dirs()?;
+    if dirs.is_empty() && !complete {
+        // If storage is unavailable, try the shell on the caller's background thread (issue 2113).
+        let items = list()?;
+        for chunk in items.chunks(batch.max(1)) {
+            if cancel() { break; }
+            on_batch(chunk.to_vec());
+        }
+        return Ok(Listing::default());
+    }
+    let mut result = list_records(&dirs, batch, cancel, on_batch);
+    result.errors += usize::from(!complete);
+    Ok(result)
+}
+
+fn has_records(dirs: &[PathBuf]) -> Option<bool> {
+    let mut full = false;
+    let result = visit_records(dirs, &|| false, |_| {
+        full = true;
+        false
+    });
+    (full || result.errors == 0).then_some(full)
+}
+
+/// A short read can include USB disks even though a permanent watch would prevent ejecting them (issue 622).
+pub fn is_full() -> Option<bool> {
+    let (dirs, complete) = user_dirs().ok()?;
+    has_records(&dirs).filter(|full| *full || complete)
+}
+
+fn latest_in(dirs: &[PathBuf]) -> anyhow::Result<Option<RecycleItem>> {
+    use std::io::{ErrorKind, Read};
+    let folders = dirs.iter().map(std::fs::read_dir).collect::<std::io::Result<Vec<_>>>()?;
+    let entries = std::sync::Mutex::new(folders.into_iter().flatten().enumerate());
+
+    // Issue 2113: both record formats store the deletion FILETIME in bytes 16..24.
+    // Only a possible winner needs its path decoded and its $R entry checked.
+    let scan = || -> std::io::Result<Option<((u64, usize), RecycleItem)>> {
+        let mut best = None;
+        loop {
+            let Some((index, entry)) = entries.lock().unwrap().next() else { break };
+            let entry = entry?;
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.starts_with("$I") {
+                continue;
+            }
+            let path = entry.path();
+            let mut file = std::fs::File::open(&path)?;
+            let mut header = [0u8; 24];
+            if let Err(e) = file.read_exact(&mut header) {
+                if e.kind() == ErrorKind::UnexpectedEof {
+                    continue;
+                }
+                return Err(e);
+            }
+            // The last entry wins a tie, independent of which reader finished first.
+            let rank = (u64::from_le_bytes(header[16..24].try_into().unwrap()), index);
+            if best.as_ref().is_some_and(|(old, _)| *old >= rank) {
+                continue;
+            }
+            if let Some(record) = read_record(header.as_slice().chain(file))?
+                && let Some(item) = item_of_record(path.parent().unwrap(), &name, &record)?
+            {
+                best = Some((rank, item));
+            }
+        }
+        Ok(best)
+    };
+
+    // Reading headers with one helper took 10 s for 145k records, down from 26 s for full records (issue 2113).
+    std::thread::scope(|scope| {
+        let helper = std::thread::Builder::new().spawn_scoped(scope, &scan).ok();
+        let local = scan()?;
+        let other = match helper {
+            Some(handle) => handle.join().map_err(|_| anyhow::anyhow!("recycle bin reader failed"))??,
+            None => None,
+        };
+        Ok(local.into_iter().chain(other).max_by_key(|(rank, _)| *rank).map(|(_, item)| item))
+    })
+}
+
+/// Both "restore last" menus need just one item (issue 2113). Never restore an older item on an incomplete scan.
+pub fn latest_item() -> anyhow::Result<Option<RecycleItem>> {
+    let (dirs, complete) = user_dirs()?;
+    anyhow::ensure!(complete, "incomplete recycle bin listing");
+    latest_in(&dirs)
+}
+
+fn keys_of_dirs(dirs: &[PathBuf]) -> anyhow::Result<Vec<String>> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir)? {
+            let e = entry?;
+            if e.file_name().to_string_lossy().starts_with("$R") {
+                out.push(rf_core::recycle_bin::key_of(&e.path().to_string_lossy()));
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -553,7 +834,7 @@ mod tests {
         let keys: Vec<String> = all.iter().filter(|i| i.name.starts_with(&tag)).map(|i| rf_core::recycle_bin::key_of(&i.parsing_path)).collect();
         eprintln!("{} in the bin, {} of them ours; deleting", all.len(), keys.len());
         let t = std::time::Instant::now();
-        let r = rf_core::recycle_bin::BinBackend::delete_keys(&ShellBin, &keys);
+        let r = rf_core::recycle_bin::BinBackend::delete_keys(&ShellBin::new(&keys), &keys);
         eprintln!("delete_keys: {r:?} after {:?}", t.elapsed());
         let after = list().unwrap();
         eprintln!("{} in the bin after", after.len());
@@ -646,5 +927,288 @@ mod tests {
         let err = super::finish_delete_items(true, || aborted_notified = true).expect_err("aborted returns error");
         assert!(err.to_string().contains("cancelled"));
         assert!(aborted_notified);
+    }
+
+    #[test]
+    fn checked_delete_never_treats_an_unavailable_drive_as_success() {
+        use rf_core::recycle_bin::{BinBackend, delete_through};
+        struct LostDrive {
+            bin: ShellBin,
+            calls: std::cell::Cell<usize>,
+            missing: PathBuf,
+        }
+        impl BinBackend for LostDrive {
+            fn list_keys(&self) -> anyhow::Result<Vec<String>> {
+                if self.calls.get() == 0 {
+                    self.bin.list_keys()
+                } else {
+                    keys_of_dirs(&[self.bin.dirs[0].clone(), self.missing.clone()])
+                }
+            }
+            fn delete_keys(&self, _: &[String]) -> anyhow::Result<()> {
+                self.calls.set(self.calls.get() + 1);
+                Ok(())
+            }
+        }
+        let root = std::env::temp_dir().join(format!("rf-verify-{}", std::process::id()));
+        let a = root.join("a");
+        let b = root.join("b");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let paths = [a.join("$RABCDEF.İ"), b.join("$RAAAAAA.txt")].map(|p| {
+            std::fs::write(&p, b"data").unwrap();
+            p.to_string_lossy().into_owned()
+        });
+        let fake = LostDrive { bin: ShellBin::new(&paths), calls: 0.into(), missing: root.join("unavailable") };
+        assert_eq!(fake.bin.paths[&rf_core::recycle_bin::key_of(&paths[0])], paths[0]);
+        let report = delete_through(&fake, &paths);
+        assert!(report.unknown && report.error.is_some());
+        assert_eq!((report.deleted, report.collateral, fake.calls.get()), (0, 0, 1));
+        let unavailable = fake.missing.join("$RABCDEF.İ").to_string_lossy().into_owned();
+        let before = LostDrive { bin: ShellBin::new(&[paths[0].clone(), unavailable]), calls: 0.into(), missing: fake.missing };
+        let report = delete_through(&before, &paths);
+        assert!(report.error.is_some());
+        assert_eq!(before.calls.get(), 0);
+        for p in paths {
+            std::fs::remove_file(p).unwrap();
+        }
+        for d in [a, b, root] {
+            std::fs::remove_dir(d).unwrap();
+        }
+    }
+
+    #[test]
+    fn record_links_use_the_directory_bit_without_following_the_target() {
+        use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT};
+        assert!(!directory_attribute(FILE_ATTRIBUTE_REPARSE_POINT.0));
+        assert!(directory_attribute(FILE_ATTRIBUTE_REPARSE_POINT.0 | FILE_ATTRIBUTE_DIRECTORY.0));
+    }
+
+    #[test]
+    fn record_latest_uses_the_full_filetime_and_breaks_ties_in_listing_order() {
+        let root = std::env::temp_dir().join(format!("rf-latest-time-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dirs = [root.join("first"), root.join("last")];
+        for dir in &dirs {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("$Rtest"), b"data").unwrap();
+        }
+        let time = 133_000_000_000_000_000;
+        let write = |i: usize, deleted| {
+            let bytes = crate::fastrecycle::info_bytes(4, deleted, &format!(r"C:\item{i}"));
+            std::fs::write(dirs[i].join("$Itest"), bytes).unwrap();
+        };
+        // The older item was written last. Both times round to the same millisecond.
+        write(0, time + 1);
+        write(1, time);
+        assert_eq!(latest_in(&dirs).unwrap().unwrap().name, "item0");
+        write(1, time + 1);
+        assert_eq!(latest_in(&dirs).unwrap().unwrap().name, "item1");
+        // A newer header with a truncated path must not displace a valid pair.
+        let bytes = crate::fastrecycle::info_bytes(4, time + 2, r"C:\broken");
+        std::fs::write(dirs[1].join("$Itest"), &bytes[..24]).unwrap();
+        assert_eq!(latest_in(&dirs).unwrap().unwrap().name, "item0");
+        for dir in &dirs {
+            std::fs::remove_file(dir.join("$Itest")).unwrap();
+            std::fs::remove_file(dir.join("$Rtest")).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+        }
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn record_icons_and_restore_last_require_an_intact_pair() {
+        let root = std::env::temp_dir().join(format!("rf-latest-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let dirs = [root.join("a"), root.join("b")];
+        for d in &dirs {
+            std::fs::create_dir(d).unwrap();
+        }
+        let write = |drive: usize, suffix: &str, when: u64| {
+            let bytes = crate::fastrecycle::info_bytes(1, 133_000_000_000_000_000 + when * 10_000, &format!(r"C:\{suffix}"));
+            std::fs::write(dirs[drive].join(format!("$I{suffix}")), bytes).unwrap();
+        };
+        write(0, "orphan", 3);
+        std::fs::write(dirs[0].join("$Ibad"), b"invalid").unwrap();
+        std::fs::write(dirs[0].join("$Rbad"), b"data").unwrap();
+        assert_eq!(has_records(&dirs), Some(false));
+        assert_eq!(latest_in(&dirs).unwrap(), None);
+        write(1, "new", 2);
+        std::fs::write(dirs[1].join("$Rnew"), b"data").unwrap();
+        assert_eq!(has_records(&dirs), Some(true));
+        write(0, "old", 1);
+        std::fs::write(dirs[0].join("$Rold"), b"data").unwrap();
+        assert_eq!(latest_in(&dirs).unwrap().unwrap().name, "new");
+        assert!(latest_in(&[dirs[0].clone(), root.join("missing")]).is_err());
+        for file in ["$Iorphan", "$Ibad", "$Rbad", "$Iold", "$Rold"] {
+            std::fs::remove_file(dirs[0].join(file)).unwrap();
+        }
+        for file in ["$Inew", "$Rnew"] {
+            std::fs::remove_file(dirs[1].join(file)).unwrap();
+        }
+        for d in &dirs {
+            std::fs::remove_dir(d).unwrap();
+        }
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    /// A record reads back as what was written for it, in both formats Windows uses; anything else is not a record.
+    #[test]
+    fn a_record_reads_back_as_it_was_written_and_older_ones_too() {
+        let bytes = crate::fastrecycle::info_bytes(78_391, 133_000_000_000_000_000, r"D:\a\b\c.o");
+        assert_eq!(parse_info_record(&bytes), Some(InfoRecord { size: 78_391, deleted: 133_000_000_000_000_000, original: r"D:\a\b\c.o".into() }));
+
+        // version 1: no length, the path always takes 260 characters
+        let mut v1 = 1u64.to_le_bytes().to_vec();
+        v1.extend_from_slice(&7u64.to_le_bytes());
+        v1.extend_from_slice(&9u64.to_le_bytes());
+        let mut path: Vec<u16> = r"C:\eski.txt".encode_utf16().collect();
+        path.resize(260, 0);
+        for u in path {
+            v1.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(parse_info_record(&v1), Some(InfoRecord { size: 7, deleted: 9, original: r"C:\eski.txt".into() }));
+
+        // not records
+        assert_eq!(parse_info_record(&[]), None);
+        assert_eq!(parse_info_record(&bytes[..20]), None, "shorter than a header");
+        let mut other_version = bytes.clone();
+        other_version[0] = 3;
+        assert_eq!(parse_info_record(&other_version), None, "a version this does not know");
+        let mut lying_length = bytes.clone();
+        lying_length[24] = 200;
+        assert_eq!(parse_info_record(&lying_length), None, "says the path is longer than the file");
+        let mut no_path = 2u64.to_le_bytes().to_vec();
+        no_path.extend_from_slice(&0u64.to_le_bytes());
+        no_path.extend_from_slice(&0u64.to_le_bytes());
+        no_path.extend_from_slice(&1u32.to_le_bytes());
+        no_path.extend_from_slice(&0u16.to_le_bytes());
+        assert_eq!(parse_info_record(&no_path), None, "says nothing about where the item came from");
+    }
+
+    /// The items of a bin folder are listed from their records, a batch at a time, as the shell's listing would show them.
+    #[test]
+    fn the_items_of_a_bin_folder_are_listed_from_their_records() {
+        let root = std::env::temp_dir().join(format!("rf-binrecords-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let record = |rest: &str, size: u64, deleted: u64, original: &str| {
+            std::fs::write(bin.join(format!("$I{rest}")), crate::fastrecycle::info_bytes(size, deleted, original)).unwrap();
+        };
+        record("AAAAAA.txt", 1234, 133_000_000_000_000_000, r"D:\İş\rapor.txt");
+        std::fs::write(bin.join("$RAAAAAA.txt"), b"x").unwrap();
+        record("BBBBBB", 0, 133_000_000_001_000_000, r"C:\klasör");
+        std::fs::create_dir_all(bin.join("$RBBBBBB")).unwrap();
+        // a record whose item is gone is not listed (the shell does not show it either), and one that is no record at all
+        record("CCCCCC.txt", 5, 0, r"C:\gone.txt");
+        std::fs::write(bin.join("$IDDDDDD.txt"), b"not a record").unwrap();
+        std::fs::write(bin.join("$RDDDDDD.txt"), b"x").unwrap();
+
+        let mut batches: Vec<Vec<RecycleItem>> = Vec::new();
+        let unreadable = list_records(&[bin.clone()], 1, &|| false, &mut |b| batches.push(b));
+        assert_eq!(unreadable.skipped, 2, "the record without its item and the one that is no record");
+        assert_eq!(batches.len(), 2, "one item in a batch");
+        let items: Vec<&RecycleItem> = batches.iter().flatten().collect();
+        assert_eq!(items.len(), 2);
+
+        let file = items.iter().find(|i| i.name == "rapor.txt").expect("the file");
+        assert_eq!(file.original_location, r"D:\İş");
+        assert_eq!(file.size, 1234);
+        assert_eq!(file.deleted_ms, rf_core::format::filetime_to_unix_ms(133_000_000_000_000_000));
+        assert_eq!(file.parsing_path, bin.join("$RAAAAAA.txt").to_string_lossy());
+        assert!(!file.is_dir);
+
+        let folder = items.iter().find(|i| i.name == "klasör").expect("the folder");
+        assert_eq!(folder.original_location, r"C:\", "the root of a drive keeps its backslash");
+        assert!(folder.is_dir);
+        assert_eq!(folder.parsing_path, bin.join("$RBBBBBB").to_string_lossy());
+
+        // asked to stop before the first item: nothing is handed over
+        let calls = std::cell::Cell::new(0);
+        let mut none: Vec<Vec<RecycleItem>> = Vec::new();
+        let _ = list_records(&[bin.clone()], 10, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        }, &mut |b| none.push(b));
+        assert!(none.is_empty(), "cancelled before the first item was handed over");
+
+        // a folder that is not there holds nothing, and one without records is empty
+        assert_eq!(has_records(&[bin.clone()]), Some(true), "it has records");
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(has_records(&[empty.clone()]), Some(false), "a folder without records is an empty bin");
+        assert_eq!(has_records(&[empty.clone(), root.join("no-such-folder")]), None);
+        assert_eq!(has_records(&[empty, bin.clone()]), Some(true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The keys of a bin folder are its `$R` entries (the items, not their records), and a missing folder fails verification.
+    #[test]
+    fn the_keys_of_a_bin_folder_are_its_items() {
+        let root = std::env::temp_dir().join(format!("rf-binkeys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("$RAAAAAA.txt"), b"x").unwrap();
+        std::fs::write(bin.join("$IAAAAAA.txt"), b"info").unwrap();
+        std::fs::create_dir_all(bin.join("$RBBBBBB")).unwrap();
+
+        let mut keys = keys_of_dirs(&[bin.clone()]).unwrap();
+        keys.sort();
+        let mut wanted = vec![
+            rf_core::recycle_bin::key_of(&bin.join("$RAAAAAA.txt").to_string_lossy()),
+            rf_core::recycle_bin::key_of(&bin.join("$RBBBBBB").to_string_lossy()),
+        ];
+        wanted.sort();
+        assert_eq!(keys, wanted);
+        assert!(keys_of_dirs(&[root.join("no-such-folder")]).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An item of the bin is found from its key alone, with nothing listed (issue 2113): the key the page holds is enough to read
+    /// the item and to delete it for good, and a key the bin does not have is not found. Changes the user's bin (one file of this
+    /// test goes in and is deleted), so it runs only when asked:
+    /// `cargo test -p rf-win --lib found_by_its_key -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn an_item_is_found_by_its_key_without_listing_the_bin() {
+        let dir = std::env::temp_dir().join(format!("rf-binkey-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("rf-binkey-{}.txt", std::process::id());
+        std::fs::write(dir.join(&name), b"find me").unwrap();
+
+        // (what is in the bin's folders that was not there before is the item; its key is what the page holds)
+        let dirs = user_dirs().unwrap().0;
+        let before: HashSet<String> = keys_of_dirs(&dirs).unwrap().into_iter().collect();
+        crate::fileops::delete(&[dir.join(&name)], false).unwrap();
+        let key = keys_of_dirs(&dirs).unwrap().into_iter().find(|k| !before.contains(k)).expect("the file is in the bin");
+        let not_there = "c:\\$recycle.bin\\no-such-user\\$rnosuchitem.txt".to_string();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (k, g, n) = (key.clone(), not_there.clone(), name.clone());
+        crate::sta::run(move |_| {
+            let out = (|| -> anyhow::Result<std::time::Duration> {
+                let folder = bin_folder()?;
+                let t = std::time::Instant::now();
+                let found = find_by_keys(&folder, &[k.clone(), g.clone()])?;
+                let took = t.elapsed();
+                let names: Vec<String> = found.iter().map(|p| rf_core::recycle_bin::key_of(&display_name(&folder, p.0, SHGDN_FORPARSING))).collect();
+                anyhow::ensure!(names.contains(&k), "the item asked for was not found");
+                anyhow::ensure!(!names.contains(&g), "an item that is not in the bin was found");
+                let items = items_by_keys(&[k.clone()])?;
+                anyhow::ensure!(items.len() == 1 && items[0].name == n && rf_core::recycle_bin::key_of(&items[0].parsing_path) == k, "read back as the one item: {items:?}");
+                delete_by_keys(&[k])?;
+                Ok(took)
+            })();
+            let _ = tx.send(out.map_err(|e| format!("{e:#}")));
+        });
+        let r = rx.recv_timeout(std::time::Duration::from_secs(180)).unwrap();
+        eprintln!("found by its key, read back and deleted: {r:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+        r.unwrap();
+        assert!(!keys_of_dirs(&user_dirs().unwrap().0).unwrap().contains(&key), "it left the bin");
     }
 }

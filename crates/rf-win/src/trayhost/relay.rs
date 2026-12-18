@@ -7,10 +7,38 @@
 //! seconds, and while this thread waits, Windows delivers other programs' messages to it (they arrive in the same window procedure).
 //! A lock held across the send would make that second entry wait for itself.
 
+use std::cell::Cell;
+
 use parking_lot::Mutex;
 
 use super::traits::{Raw, Relay, Relayed};
 use crate::tray_wire::forward::{Method, Outcome, PickPolicy, SelfIdentity, WindowInfo, pick_real_tray, should_retry};
+
+thread_local! {
+    /// Whether this thread is inside a send to Explorer. Windows delivers a sent message to a waiting thread, so the
+    /// window procedure can be entered again from inside one: that entry must not wait on Explorer too. Waits stack
+    /// (last in, first out), and the thread the outer send waits for can be the sender of the inner message (issue 2195).
+    static WAITING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Keeps [`WAITING`] true while the outermost send of this thread runs; a nested one leaves the flag to it.
+struct WaitScope {
+    nested: bool,
+}
+
+impl WaitScope {
+    fn enter() -> WaitScope {
+        WaitScope { nested: WAITING.with(|w| w.replace(true)) }
+    }
+}
+
+impl Drop for WaitScope {
+    fn drop(&mut self) {
+        if !self.nested {
+            WAITING.with(|w| w.set(false));
+        }
+    }
+}
 
 /// Looking up windows.
 pub trait TrayFinder: Send + Sync {
@@ -25,6 +53,10 @@ pub trait TrayFinder: Send + Sync {
 pub trait MsgSender: Send + Sync {
     /// Sends and waits (a time limit, and an early return when the target is hung). `Delivered` carries the target's answer.
     fn send(&self, target: isize, raw: Raw) -> Outcome;
+    /// Sends without waiting: the system queues the message (and copies its data) and [`Outcome::Posted`] comes back, or
+    /// [`Outcome::TargetGone`]. For a message that arrives while this thread already waits for Explorer: a second wait would
+    /// stack, and the thread the first one waits for can be the sender of this one (issue 2195).
+    fn send_without_waiting(&self, target: isize, raw: Raw) -> Outcome;
     /// Posts. False when the window is gone.
     fn post(&self, target: isize, raw: Raw) -> bool;
 }
@@ -62,6 +94,12 @@ impl<F: TrayFinder, S: MsgSender> Relay for RelayCore<F, S> {
             Method::Post => Relayed::Done(if self.sender.post(target, raw) { Outcome::Posted } else { Outcome::TargetGone }),
             // (`Local` never reaches a relay: the window procedure keeps those)
             Method::Send | Method::Local => {
+                let wait = WaitScope::enter();
+                if wait.nested {
+                    // A message that arrived while this thread waits for Explorer (see WAITING): pass it on, but do
+                    // not wait again. Explorer still gets it in order, after the message it holds now.
+                    return Relayed::Done(self.sender.send_without_waiting(target, raw));
+                }
                 let outcome = self.sender.send(target, raw);
                 if should_retry(outcome) {
                     // Explorer's window vanished while we held its handle: look once more, send once more. The first send was
@@ -126,25 +164,45 @@ mod tests {
     #[derive(Clone)]
     struct FakeSender {
         sent: Arc<PMutex<Vec<(isize, Raw)>>>,
+        /// Messages passed on without waiting (a message that arrived inside a send).
+        nowaited: Arc<PMutex<Vec<(isize, Raw)>>>,
         posted: Arc<PMutex<Vec<(isize, Raw)>>>,
         /// Targets that are gone: sending to them fails with `TargetGone`.
         gone: Arc<PMutex<Vec<isize>>>,
         answer: Arc<PMutex<Outcome>>,
+        /// Runs inside `send`, with no lock held: how a test makes another message arrive while this one waits.
+        hook: Arc<PMutex<Option<Arc<dyn Fn() + Send + Sync>>>>,
     }
 
     impl FakeSender {
         fn new() -> FakeSender {
-            FakeSender { sent: Default::default(), posted: Default::default(), gone: Default::default(), answer: Arc::new(PMutex::new(Outcome::Delivered(1))) }
+            FakeSender { sent: Default::default(), nowaited: Default::default(), posted: Default::default(), gone: Default::default(), answer: Arc::new(PMutex::new(Outcome::Delivered(1))), hook: Default::default() }
+        }
+
+        fn set_hook(&self, f: Arc<dyn Fn() + Send + Sync>) {
+            *self.hook.lock() = Some(f);
         }
     }
 
     impl MsgSender for FakeSender {
         fn send(&self, target: isize, raw: Raw) -> Outcome {
             self.sent.lock().push((target, raw));
+            let hook = self.hook.lock().clone();
+            if let Some(h) = hook {
+                h();
+            }
             if self.gone.lock().contains(&target) {
                 Outcome::TargetGone
             } else {
                 *self.answer.lock()
+            }
+        }
+        fn send_without_waiting(&self, target: isize, raw: Raw) -> Outcome {
+            self.nowaited.lock().push((target, raw));
+            if self.gone.lock().contains(&target) {
+                Outcome::TargetGone
+            } else {
+                Outcome::Posted
             }
         }
         fn post(&self, target: isize, raw: Raw) -> bool {
@@ -159,6 +217,10 @@ mod tests {
 
     fn raw() -> Raw {
         Raw { msg: 0x4A, wparam: 7, lparam: 0x1234 }
+    }
+
+    fn raw2() -> Raw {
+        Raw { msg: 0x4B, wparam: 9, lparam: 0x5678 }
     }
 
     fn setup(windows: Vec<WindowInfo>) -> (RelayCore<FakeFinder, FakeSender>, FakeFinder, FakeSender) {
@@ -235,6 +297,29 @@ mod tests {
         *s.answer.lock() = Outcome::TimedOut;
         assert_eq!(r.relay(raw(), Method::Send), Relayed::Done(Outcome::TimedOut));
         assert_eq!(s.sent.lock().len(), 1, "a hung target is not asked twice: the sender is waiting");
+    }
+
+    #[test]
+    fn a_message_that_arrives_while_a_send_waits_is_passed_on_without_waiting_again() {
+        // Windows delivers a second sender's message to this thread while it is inside SendMessageTimeout (see the Core test
+        // with the same name). That second relay must not wait too: waits stack, and the thread the first one waits for can be
+        // the sender of the second, so both would sit until the timeout (issue 2195).
+        let (r, _f, s) = setup(vec![win(200, 1234, Some("explorer.exe"))]);
+        let r = Arc::new(r);
+        let nested: Arc<PMutex<Option<Relayed>>> = Arc::new(PMutex::new(None));
+        let n2 = nested.clone();
+        let r2 = r.clone();
+        s.set_hook(Arc::new(move || {
+            if n2.lock().is_none() {
+                *n2.lock() = Some(Relayed::NoTarget); // (a placeholder: the hook runs again inside a waiting nested send)
+                let v = r2.relay(raw2(), Method::Send);
+                *n2.lock() = Some(v);
+            }
+        }));
+        assert_eq!(r.relay(raw(), Method::Send), Relayed::Done(Outcome::Delivered(1)));
+        assert_eq!(s.sent.lock().len(), 1, "one wait only, the outer one");
+        assert_eq!(s.nowaited.lock().as_slice(), &[(200, raw2())], "the second message was passed on without waiting");
+        assert_eq!(*nested.lock(), Some(Relayed::Done(Outcome::Posted)));
     }
 
     #[test]

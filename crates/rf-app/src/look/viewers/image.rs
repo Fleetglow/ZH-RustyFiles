@@ -637,6 +637,7 @@ impl Render for ImageView {
                 let dy = match ev.delta {
                     ScrollDelta::Pixels(p) => f32::from(p.y) / 100.0,
                     ScrollDelta::Lines(l) => l.y / 3.0,
+                    // (a wheel set to one screen at a time: a page is one notch of zoom)
                 };
                 if dy == 0.0 {
                     return;

@@ -1,0 +1,5 @@
+Repository: https://github.com/claylo/dusty-zed
+File: themes/dusty.json
+Commit: 30904766923b1f2c30a8e019dfba0e7ebd7d60b6
+Zed extension: dusty-theme
+Licence: MIT (Copyright (c) 2026 Clay Loveless)

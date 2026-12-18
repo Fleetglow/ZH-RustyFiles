@@ -1,0 +1,5 @@
+Repository: https://github.com/makindajack/makinda-zed
+File: themes/makinda.json
+Commit: 1f3023b9877c36a69e0510edd4f849e544f1dd26
+Zed extension: makinda-themes
+Licence: MIT (Copyright (c) 2026 Jackson Makinda)

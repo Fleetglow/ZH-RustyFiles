@@ -1,0 +1,5 @@
+Repository: https://github.com/jayvicsanantonio/barbenheimer-zed-theme
+File: themes/barbenheimer.json
+Commit: f362d332f66ef623814600e13fc525a514b8f1d5
+Zed extension: barbenheimer
+Licence: MIT (Copyright (c) 2024 Jayvic San Antonio)

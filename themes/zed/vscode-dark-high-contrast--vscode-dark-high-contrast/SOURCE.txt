@@ -1,0 +1,5 @@
+Repository: https://github.com/nick-myrick/vscode-dark-high-contrast
+File: themes/vscodehighcontrast.json
+Commit: 269d75c2bceeb279583d4ca310b13ad0a5c218ba
+Zed extension: vscode-dark-high-contrast
+Licence: MIT (Copyright (c) 2024 Evan Simpson)

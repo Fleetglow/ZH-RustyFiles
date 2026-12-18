@@ -1,0 +1,5 @@
+Repository: https://github.com/sonodima/zed-mellow
+File: themes/mellow.json
+Commit: 3726c0017e93cd5dac23ceea62dd3ea30353375e
+Zed extension: mellow
+Licence: MIT (Copyright (c) 2023 Rohit K Viswanath)

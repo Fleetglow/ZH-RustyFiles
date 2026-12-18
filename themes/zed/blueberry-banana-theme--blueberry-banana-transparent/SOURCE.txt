@@ -1,0 +1,5 @@
+Repository: https://github.com/srijonp4/blueberry-banana-zed
+File: themes/blueberry-banana.json
+Commit: f99cec674a0edfb4c68a5976b1c0be7970af2d22
+Zed extension: blueberry-banana-theme
+Licence: MIT (Copyright (c) 2026 srijonp4)

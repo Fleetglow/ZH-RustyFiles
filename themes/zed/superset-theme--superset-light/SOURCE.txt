@@ -1,0 +1,5 @@
+Repository: https://github.com/juwain/superset-zed-theme
+File: themes/superset-light.json
+Commit: aa134f47c9be70b3ebe98f9e6b145fd62f7a84d9
+Zed extension: superset-theme
+Licence: MIT (Copyright (c) 2026 juwain)

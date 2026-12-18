@@ -1,0 +1,5 @@
+Repository: https://github.com/Zev18/severance-zed
+File: themes/severance.json
+Commit: 60eaeb05fb21ff7a9c6b22c6dd2640ef10b00878
+Zed extension: severance-theme
+Licence: MIT (Copyright (c) 2025 Zev Ross)

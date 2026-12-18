@@ -1,0 +1,5 @@
+Repository: https://github.com/bhavya-dang/Solace
+File: themes/solace.json
+Commit: b081bab974de9d24516d63f3fdf5b2db6d6c9ca4
+Zed extension: solace-theme
+Licence: MIT (Copyright (c) 2026 Bhavya Dang)

@@ -1,0 +1,5 @@
+Repository: https://github.com/devinaxo/zed-firefox-quantum-themes
+File: themes/firefox-quantum.json
+Commit: 26cd175ebd10e36634f42616e81db11db200017c
+Zed extension: firefox-quantum-theme
+Licence: MIT (Copyright (c) 2026 devinaxo)

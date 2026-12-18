@@ -9,10 +9,12 @@
 
 use std::path::{Path, PathBuf};
 
+use windows::Win32::Foundation::ERROR_CANCELLED;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOFX_ADDUNDORECORD,
-    FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+    COPYENGINE_E_USER_CANCELLED, FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR, FOF_NOERRORUI,
+    FOF_RENAMEONCOLLISION, FOFX_ADDUNDORECORD, FOFX_RECYCLEONDELETE, FOFX_SHOWELEVATIONPROMPT, FileOperation, IFileOperation,
+    IShellItem, SHCreateItemFromParsingName,
 };
 use windows::core::PCWSTR;
 
@@ -145,6 +147,13 @@ fn transfer_through_engine(kind: Transfer, sources: &[PathBuf], dest_dir: &Path,
     }
 }
 
+/// The user said "No" (or closed the window, or pressed Esc) to a question of the engine's own (issue 2832: a file too large for
+/// the Recycle Bin gets "permanently delete?"): `ERROR_CANCELLED` comes from the cancelled call, `COPYENGINE_E_USER_CANCELLED`
+/// from the item's own result.
+fn declined(hr: HRESULT) -> bool {
+    hr == ERROR_CANCELLED.to_hresult() || hr == COPYENGINE_E_USER_CANCELLED
+}
+
 /// A delete or a move with the shell's error windows off (`FOF_NOERRORUI`). When items another program holds were left, the app is
 /// asked (`Tracker::in_use`, its own "in use" window, which may close those programs) and the items still there are tried again;
 /// when other items failed (one that needs administrator rights), the ones still there go once more through the engine with its own
@@ -162,6 +171,12 @@ fn quietly(
         let r = run(&items, FOF_NOERRORUI.0 as u32, tracker.clone());
         let failures = std::mem::take(&mut *tracker.failures.lock().unwrap());
         if failures.is_empty() || tracker.cancel.load(Ordering::Relaxed) {
+            return r;
+        }
+        // The user said "No" to the engine's own question (issue 2832: a file too large for the Recycle Bin is asked "permanently
+        // delete?", and "No" or a closed window came back here to be retried with "yes to all" below: the file was deleted for
+        // good). A decline is final: what is left stays where it is. (`Ok(false)` is the engine's "operations were aborted".)
+        if matches!(&r, Ok(false)) || failures.iter().any(|(h, _)| declined(*h)) {
             return r;
         }
         let left: Vec<PathBuf> = items.iter().filter(|p| std::fs::symlink_metadata(p).is_ok()).cloned().collect();
@@ -188,15 +203,39 @@ fn quietly(
     }
 }
 
+/// The flags of a delete to the Recycle Bin. The confirmation is answered here: whether the app asks before a delete is
+/// its own setting, so the question Explorer asks when its recycle confirmation is on must not appear as well (issue 2875).
+fn recycle_flags() -> u32 {
+    FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 | FOF_NOCONFIRMATION.0 as u32
+}
+
 /// Delete to the recycle bin (`permanent = false`) or permanently (Windows asks for confirmation).
 pub fn delete(paths: &[PathBuf], permanent: bool) -> anyhow::Result<bool> {
-    let flags = if permanent { 0 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
+    let flags = if permanent { 0 } else { recycle_flags() };
     delete_through_engine(paths, permanent, flags, quiet_tracker())
 }
 
 /// The engine part of every delete. With no shell: a permanent delete is our own parallel delete alone (what it cannot remove is an
 /// error that says so), the Recycle Bin is refused.
 fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    // An item named like a device (`nul`) is removed here by its `\\?\` name: neither the engine nor a plain file call reaches it
+    // ([`device_named`]). Only for a permanent delete: the Recycle Bin cannot take such an item.
+    let rest: Vec<PathBuf>;
+    let paths = if permanent && paths.iter().any(|p| device_named(p)) {
+        for p in paths.iter().filter(|p| device_named(p)) {
+            remove_device_named(p)?;
+            if let Some(dir) = p.parent() {
+                crate::shell::notify_updated(dir);
+            }
+        }
+        rest = paths.iter().filter(|p| !device_named(p)).cloned().collect();
+        if rest.is_empty() {
+            return Ok(true);
+        }
+        &rest[..]
+    } else {
+        paths
+    };
     let op_kind = if permanent { Op::PermanentDelete } else { Op::RecycleDelete };
     if guard::plan(op_kind, guard::shell_present()) == Plan::Own {
         let threads = crate::fastdelete::threads_for(paths);
@@ -221,9 +260,40 @@ fn delete_through_engine(paths: &[PathBuf], permanent: bool, flags: u32, tracker
     };
     // The pass with the engine's own windows, for what needs administrator rights, asks no second "Are you sure?": the first pass
     // asked it already (issue 1498: a permanent delete in C:\ asked it twice before Windows' admin window and UAC). The elevation
-    // prompt stays (FOFX_SHOWELEVATIONPROMPT), only the confirmation is answered.
-    let retry = FOF_NOCONFIRMATION.0 as u32 | FOFX_SHOWELEVATIONPROMPT.0;
+    // prompt stays (FOFX_SHOWELEVATIONPROMPT), only the confirmation is answered. That "no second question" is for a permanent
+    // delete only (issue 2832): a delete to the Recycle Bin that failed — the bin will not take an item, and Windows asks
+    // "permanently delete?" — must keep the question, because "yes to all" here was deleting for good what the user only wanted
+    // recycled, also after they had answered "No" (or closed the window) once already.
+    let confirm = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { 0 };
+    let retry = confirm | FOFX_SHOWELEVATIONPROMPT.0;
     if tracker.in_use.is_some() { quietly(paths.to_vec(), Held::Delete, retry, tracker, run) } else { run(paths, 0, tracker) }
+}
+
+/// Whether Windows reads the full path `p` as a device instead of the file of that name: `C:\x\nul` means `\\.\nul` (on Windows 10
+/// also `con`, `aux`, `com1`…, with or without an extension). Such a file can exist all the same (made by its `\\?\` name: a
+/// script's `> nul` run in Git Bash leaves one), and then no plain file call and no shell item reaches it: it was listed and could
+/// not be deleted. Asked of Windows itself, as the names differ between its versions. Reads no disk.
+pub fn device_named(p: &Path) -> bool {
+    use windows::Win32::Storage::FileSystem::GetFullPathNameW;
+    let w = wide(p);
+    let (dev, verbatim): (Vec<u16>, Vec<u16>) = (r"\\.\".encode_utf16().collect(), r"\\?\".encode_utf16().collect());
+    // (a path that is a device's or a `\\?\` one already says what it means; a shell name or an FTP address is no path)
+    if !p.is_absolute() || w.starts_with(&dev) || w.starts_with(&verbatim) {
+        return false;
+    }
+    // a device's name is short (`\\.\CONIN$`): a longer answer does not fit and is not one
+    let mut full = [0u16; 16];
+    let n = unsafe { GetFullPathNameW(PCWSTR(w.as_ptr()), Some(&mut full), None) } as usize;
+    n > 0 && n < full.len() && full.starts_with(&dev)
+}
+
+/// Removes an item [`device_named`] for good, by its `\\?\` name, which Windows takes as written.
+fn remove_device_named(p: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStringExt;
+    let mut w = crate::wide::long_path(p);
+    w.pop(); // NUL
+    let p = PathBuf::from(std::ffi::OsString::from_wide(&w));
+    if std::fs::symlink_metadata(&p)?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
 }
 
 pub fn rename(path: &Path, new_name: &str) -> anyhow::Result<bool> {
@@ -440,6 +510,9 @@ pub struct Tracker {
     /// shows its own "in use" window (it may close the programs) and answers whether to try them again. Without it, the shell's own
     /// "File In Use" window comes up as before.
     pub in_use: Option<Box<dyn Fn(&[PathBuf], Held) -> bool + Send + Sync>>,
+    /// Asked (on the worker thread, blocking) before a copy that does not fit: the destination, the bytes needed and the bytes free.
+    /// Without it the copy starts anyway.
+    pub no_room: Option<Box<dyn Fn(&Path, u64, u64) -> NoRoom + Send + Sync>>,
     /// Gives the operation's card a new title (from any thread), when the work turns out to be other than it said: a recycle
     /// that Windows does as a permanent delete (issue 1442).
     pub retitle: Option<Box<dyn Fn(String) + Send + Sync>>,
@@ -469,6 +542,15 @@ pub enum Held {
     Move,
 }
 
+/// The answer to [`Tracker::no_room`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRoom {
+    /// Look at the free space again.
+    Retry,
+    Anyway,
+    Cancel,
+}
+
 impl Tracker {
     pub fn set_verify(&self, v: crate::fastcopy::Verify) {
         self.verify.store(v as u8, Ordering::Relaxed);
@@ -494,6 +576,7 @@ impl Tracker {
             ask: None,
             failures: Default::default(),
             in_use: None,
+            no_room: None,
             retitle: None,
         }
     }
@@ -600,8 +683,83 @@ fn perform_tracked(op: &IFileOperation, tracker: Arc<Tracker>, life: Arc<Life>) 
     r
 }
 
+/// A folder was asked to go into itself or into one of its own subfolders. Refused before anything is touched (issue 3283: an endless
+/// copy loop): the walk of such a copy meets what it has just written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntoOwnFolder {
+    pub folder: PathBuf,
+}
+
+impl std::fmt::Display for IntoOwnFolder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The destination folder is a subfolder of the source folder ({}). Nothing was changed.", self.folder.display())
+    }
+}
+
+impl std::error::Error for IntoOwnFolder {}
+
+/// `p` as Windows reads it, for comparing: no `\\?\` or `\\?\UNC\` prefix, one kind of separator, no trailing separator, lower case.
+fn plain_key(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('/', "\\");
+    let s = if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
+    };
+    s.trim_end_matches('\\').to_lowercase()
+}
+
+/// `inner` is `outer` or lies inside it, by name alone (no disk): the prefix has to end at a separator, so `C:\ab` is not in `C:\a`.
+pub fn name_inside(inner: &Path, outer: &Path) -> bool {
+    let (i, o) = (plain_key(inner), plain_key(outer));
+    i == o || i.strip_prefix(&o).is_some_and(|rest| rest.starts_with('\\'))
+}
+
+/// `p` with every link, junction, `subst` drive, 8.3 name, `..` and case settled by the disk: the real path of the longest part that
+/// exists, with the rest (a folder not made yet) put behind it.
+fn resolved(p: &Path) -> PathBuf {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = p.to_path_buf();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(&cur) {
+            return tail.iter().rev().fold(real, |acc, n| acc.join(n));
+        }
+        match (cur.file_name().map(|n| n.to_os_string()), cur.parent().map(|d| d.to_path_buf())) {
+            (Some(n), Some(d)) if !d.as_os_str().is_empty() => {
+                tail.push(n);
+                cur = d;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
+}
+
+/// Whether `dest_dir` is `src` or inside it, by its name as given and by the real folders both name.
+pub fn lands_inside(dest_dir: &Path, src: &Path) -> bool {
+    if name_inside(dest_dir, src) {
+        return true;
+    }
+    // a link or junction at the destination (or `subst`, a mapped drive against its share, an 8.3 name) leading back into the source
+    match std::fs::symlink_metadata(src) {
+        Ok(m) if m.is_dir() && !crate::fastcopy::is_reparse(&m) => name_inside(&resolved(dest_dir), &resolved(src)),
+        _ => false,
+    }
+}
+
+/// The refusal for a copy or move of folders into themselves, before the first byte of either engine.
+pub fn refuse_into_own_folder(sources: &[PathBuf], dest_dir: &Path) -> anyhow::Result<()> {
+    for s in sources {
+        let is_dir = std::fs::symlink_metadata(s).map(|m| m.is_dir()).unwrap_or(false);
+        if is_dir && lands_inside(dest_dir, s) {
+            return Err(IntoOwnFolder { folder: s.clone() }.into());
+        }
+    }
+    Ok(())
+}
+
 /// `transfer` with in-app progress (no shell progress window).
 pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
+    refuse_into_own_folder(sources, dest_dir)?;
     let same_dir = sources.iter().all(|s| s.parent() == Some(dest_dir));
     if kind == Transfer::Move && same_dir {
         return Ok(true);
@@ -617,7 +775,7 @@ pub fn transfer_tracked(kind: Transfer, sources: &[PathBuf], dest_dir: &Path, tr
 /// so Windows' "Are you sure?" is answered here: the user saw both, ours and then Windows' (issue 1498, after 1.1.6 had answered it
 /// only in the pass for items that need administrator rights).
 pub fn delete_tracked(paths: &[PathBuf], permanent: bool, tracker: Arc<Tracker>) -> anyhow::Result<bool> {
-    let mut flags = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { FOF_ALLOWUNDO.0 as u32 | FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 };
+    let mut flags = if permanent { FOF_NOCONFIRMATION.0 as u32 } else { recycle_flags() };
     flags |= FOF_SILENT.0 as u32;
     delete_through_engine(paths, permanent, flags, tracker)
 }
@@ -688,6 +846,82 @@ pub(crate) mod probe {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_core::HRESULT;
+
+    /// Issue 3283: a folder into itself or below itself is told by its name in every spelling Windows reads the same.
+    #[test]
+    fn a_folder_inside_itself_is_known_by_name() {
+        let p = Path::new;
+        assert!(name_inside(p(r"C:\a"), p(r"C:\a")), "the same folder");
+        assert!(name_inside(p(r"C:\a\b\c"), p(r"C:\a")), "a child");
+        assert!(!name_inside(p(r"C:\ab"), p(r"C:\a")), "a sibling whose name starts the same");
+        assert!(!name_inside(p(r"C:\a"), p(r"C:\a\b")), "the parent is not inside");
+        assert!(name_inside(p(r"c:\A\b"), p(r"C:\a")), "another case");
+        assert!(name_inside(p(r"C:\a\b"), p(r"C:\a\")), "a trailing separator on the source");
+        assert!(name_inside(p(r"C:\a\b\"), p(r"C:\a")), "a trailing separator on the destination");
+        assert!(name_inside(p("C:/a/b"), p(r"C:\a")), "forward slashes");
+        assert!(name_inside(p(r"\\?\C:\a\b"), p(r"C:\a")), "a long-path prefix on the destination");
+        assert!(name_inside(p(r"C:\a\b"), p(r"\\?\C:\a")), "a long-path prefix on the source");
+        assert!(name_inside(p(r"\\?\UNC\nas\share\a\b"), p(r"\\NAS\share\a")), "a share in its long-path spelling");
+        assert!(!name_inside(p(r"D:\a\b"), p(r"C:\a")), "another drive");
+    }
+
+    /// Issue 3283: what names alone cannot see (`..`, a junction back into the source, a destination not made yet) is settled by the
+    /// disk, and both engines refuse before they touch anything.
+    #[test]
+    fn a_folder_into_itself_is_refused_before_anything_is_made() {
+        let base = std::env::temp_dir().join(format!("rf-intoself-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("a").join("sub")).unwrap();
+        std::fs::create_dir_all(base.join("other")).unwrap();
+        std::fs::write(base.join("a").join("f.txt"), "x").unwrap();
+        let a = base.join("a");
+        // `..` in the destination, and a destination that does not exist yet
+        assert!(lands_inside(&a.join("sub").join("..").join("sub"), &a));
+        assert!(lands_inside(&a.join("sub").join("new").join("deeper"), &a));
+        assert!(!lands_inside(&base.join("other"), &a));
+        assert!(!lands_inside(&base, &a), "the parent folder is where a copy of it is made beside it");
+        // a junction in another folder that leads into the source
+        let link = base.join("other").join("jump");
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(a.join("sub")).output().map(|o| o.status.success()).unwrap_or(false);
+        if made {
+            assert!(lands_inside(&link, &a), "through a junction");
+            assert!(lands_inside(&link.join("x"), &a), "below a junction");
+        }
+        let err = refuse_into_own_folder(&[a.clone()], &a.join("sub")).unwrap_err();
+        assert!(err.downcast_ref::<IntoOwnFolder>().is_some());
+        // a file is not a folder: it can be copied to any folder, its own included
+        assert!(refuse_into_own_folder(&[a.join("f.txt")], &a).is_ok());
+        assert!(refuse_into_own_folder(&[a.clone()], &base.join("other")).is_ok());
+        // the engines say no with nothing written
+        let t = Arc::new(Tracker::new(Box::new(|_, _, _| {}), Arc::new(std::sync::atomic::AtomicBool::new(false))));
+        let r = transfer_tracked(Transfer::Copy, &[a.clone()], &a.join("sub"), t.clone());
+        assert!(r.unwrap_err().downcast_ref::<IntoOwnFolder>().is_some());
+        let r = crate::fastcopy::transfer(Transfer::Copy, &[a.clone()], &a.join("sub").join("new"), t);
+        assert!(r.unwrap_err().downcast_ref::<IntoOwnFolder>().is_some());
+        assert!(!a.join("sub").join("new").exists() && !a.join("sub").join("a").exists());
+        if made {
+            let _ = std::process::Command::new("cmd").args(["/C", "rmdir"]).arg(&link).output();
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Issue 2832: the engine's "permanently delete?" answered "No" must be known from a failure worth retrying (an item another
+    /// program holds, one that needs administrator rights), or the retry deleted the file for good.
+    #[test]
+    fn a_decline_is_known_from_other_failures() {
+        assert!(declined(ERROR_CANCELLED.to_hresult()));
+        assert!(declined(COPYENGINE_E_USER_CANCELLED));
+        assert!(!declined(HRESULT(0x80070020_u32 as i32))); // a sharing violation: another program has the item
+        assert!(!declined(HRESULT(0x80070005_u32 as i32))); // access denied: the elevation prompt is for it
+    }
+
+    #[test]
+    fn a_recycle_delete_asks_no_second_question() {
+        // issue 2875: the confirmation Explorer asks for must stay answered here
+        assert_ne!(recycle_flags() & FOF_NOCONFIRMATION.0 as u32, 0);
+        assert_ne!(recycle_flags() & FOF_ALLOWUNDO.0 as u32, 0);
+    }
 
     #[test]
     fn unique() {
@@ -731,6 +965,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    /// A file called `nul` (made by its `\\?\` name) was listed and could not be deleted: its plain path means the NUL device.
+    #[test]
+    fn a_file_named_like_a_device_is_deleted_for_good() {
+        let d = scratch("device-name");
+        let nul = d.join("nul");
+        let verbatim = PathBuf::from(format!(r"\\?\{}", nul.display()));
+        std::fs::write(&verbatim, b"x").unwrap();
+        std::fs::write(d.join("nulx.txt"), b"x").unwrap();
+        assert!(device_named(&nul));
+        assert!(!device_named(&d.join("nulx.txt")) && !device_named(&d) && !device_named(&verbatim));
+        assert!(!device_named(Path::new(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\nul")));
+        assert!(std::fs::remove_file(&nul).is_err() && verbatim.exists(), "a plain delete does not reach it");
+        assert!(delete_tracked(std::slice::from_ref(&nul), true, quiet_tracker()).unwrap());
+        assert!(!verbatim.exists());
+        assert!(d.join("nulx.txt").exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Repository: https://github.com/WeiTing1991/suannhai-theme
+File: suannhai-zed/themes/suannhai-lam-ni.json
+Commit: eb47dbb8ec76241fdb05c4d09f93b2bb7e9bd2d7
+Zed extension: suannhai-theme
+Licence: MIT (Copyright (c) 2026 Wei Ting Chen)

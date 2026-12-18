@@ -102,7 +102,7 @@ pub struct RealWorkAreas;
 impl WorkAreas for RealWorkAreas {
     fn restore(&mut self, saved: &[WorkAreaRec]) -> Result<(), String> {
         // (the host is gone or leaving; the taskbar has just been shown again, so its rectangle is the one Explorer reserves)
-        let back = tbwork::work_restore(saved, &monitors_now(), &shown_taskbars());
+        let back = tbwork::work_restore(saved, &monitors_now(), &shown_taskbars(), None);
         let failed = back.put.iter().filter(|rect| set_work_area(**rect).is_err()).count();
         if failed == 0 { Ok(()) } else { Err(format!("{failed} work area(s) could not be restored")) }
     }

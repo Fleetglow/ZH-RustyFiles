@@ -1,0 +1,5 @@
+Repository: https://github.com/stpn48/anysphere-zed-theme
+File: themes/anysphere-theme.json
+Commit: daf9066f0c3a6cb9e30aebac3c5f0fc4e78c01d2
+Zed extension: anysphere-theme
+Licence: MIT (Copyright (c) 2025 stepan)

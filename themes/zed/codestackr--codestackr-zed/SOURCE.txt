@@ -1,0 +1,5 @@
+Repository: https://github.com/Pjort/codestackr-zed
+File: themes/codeSTACKr-Zed.json
+Commit: 9335c25c4b38ba2f5766d48e5889baf21dc44773
+Zed extension: codestackr
+Licence: MIT (Copyright (c) 2025 Pjort Kat)

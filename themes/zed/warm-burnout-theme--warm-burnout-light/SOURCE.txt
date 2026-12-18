@@ -1,0 +1,5 @@
+Repository: https://github.com/felipefdl/warm-burnout
+File: zed/themes/warm-burnout.json
+Commit: cdc6973689f4e34aeb20f62454e9077291454f8a
+Zed extension: warm-burnout-theme
+Licence: MIT (Copyright (c) 2026 Felipe Lima)

@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/cyan-light-theme-zed
+File: themes/cyan-light.json
+Commit: 7162915cf9d71be371646fd9277c9ebaab40ece3
+Zed extension: cyan-light-theme
+Licence: MIT (Copyright © 2024 blaqat)

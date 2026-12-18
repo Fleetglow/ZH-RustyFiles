@@ -1,0 +1,5 @@
+Repository: https://github.com/stevedylandev/pinata-theme-zed
+File: themes/pinata-theme.json
+Commit: a03af0c77cb43c51aad7ac4b7720ef2fe6ca9f74
+Zed extension: pinata-theme
+Licence: MIT (Copyright (c) 2024 Pinata)

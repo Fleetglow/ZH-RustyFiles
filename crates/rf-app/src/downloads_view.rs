@@ -385,7 +385,8 @@ impl Render for DownloadsView {
         let mut list = v_flex().id("dl-list").flex_1().min_h_0().overflow_y_scroll().px_3().pb_4();
 
         // --- what is downloading
-        let live = self.live.clone().unwrap_or_default();
+        // a finished torrent that goes on sharing is a finished download: it lists under "Bitenler", not here
+        let (seeding, live): (Vec<Live>, Vec<Live>) = self.live.clone().unwrap_or_default().into_iter().partition(|d| d.seeding);
         list = list.child(section_title(t!("İndiriliyor"), Some(live.len().to_string()), None, &p));
         if live.is_empty() {
             let line = if self.live.is_none() { t!("HyperDownload şu an çalışmıyor: bir indirme başlayınca kendiliğinden açılır.") } else { t!("Şu an inen bir şey yok. Bir bağlantıyı herhangi bir klasöre yapıştırın ya da buradan ekleyin.") };
@@ -398,6 +399,7 @@ impl Render for DownloadsView {
         // --- what was downloaded
         let total_size: u64 = self.history.iter().map(|e| e.size).sum();
         let summary = (!self.history.is_empty()).then(|| format!("{} {}, {}", self.history.len(), t!("dosya"), format::size(total_size)));
+        let nothing_finished = self.history.is_empty() && seeding.is_empty();
         let free = self.free.map(|f| format!("{} {}", format::size(f), t!("boş (İndirilenler)")));
         let clear = (!self.history.is_empty()).then(|| {
             div()
@@ -415,7 +417,10 @@ impl Render for DownloadsView {
         });
         list = list.child(div().h(px(1.)).mx_2().mt_3().bg(p.divider));
         list = list.child(section_title(t!("Bitenler"), summary, Some((free, clear)), &p));
-        if self.history.is_empty() {
+        for d in &seeding {
+            list = list.child(seeding_row(d, &p, me.clone()));
+        }
+        if nothing_finished {
             list = list.child(div().px_2().py_3().text_sm().text_color(p.text_secondary).child(t!("Biten indirmeler burada, kapladıkları yerle birlikte listelenir.")));
         }
         for (i, e) in self.history.iter().enumerate() {
@@ -505,9 +510,7 @@ fn live_row(d: &Live, p: &Palette, me: WeakEntity<DownloadsView>) -> AnyElement 
     } else if d.choosing {
         t!("Dosyaların seçilmesi bekleniyor").to_string()
     } else if d.seeding {
-        // what it gave back, and the share of the download that is
-        let ratio = if d.total > 0 { d.uploaded as f64 / d.total as f64 } else { 0.0 };
-        format!("{} {} · {} {:.2} · {} {}", d.links, t!("eş"), t!("oran"), ratio, format::size(d.uploaded), t!("gönderildi"))
+        seeding_caption(d)
     } else if failed {
         d.error.clone()
     } else if d.torrent {
@@ -552,15 +555,52 @@ fn live_row(d: &Live, p: &Palette, me: WeakEntity<DownloadsView>) -> AnyElement 
                         .child(col(90., speed, if paused { p.text_tertiary } else { p.text }))
                         .child(col(70., eta, p.text_secondary)),
                 )
+                .child(div().w_full().child(bar))
+                // (own line: at the bar's side the longer texts ran over it)
+                .child(div().w_full().truncate().text_xs().text_color(if failed { p.danger } else { p.text_tertiary }).child(caption)),
+        )
+        .child(h_flex().flex_shrink_0().gap_1().child(toggle).child(cancel))
+        .into_any_element()
+}
+
+/// The line under a seeding torrent: its peers, its share ratio and what it has sent. Pure.
+fn seeding_caption(d: &Live) -> String {
+    let ratio = if d.total > 0 { d.uploaded as f64 / d.total as f64 } else { 0.0 };
+    format!("{} {} · {} {:.2} · {} {}", d.links, t!("eş"), t!("oran"), ratio, format::size(d.uploaded), t!("gönderildi"))
+}
+
+/// A finished torrent that goes on sharing, in the Finished list: a full bar, what it gives back, and a button to stop sharing.
+fn seeding_row(d: &Live, p: &Palette, me: WeakEntity<DownloadsView>) -> AnyElement {
+    let gid = d.gid.clone();
+    let stop = icon_button(("dl-seed-stop", hash_of(&d.gid)), L::X, t!("Paylaşımı durdur"), p).on_click(move |_, _, cx| {
+        let _ = me.update(cx, |v, cx| v.command("aria2.remove", gid.clone(), cx));
+    });
+    h_flex()
+        .px_2()
+        .py_2()
+        .gap_3()
+        .items_center()
+        .rounded(theme::RADIUS_SM)
+        .hover(|s| s.bg(p.hover))
+        .child(div().size(px(32.)).flex_shrink_0().flex().items_center().justify_center().rounded(px(8.)).bg(p.card_bg).child(Icon::new(L::FolderDown).size(px(16.)).text_color(ember())))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1p5()
                 .child(
                     h_flex()
                         .gap_3()
                         .items_center()
-                        .child(div().flex_1().min_w_0().child(bar))
-                        .child(col(90., caption, if failed { p.danger } else { p.text_tertiary })),
-                ),
+                        .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(d.name.clone()))
+                        .child(col(90., format::size(d.total), p.text_secondary))
+                        .child(col(90., t!("Seed ediliyor"), ember())),
+                )
+                // (the whole file is there: a full bar, whatever the piece map says)
+                .child(div().w_full().child(map_bar("", d.total.max(1), d.total.max(1), p)))
+                .child(div().w_full().truncate().text_xs().text_color(p.text_tertiary).child(seeding_caption(d))),
         )
-        .child(h_flex().flex_shrink_0().gap_1().child(toggle).child(cancel))
+        .child(h_flex().flex_shrink_0().child(stop))
         .into_any_element()
 }
 
@@ -658,9 +698,10 @@ struct DownloadsWindow {
 }
 
 impl Render for DownloadsWindow {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_window(window);
         v_flex()
+            .relative()
             .size_full()
             .bg(p.content_bg)
             .child(
@@ -671,6 +712,8 @@ impl Render for DownloadsWindow {
                     .child(h_flex().gap_2().items_center().text_xs().text_color(p.text_secondary).child("HyperDownload")),
             )
             .child(div().flex_1().min_h_0().child(self.view.clone()))
+            // (issue 2371: Add link asks through the prompt dialog and this window must paint it or the click shows nothing)
+            .children(crate::prompt::current(window, cx))
     }
 }
 
@@ -681,22 +724,35 @@ pub fn open_window(cx: &mut App) {
     {
         return;
     }
-    let bounds = WindowBounds::centered(size(px(820.), px(600.)), cx);
+    let bounds = WindowBounds::centered(None, size(px(820.), px(600.)), cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(size(px(560.), px(360.))),
         window_background: crate::theme::cleartype_material(WindowBackgroundAppearance::MicaBackdrop),
         ..gpui_kit::component::TitleBar::window_options()
     };
-    match cx.open_window(options, |window, cx| {
+    // (the window opens through a task, a tick later: a second ask in between must not make a second window)
+    static OPENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if OPENING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let opened = cx.open_window(options, |window, cx| {
         crate::app_icon::apply_to_window(window, cx);
         window.set_window_title("HyperDownload");
         let view = cx.new(|cx| DownloadsView::new(true, cx));
         cx.new(|_| DownloadsWindow { view })
-    }) {
-        Ok(h) => cx.set_global(OpenWindow(Some(h))),
-        Err(e) => log::warn!("downloads window: {e:#}"),
-    }
+    });
+    cx.spawn(async move |cx| {
+        let result = opened.await;
+        OPENING.store(false, std::sync::atomic::Ordering::Release);
+        match result {
+            Ok(h) => {
+                let _ = cx.update(|cx| cx.set_global(OpenWindow(Some(h))));
+            }
+            Err(e) => log::warn!("downloads window: {e:#}"),
+        }
+    })
+    .detach();
 }
 
 struct OpenWindow(Option<WindowHandle<DownloadsWindow>>);
@@ -726,6 +782,16 @@ mod tests {
     }
 
     /// A magnet still asking its peers for the file list is shown as searching; one waiting for the user's choice, or failed, is not.
+    /// A finished torrent that seeds is told apart by its flag, so the list can move it to Finished.
+    #[test]
+    fn a_seeding_torrent_is_marked_and_counts_its_upload() {
+        let v = json!({ "gid": "x", "status": "active", "totalLength": "140", "completedLength": "140", "uploadLength": "70", "hdKind": "torrent", "hdSeeding": true, "connections": "0" });
+        let l = live_of(&v);
+        assert!(l.seeding && l.torrent);
+        assert_eq!((l.total, l.done, l.uploaded), (140, 140, 70));
+        assert!(!live_of(&json!({ "gid": "y", "status": "active", "hdKind": "torrent" })).seeding);
+    }
+
     #[test]
     fn a_magnet_without_its_file_list_is_searching() {
         let adding = json!({ "gid": "x", "status": "waiting", "totalLength": "0", "completedLength": "0", "hdKind": "torrent", "hdChoice": false, "errorMessage": "" });

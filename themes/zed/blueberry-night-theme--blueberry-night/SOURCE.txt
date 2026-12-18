@@ -1,0 +1,5 @@
+Repository: https://github.com/rangaNP/blueberry-night-zed
+File: themes/blueberry-night.json
+Commit: 9f311aa86c2d096d63ea3b05de15cde428529eb0
+Zed extension: blueberry-night-theme
+Licence: MIT (Copyright (c) 2025 rangaNP)

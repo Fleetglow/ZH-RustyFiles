@@ -1,0 +1,5 @@
+Repository: https://github.com/aitit-inc/zed-surpassone-theme
+File: themes/surpassone.json
+Commit: 11b9e6e302e353ff36a01fecc94d6b0934d07763
+Zed extension: surpassone-theme
+Licence: MIT (Copyright (c) 2026 SurpassOne)

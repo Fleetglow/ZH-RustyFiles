@@ -1,0 +1,5 @@
+Repository: https://github.com/jmg-duarte/mainframe-zed
+File: themes/mainframe.json
+Commit: e4dee49ab3aa2739763435a5eb95b42155dcc78b
+Zed extension: mainframe-theme
+Licence: MIT (Copyright (c) 2026 José Duarte)

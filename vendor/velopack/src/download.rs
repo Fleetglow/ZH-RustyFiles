@@ -37,12 +37,19 @@ where
     let file_path = file_path.as_ref();
     let agent = get_download_agent(options)?;
     let mut req = agent.get(url);
+    if !has_user_agent(options) {
+        req = req.header("User-Agent", "rustyfiles");
+    }
     if let Some(options) = options {
         for header in &options.Headers {
             req = req.header(&header.Name, &header.Value);
         }
     }
-    let (head, body) = req.call()?.into_parts();
+    let mut response = req.call()?;
+    if !response.status().is_success() {
+        return Err(status_error(response.status().as_u16(), &response.body_mut().read_to_string().unwrap_or_default()));
+    }
+    let (head, body) = response.into_parts();
 
     let total_size = head
         .headers
@@ -83,13 +90,42 @@ where
 pub fn download_url_as_string(url: &str, options: Option<&HttpOptions>) -> Result<String, Error> {
     let agent = get_download_agent(options)?;
     let mut req = agent.get(url);
+    if !has_user_agent(options) {
+        req = req.header("User-Agent", "rustyfiles");
+    }
     if let Some(options) = options {
         for header in &options.Headers {
             req = req.header(&header.Name, &header.Value);
         }
     }
-    let r = req.call()?.body_mut().read_to_string()?;
-    Ok(r)
+    let mut response = req.call()?;
+    let status = response.status().as_u16();
+    let body = response.body_mut().read_to_string()?;
+    if status >= 400 {
+        return Err(status_error(status, &body));
+    }
+    Ok(body)
+}
+
+fn has_user_agent(options: Option<&HttpOptions>) -> bool {
+    options.is_some_and(|o| o.Headers.iter().any(|h| h.Name.eq_ignore_ascii_case("User-Agent")))
+}
+
+/// rustyfiles: a refused update check used to show only the bare status code because the answer body was thrown away
+/// (issue 2240). GitHub puts the reason in that body. Keep the reason so the card can say why it was refused.
+fn status_error(status: u16, body: &str) -> Error {
+    match server_message(body) {
+        Some(message) => Error::Other(format!("http status: {status}: {message}")),
+        None => Error::Other(format!("http status: {status}")),
+    }
+}
+
+fn server_message(body: &str) -> Option<String> {
+    let message = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value.get("message").and_then(|m| m.as_str()).map(str::to_string))
+        .or_else(|| body.lines().next().map(str::trim).filter(|line| !line.is_empty()).map(str::to_string))?;
+    Some(message.chars().take(200).collect())
 }
 
 fn get_download_agent(options: Option<&HttpOptions>) -> Result<ureq::Agent, Error> {
@@ -104,12 +140,20 @@ fn get_download_agent(options: Option<&HttpOptions>) -> Result<ureq::Agent, Erro
         .timeout_connect(idle)
         .timeout_recv_response(idle)
         .timeout_per_read(idle)
+        .http_status_as_error(false)
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
     let timeout_ms = options.map(|o| o.TimeoutMilliseconds).unwrap_or(0);
     if timeout_ms > 0 {
         config = config.timeout_global(Some(Duration::from_millis(timeout_ms)));
     }
     Ok(config.build().into())
+}
+
+#[test]
+fn test_server_message_reads_the_reason() {
+    assert_eq!(server_message("{\"message\":\"API rate limit exceeded\"}").as_deref(), Some("API rate limit exceeded"));
+    assert_eq!(server_message("Forbidden\nmore").as_deref(), Some("Forbidden"));
+    assert_eq!(server_message(""), None);
 }
 
 #[test]

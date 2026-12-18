@@ -87,7 +87,7 @@ static MINIMIZED: Mutex<Option<MinimizedKeeper>> = Mutex::new(None);
 
 /// The host's start, after its windows exist: brings the parts in line with the mode it started in.
 pub fn start(cx: &mut App) {
-    sync_keys();
+    sync_keys(cx);
     sync_minimized();
     sync_work_area(cx);
 }
@@ -101,7 +101,7 @@ pub fn on_shell_changed(mode: ShellMode, cx: &mut App) {
     super::cover::shell_changed(cx);
     // Win+E and Win+D follow who owns the shell window
     super::keylayer::shell_changed(cx);
-    sync_keys();
+    sync_keys(cx);
     sync_minimized();
     sync_work_area(cx);
 }
@@ -156,11 +156,21 @@ pub fn stop(cx: &mut App) {
     rf_win::dock::system::set_own_band(None);
 }
 
+/// Whether the media and volume keys are ours to take now: the part is on ([`super::super::dock::parts::Part::VolumeKeys`]) and
+/// nobody owns the shell window. Pure, so the rule is tested without a window. Beside Explorer the keys stay Explorer's whatever
+/// the setting says (issue 2698: no second answer, no second bar); with nobody answering and the part held off they stay dead,
+/// as a troubleshooting override is meant to leave them (issue 2761). Until this part existed the keys were taken whenever
+/// nobody owned the shell window and the dock ran; holding the part off now leaves them dead, which is the override's point.
+fn keys_wanted(part_on: bool, shell: Shell) -> bool {
+    part_on && shell == Shell::Nobody
+}
+
 /// Starts or ends the shell-hook window by whether nobody owns the shell window NOW. On a worker thread: the window is made on a thread
 /// of its own and waited for, and dropping it joins that thread.
-fn sync_keys() {
-    let spawned = std::thread::Builder::new().name("rf-keys-sync".into()).spawn(|| {
-        let want = shell_now() == Shell::Nobody;
+fn sync_keys(cx: &mut App) {
+    let part_on = cx.try_global::<Settings>().is_some_and(|s| crate::dock::parts::runs(s, crate::dock::parts::Part::VolumeKeys));
+    let spawned = std::thread::Builder::new().name("rf-keys-sync".into()).spawn(move || {
+        let want = keys_wanted(part_on, shell_now());
         let mut g = HOOK.lock().unwrap_or_else(|p| p.into_inner());
         match (want, g.is_some()) {
             (true, false) => match ShellHook::start() {
@@ -250,13 +260,22 @@ pub struct WorkWant {
 
 /// The monitors whose work area the host keeps while there is no shell, pure. The primary monitor always (the home dock stands on
 /// it): its band is `home`, or nothing when the dock reserves none (`dock_reserve` off; the keeper then leaves the whole monitor
-/// less one pixel, and the islands still stand on the bottom edge). Another monitor only when a dock on it reserves a band (`others`,
-/// by device name). A monitor that is in no list keeps the work area it has.
-pub fn work_plan(displays: &[rf_win::dock::monitors::Display], home: Option<i32>, others: &[(String, i32)]) -> Vec<WorkWant> {
+/// less one pixel, and the islands still stand on the bottom edge). Another monitor when a dock stands on it (`docked`, by device
+/// name): its band is `others` when it reserves one, else 0 so that an old taskbar band is given back and the dock still sits on
+/// the monitor's edge. A monitor without a dock and band keeps the work area it has.
+pub fn work_plan(displays: &[rf_win::dock::monitors::Display], home: Option<i32>, others: &[(String, i32)], docked: &[String]) -> Vec<WorkWant> {
     displays
         .iter()
         .filter_map(|d| {
-            let band = if d.primary { Some(home.unwrap_or(0)) } else { others.iter().find(|(n, _)| *n == d.name).map(|(_, b)| *b) }?;
+            let band = if d.primary {
+                Some(home.unwrap_or(0))
+            } else if let Some((_, b)) = others.iter().find(|(n, _)| *n == d.name) {
+                Some(*b)
+            } else if docked.iter().any(|n| *n == d.name) {
+                Some(0)
+            } else {
+                None
+            }?;
             Some(WorkWant { name: d.name.clone(), primary: d.primary, monitor: d.info.rect, work: d.info.work, band })
         })
         .collect()
@@ -273,6 +292,7 @@ fn sync_work_area(cx: &App) {
     }
     let home = super::taskbar_hide::current_band().unwrap_or_else(|| band_thickness(cx));
     let others = super::taskbar_hide::other_bands();
+    let docked = crate::dock::secondary_dock_monitors(cx);
     let edge = crate::dock::dock_edge(cx);
     let spawned = std::thread::Builder::new().name("rf-workarea-sync".into()).spawn(move || {
         let mut g = WORK.lock().unwrap_or_else(|p| p.into_inner());
@@ -296,8 +316,8 @@ fn sync_work_area(cx: &App) {
             rf_win::dock::system::set_own_band(None);
             return;
         }
-        let plan = work_plan(&displays, home, &others);
-        // a monitor that left the plan (its dock went, or reserves nothing now) gets back what it had; one that is gone is forgotten
+        let plan = work_plan(&displays, home, &others, &docked);
+        // a monitor that left the plan (its dock went) gets back what it had; one that is gone is forgotten
         for (name, k) in g.iter_mut() {
             if k.active()
                 && !plan.iter().any(|w| w.name == *name)
@@ -360,14 +380,28 @@ mod tests {
         // the user's desk on 2026-11-23: Explorer closed, its taskbar's 48 px still out of both work areas
         let (m1, m2) = (Rect::new(0, 0, 2560, 1440), Rect::new(2560, -618, 4000, 1942));
         let d = [display("A", true, m1, Rect { bottom: 1392, ..m1 }), display("B", false, m2, Rect { bottom: 1894, ..m2 })];
-        let plan = work_plan(&d, Some(78), &[("B".into(), 78)]);
+        let plan = work_plan(&d, Some(78), &[("B".into(), 78)], &[]);
         assert_eq!(plan.len(), 2);
         assert_eq!((plan[0].name.as_str(), plan[0].primary, plan[0].band, plan[0].work.bottom), ("A", true, 78, 1392));
         assert_eq!((plan[1].name.as_str(), plan[1].primary, plan[1].band), ("B", false, 78));
-        // a second monitor whose dock reserves nothing (or that has no dock) is left as it is
-        assert_eq!(work_plan(&d, Some(78), &[]).iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["A"]);
+        // a second monitor with a dock that reserves nothing is still kept (band 0), so the old taskbar band is given back
+        let plan = work_plan(&d, Some(78), &[], &["B".into()]);
+        assert_eq!(plan.iter().map(|w| (w.name.as_str(), w.band)).collect::<Vec<_>>(), [("A", 78), ("B", 0)]);
+        assert_eq!(plan[1].work.bottom, 1894, "the monitor's own old work area is kept as the before value");
+        // a second monitor without a dock is left as it is
+        assert_eq!(work_plan(&d, Some(78), &[], &[]).iter().map(|w| w.name.as_str()).collect::<Vec<_>>(), ["A"]);
         // the home dock reserves nothing: the primary is still kept (band 0), so the islands stand on the bottom edge
-        assert_eq!(work_plan(&d, None, &[]).iter().map(|w| (w.name.as_str(), w.band)).collect::<Vec<_>>(), [("A", 0)]);
+        assert_eq!(work_plan(&d, None, &[], &[]).iter().map(|w| (w.name.as_str(), w.band)).collect::<Vec<_>>(), [("A", 0)]);
+    }
+
+    #[test]
+    fn the_volume_keys_are_taken_only_with_the_part_on_and_no_shell() {
+        // (issue 2761: with the shell's own keys gone the part gives the volume its visual back; issue 2698: beside Explorer
+        // nothing is taken, so no key is answered twice)
+        assert!(keys_wanted(true, Shell::Nobody));
+        assert!(!keys_wanted(true, Shell::Explorer), "Explorer answers beside itself");
+        assert!(!keys_wanted(true, Shell::Foreign), "another shell answers beside itself");
+        assert!(!keys_wanted(false, Shell::Nobody), "held off: the keys stay dead, as the override intends");
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Repository: https://github.com/findrakecil/alabaster-zed-theme
+File: themes/alabaster.json
+Commit: 59f1474adde5a00505ccde4beb450e67c5080144
+Zed extension: findrakecil-alabaster
+Licence: MIT (Copyright (c) 2025 Liffindra Angga Zaaldian)

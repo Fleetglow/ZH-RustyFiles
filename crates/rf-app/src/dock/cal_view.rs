@@ -27,7 +27,7 @@ use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_win::dock::calendar::{self, Date, Grid, Key, Lang};
+use rf_win::dock::calendar::{self, CalendarLocale, Date, Grid, Key};
 use rf_win::dock::clock;
 use rf_win::dock::panel::{self as geo, CloseCause};
 
@@ -39,7 +39,6 @@ use crate::t;
 /// The panel's width, logical px.
 pub const WIDTH: f32 = 340.0;
 const PAD: f32 = 16.0;
-const CELL_W: f32 = (WIDTH - 2.0 * PAD) / 7.0;
 const CELL_H: f32 = 36.0;
 const DATE_H: f32 = 28.0;
 const NAV_H: f32 = 36.0;
@@ -67,13 +66,12 @@ pub fn size() -> (f32, f32) {
 }
 
 /// The language of the names.
-pub fn lang() -> Lang {
-    if crate::i18n::is_tr() {
-        Lang::Tr
-    } else if crate::i18n::active().code().starts_with("es") {
-        Lang::Es
-    } else {
-        Lang::En
+fn calendar_lang(lang: crate::i18n::Lang) -> CalendarLocale {
+    match lang {
+        crate::i18n::Lang::System => CalendarLocale::System,
+        crate::i18n::Lang::Tr => CalendarLocale::Turkish,
+        crate::i18n::Lang::En => CalendarLocale::English,
+        tag @ crate::i18n::Lang::Other(_) => CalendarLocale::Named(tag.code()),
     }
 }
 
@@ -143,6 +141,7 @@ pub struct CalView {
     stops: RefCell<HashMap<(&'static str, usize), FocusHandle>>,
     model: CalModel,
     first_dow: u8,
+    labels: calendar::LocalizedLabels,
     /// The user's time pattern with seconds, and the AM / PM words, read when the panel opens.
     pattern: String,
     am: String,
@@ -169,6 +168,7 @@ impl CalView {
             stops: RefCell::new(HashMap::new()),
             model: CalModel::new(calendar::today()),
             first_dow: 0,
+            labels: calendar::LocalizedLabels::default(),
             pattern: "HH:mm:ss".into(),
             am: "AM".into(),
             pm: "PM".into(),
@@ -189,6 +189,7 @@ impl CalView {
         self.anim = Some((Instant::now(), true));
         self.model = CalModel::new(calendar::today());
         self.first_dow = calendar::first_day_of_week();
+        self.labels = calendar::LocalizedLabels::default();
         self.pattern = calendar::long_time_pattern();
         let f = clock::system_formats();
         self.am = f.am;
@@ -307,7 +308,7 @@ impl CalView {
 
     // ------------------------------------------------------------------ drawing the parts
 
-    fn render_nav(&self, look: &Look, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    fn render_nav(&self, look: &Look, labels: &calendar::LocalizedLabels, cx: &mut Context<Self>) -> AnyElement {
         let (prev_ok, next_ok) = (self.model.can_step(-1), self.model.can_step(1));
         let (prev_focus, title_focus, next_focus) = (self.stop("cal-prev", 0, cx), self.stop("cal-title", 0, cx), self.stop("cal-next", 0, cx));
         let (hover, pressed, ring) = (look.pal.hover_fill().hsla(), look.pal.pressed_fill().hsla(), look.accent);
@@ -330,7 +331,7 @@ impl CalView {
             .hover(move |s| s.bg(hover))
             .active(move |s| s.bg(pressed))
             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(t!("Bugüne dön")).build(w, cx))
-            .child(calendar::month_title(self.model.chosen.year, self.model.chosen.month, lang))
+            .child(labels.month_title().to_owned())
             .on_click(cx.listener(|this, _, _, cx| {
                 this.model.go_today();
                 cx.notify();
@@ -356,14 +357,14 @@ impl CalView {
             .into_any_element()
     }
 
-    fn render_grid(&self, look: &Look, lang: Lang, cx: &mut Context<Self>) -> AnyElement {
+    fn render_grid(&self, look: &Look, labels: &calendar::LocalizedLabels, cx: &mut Context<Self>) -> AnyElement {
         let secondary = look.pal.text_secondary().hsla();
         let hover = look.pal.hover_fill().hsla();
-        let mut heads = h_flex().h(px(HEAD_H)).flex_shrink_0();
+        let mut heads = h_flex().w_full().h(px(HEAD_H)).flex_shrink_0();
         for wd in calendar::column_weekdays(self.first_dow) {
-            heads = heads.child(div().w(px(CELL_W)).flex().items_center().justify_center().text_xs().text_color(secondary).child(calendar::day_short(wd, lang)));
+            heads = heads.child(div().flex_1().min_w_0().flex().items_center().justify_center().text_xs().text_color(secondary).child(labels.day_short(wd).to_owned()));
         }
-        let mut rows = v_flex().flex_shrink_0().child(heads);
+        let mut rows = v_flex().w_full().flex_shrink_0().child(heads);
         let grid = self.model.grid(self.first_dow);
         // the days of the grid that have an event: a dot under the number
         let marked: std::collections::HashSet<Date> = match (grid.first().and_then(|r| r.first()), grid.last().and_then(|r| r.last())) {
@@ -374,7 +375,7 @@ impl CalView {
             _ => Default::default(),
         };
         for (r, row) in grid.iter().enumerate() {
-            let mut line = h_flex().h(px(CELL_H)).flex_shrink_0();
+            let mut line = h_flex().w_full().h(px(CELL_H)).flex_shrink_0();
             for (c, cell) in row.iter().enumerate() {
                 let date = cell.date;
                 let chosen = date == self.model.chosen && !cell.today;
@@ -391,7 +392,8 @@ impl CalView {
                 line = line.child(
                     div()
                         .id(("cal-day", r * 7 + c))
-                        .w(px(CELL_W))
+                        .flex_1()
+                        .min_w_0()
                         .h(px(CELL_H))
                         .flex()
                         .items_center()
@@ -502,7 +504,9 @@ impl Render for CalView {
         }
         let (pal, _) = super::host::frame_palette(&self.island, window);
         let look = Look::of(pal);
-        let lang = lang();
+        let lang = calendar_lang(cx.global::<crate::settings::Settings>().language);
+        self.labels.update(lang, self.model.chosen.year, self.model.chosen.month, self.model.today);
+        let labels = &self.labels;
         // The island's glass is growing into this panel (`grow_host.rs`): the motion decides what is seen, the 120 ms easing stays out of it.
         let grown = super::grow_host::view_frame(super::panel::CALENDAR, cx);
         let fill = glass_watch::dock_panel_fill(look.dark, grown.map_or_else(|| self.popup.as_ref().is_none_or(|g| g.fallback()), |g| g.plain));
@@ -520,9 +524,9 @@ impl Render for CalView {
             .gap(px(GAP))
             .opacity(frame.opacity)
             .mt(px(frame.drop_px))
-            .child(div().h(px(DATE_H)).flex_shrink_0().flex().items_center().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(calendar::long_date(self.model.today, lang)))
-            .child(self.render_nav(&look, lang, cx))
-            .child(self.render_grid(&look, lang, cx))
+            .child(div().h(px(DATE_H)).flex_shrink_0().flex().items_center().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(labels.long_date().to_owned()))
+            .child(self.render_nav(&look, labels, cx))
+            .child(self.render_grid(&look, labels, cx))
             .children(self.render_agenda(&look))
             .child(
                 div()
@@ -577,11 +581,19 @@ impl Render for CalView {
 #[cfg(test)]
 mod tests {
     // (not `use super::*`: that would bring GPUI's own `test` attribute in and take the place of the built-in one)
-    use super::{CalModel, height, ms_to_next_second};
-    use rf_win::dock::calendar::{Date, Key};
+    use super::{CalModel, calendar_lang, height, ms_to_next_second};
+    use rf_win::dock::calendar::{CalendarLocale, Date, Key};
 
     fn d(y: i32, m: u8, day: u8) -> Date {
         Date::new(y, m, day).unwrap()
+    }
+
+    #[test]
+    fn calendar_labels_use_the_selected_rustyfiles_language() {
+        assert_eq!(calendar_lang(crate::i18n::Lang::System), CalendarLocale::System);
+        assert_eq!(calendar_lang(crate::i18n::Lang::Tr), CalendarLocale::Turkish);
+        assert_eq!(calendar_lang(crate::i18n::Lang::En), CalendarLocale::English);
+        assert_eq!(calendar_lang(crate::i18n::Lang::from_code("ru-RU")), CalendarLocale::Named("ru-RU"));
     }
 
     #[test]

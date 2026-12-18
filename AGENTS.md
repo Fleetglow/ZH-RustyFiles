@@ -71,6 +71,9 @@ cargo run -p rf-app --bin rustyfiles -- C:\some\folder
 - **Title of the pull request:** the same style.
 - **Body:** what was wrong and why, what you changed, and how you tried it (Windows version, the
   steps, a picture for anything visible). Link the issue.
+- **Try it, and show it.** As far as you can, run the change on a real window and do what the issue
+  describes; put a screenshot (a short GIF for anything that moves) in the pull request. A change we
+  have seen working is reviewed much sooner than one that only compiles.
 - **Say what you did not try.** "Compiles and the tests pass" is not "works": if the change was never
   run on a real window, write that. An honest "untested on Windows 10" is worth more than a
   confident summary.

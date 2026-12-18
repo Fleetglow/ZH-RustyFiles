@@ -1,0 +1,5 @@
+Repository: https://github.com/pierrecomputer/theme
+File: zed/themes/pierre.json
+Commit: e51f46cac0d694bcebba90b85ef7c903cbc853d3
+Zed extension: pierre-theme
+Licence: MIT (Copyright (c) 2026 The Pierre Computer Company)

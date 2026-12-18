@@ -1,0 +1,5 @@
+Repository: https://github.com/sreetamdas/karma
+File: packages/zed/themes/karma.json
+Commit: 858961cf499767529288c3b40ba19246e8596807
+Zed extension: karma-theme
+Licence: MIT (Copyright (c) 2022 Sreetam Das)

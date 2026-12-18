@@ -1,0 +1,5 @@
+Repository: https://github.com/srcery-colors/srcery-zed
+File: themes/zed-srcery.json
+Commit: fb86bf59b8b9c09d3059305e2aedd754a2dfa6fa
+Zed extension: srcery
+Licence: MIT (Copyright (c) 2023 Ivan Zuzak)

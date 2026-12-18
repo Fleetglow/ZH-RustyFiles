@@ -1,0 +1,5 @@
+Repository: https://github.com/bwind/zed-azutiku-theme
+File: themes/azutiku.json
+Commit: 7917fb66f3b729e6827358fdc6e9b884ea4d500d
+Zed extension: azutiku-theme
+Licence: MIT (Copyright (c) 2025 Filip Janevski)

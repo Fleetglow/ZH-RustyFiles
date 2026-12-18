@@ -1,0 +1,5 @@
+Repository: https://github.com/mhamrah/subliminal-nightfall
+File: zed/themes/subliminal-nightfall.json
+Commit: 0f81acdf2c72d881b1b9662e3f0586343c43420d
+Zed extension: subliminal-nightfall
+Licence: MIT (Copyright (c) 2025 Mike Hamrah)

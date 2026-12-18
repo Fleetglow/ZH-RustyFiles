@@ -1,0 +1,5 @@
+Repository: https://github.com/tavasolireza/oddities-theme
+File: themes/golden-eye.json
+Commit: fb4b6f85eaccb9e77987f0fc3cbfa673247dc8e1
+Zed extension: oddities-theme
+Licence: MIT (Copyright (c) 2026 Reza Tavasoli)

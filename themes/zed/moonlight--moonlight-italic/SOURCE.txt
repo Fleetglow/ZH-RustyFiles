@@ -1,0 +1,5 @@
+Repository: https://github.com/Rick-VA/moonlight
+File: themes/moonlight-italic.json
+Commit: 3e1cddc64d32e748ba1147afb5def1eb38811278
+Zed extension: moonlight
+Licence: MIT (Copyright (c) 2026 Rick van Assen)

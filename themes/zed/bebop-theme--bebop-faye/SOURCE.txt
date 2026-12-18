@@ -1,0 +1,5 @@
+Repository: https://github.com/ATTron/zed-bebop-theme
+File: themes/bebop.json
+Commit: b459bf84413e5cb15c3b45daf22bb7433265fa9f
+Zed extension: bebop-theme
+Licence: MIT (Copyright (c) 2026 Anthony Templeton)

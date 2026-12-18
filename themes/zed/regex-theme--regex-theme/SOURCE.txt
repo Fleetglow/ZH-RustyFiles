@@ -1,0 +1,5 @@
+Repository: https://github.com/oxnan/RegEx-theme
+File: themes/RegEx.json
+Commit: 2d5218e6c4706ab52d97751f5eb890bf6334cd10
+Zed extension: regex-theme
+Licence: MIT (Copyright (c) 2026 RegEx Theme)

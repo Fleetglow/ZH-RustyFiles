@@ -1,0 +1,5 @@
+Repository: https://github.com/ryanabx/faded-prism-zed
+File: themes/faded-prism.json
+Commit: d5b7a1ccad69f22253f4b08bceb8af75f286a086
+Zed extension: faded-prism-theme
+Licence: MIT (Copyright (c) 2023-2026 Ryan Brue)

@@ -1,0 +1,5 @@
+Repository: https://github.com/zangetsu02/zed-discord-theme
+File: themes/discord-onyx.json
+Commit: 77aa57422df065600833baa55d084a3de1a44304
+Zed extension: dark-discord
+Licence: MIT (Copyright (c) 2025 zangetsu02 (Palladini Christian))

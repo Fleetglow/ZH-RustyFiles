@@ -1,0 +1,5 @@
+Repository: https://github.com/danfry1/lume-zed-theme
+File: themes/lume.json
+Commit: 606310a8d621c6ecfebe892ab9ec1ee8ca67983f
+Zed extension: lume-theme
+Licence: MIT (Copyright (c) 2026 Daniel Fry)

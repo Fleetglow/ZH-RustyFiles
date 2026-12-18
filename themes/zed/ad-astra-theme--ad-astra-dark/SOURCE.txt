@@ -1,0 +1,5 @@
+Repository: https://github.com/ugi-dev/ad-astra-zed
+File: themes/ad-astra-dark.json
+Commit: 7815e59aa175435c8eb413a9b6363b72d6c474d5
+Zed extension: ad-astra-theme
+Licence: MIT (Copyright (c) Ugi.dev)

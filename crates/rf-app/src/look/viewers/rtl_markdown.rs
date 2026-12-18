@@ -908,13 +908,6 @@ impl RtlText {
     }
 }
 
-impl IntoElement for RtlText {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 /// A paragraph cut into rows for `width` (unwrapped without one) and laid out row by row.
 fn lay_out(rich: &Rich, base: &TextRun, colors: Colors, font_size: Pixels, line_height: Pixels, width: Option<Pixels>, (embed, right): (bool, bool), window: &Window) -> Laid {
     let text_system = window.text_system().clone();
@@ -1123,8 +1116,8 @@ impl Element for RtlText {
                 if k.is_some() && PRESSED.get() == k.map(|k| (key, k)) {
                     PRESSED.set(None);
                     if let Some(url) = k.and_then(|k| rich.links.get(k)) {
-                        // (as the toolkit opens the links of its own paragraphs)
-                        cx.open_url(url);
+                        // (as the toolkit's paragraphs open theirs: see `open_link`)
+                        open_link(url, window, cx);
                     }
                 }
             }
@@ -1148,8 +1141,60 @@ impl Laid {
     }
 }
 
+/// Opens a link clicked in a previewed document (Markdown, a notebook, a web page, a Word file, an email). A web or mail link
+/// opens at once; anything else (a program's path, a `file:` URL, a share on another computer, another program's own scheme)
+/// is asked about first, with the whole target shown: the text of a link need not match where it goes, and opening it through
+/// the shell would start a program, or send the user's sign-in to the share's host (reported privately).
+pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+    if is_web_link(url) {
+        cx.open_url(url);
+        return;
+    }
+    let target = url.to_string();
+    crate::prompt::show(
+        crate::t!("Bu bağlantı açılsın mı?"),
+        Some(format!("{}\n\n{url}", crate::t!("Bu bağlantı bir web sayfası değil. Açılınca bir program başlayabilir ya da başka bir bilgisayardaki bir klasöre bağlanılabilir:"))),
+        None,
+        vec![
+            crate::prompt::Button::new(crate::t!("Aç"), crate::prompt::Kind::Danger, move |_, _, cx| {
+                cx.open_url(&target);
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// Whether a link only shows a web page or starts a mail: `http:`, `https:` or `mailto:`.
+fn is_web_link(url: &str) -> bool {
+    let url = url.trim_start();
+    url.split_once(':').is_some_and(|(scheme, _)| ["http", "https", "mailto"].iter().any(|s| scheme.eq_ignore_ascii_case(s)))
+}
+
+/// Whether a click on a link should open it: as the toolkit decides when nobody handles its links (a left or middle click,
+/// a key, a touch that was not held).
+pub fn click_opens(ev: &ClickEvent) -> bool {
+    match ev {
+        ClickEvent::Mouse(click) => matches!(click.up.button, MouseButton::Left | MouseButton::Middle),
+        ClickEvent::Keyboard(_) => true,
+        ClickEvent::Touch(click) => !click.long_press,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_web_and_mail_links_open_without_asking() {
+        for url in ["https://rustyfiles.com", "HTTP://x.y/a", "mailto:a@b.c", " https://x"] {
+            assert!(super::is_web_link(url), "{url}");
+        }
+        for url in ["C:\\Windows\\System32\\notepad.exe", "file:///C:/x.exe", "\\\\host\\share\\a", "ms-settings:", "steam://run/1", "javascript:x", "relative/readme.md", ""] {
+            assert!(!super::is_web_link(url), "{url}");
+        }
+    }
+
     // (not `super::*`: that brings in GPUI's own `test` attribute, which `#[test]` would then be)
     use super::{Block, Colors, List, Marks, PDF, RLE, Rich, block_of, block_of_in, cut_rows, md, pieces_x, row_caret, runs, unit_at};
     use gpui_kit::{FontWeight, Hsla, TextRun, font};

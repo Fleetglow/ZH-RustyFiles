@@ -1,0 +1,5 @@
+Repository: https://github.com/atomic-dark/zed
+File: themes/atomic-dark.json
+Commit: 220857fe772ce079cfb6df841b8037c3ef1be16d
+Zed extension: atomic-dark-theme
+Licence: MIT (Copyright (c) 2026 thekodeking)

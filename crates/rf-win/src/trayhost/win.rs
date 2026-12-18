@@ -37,14 +37,15 @@ use std::thread::JoinHandle;
 use crossbeam_channel::Receiver;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits, GetObjectW, HBITMAP, HGDIOBJ, ReleaseDC};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::DataExchange::{COPYDATASTRUCT, GlobalGetAtomNameW};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
+use windows::Win32::UI::Shell::SHFreeShared;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumPropsExW, EnumWindows, FindWindowExW, GWL_EXSTYLE,
     FindWindowW, GetClassNameW, GetMessageW, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HICON, HWND_BROADCAST, HWND_MESSAGE, HWND_TOPMOST, ICONINFO, IsWindow, KillTimer,
-    LWA_ALPHA, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, RemovePropW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    LWA_ALPHA, MSG, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, RemovePropW, SMTO_ABORTIFHUNG, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageTimeoutW, SendNotifyMessageW, SetLayeredWindowAttributes, SetPropW, SetTimer, SetWindowLongPtrW, SetWindowPos,
     ShowWindow, TranslateMessage, UnregisterClassW, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
     WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
@@ -61,7 +62,7 @@ use super::pixels;
 use super::relay::{MsgSender, RelayCore, TrayFinder};
 use super::shared::{Shared, bump};
 use super::traits::{Broadcast, IconPixels, OwnerSend, Raw, SystemClock, TrayWindow};
-use crate::tray_wire::forward::{Method, Outcome, SelfIdentity, WindowInfo, method_for};
+use crate::tray_wire::forward::{Method, Outcome, SelfIdentity, WM_TRAY_LOAD_IN_PROC, WindowInfo, method_for, shared_atom_owner_pid};
 use crate::tray_wire::TRAY_CLASS;
 
 /// How long a message passed on may wait for Explorer. The same 4 s as shell32's own wait for the taskbar: a shorter limit would fail
@@ -147,6 +148,22 @@ impl MsgSender for Win32Sender {
                 Outcome::Delivered(result as isize)
             } else if IsWindow(Some(h)).as_bool() {
                 Outcome::TimedOut
+            } else {
+                Outcome::TargetGone
+            }
+        }
+    }
+
+    fn send_without_waiting(&self, target: isize, raw: Raw) -> Outcome {
+        let h = hwnd_of(target);
+        unsafe {
+            if !IsWindow(Some(h)).as_bool() {
+                return Outcome::TargetGone;
+            }
+            // A time limit of 0: the message is queued with its data copied and nothing is waited for; no answer is read.
+            let _ = SendMessageTimeoutW(h, raw.msg, WPARAM(raw.wparam), LPARAM(raw.lparam), SMTO_ABORTIFHUNG, 0, None);
+            if IsWindow(Some(h)).as_bool() {
+                Outcome::Posted
             } else {
                 Outcome::TargetGone
             }
@@ -412,6 +429,12 @@ impl Win32Window {
     pub fn destroy_window(&mut self) {
         unsafe {
             if let Some(h) = self.hwnd.take() {
+                // Drain any queued `SHEnableServiceObject` (`WM_USER + 238`) messages before `DestroyWindow` discards them,
+                // so their `SHAllocShared` global atoms and section handles do not leak past process exit.
+                let mut qmsg = MSG::default();
+                while PeekMessageW(&mut qmsg, Some(h), WM_TRAY_LOAD_IN_PROC, WM_TRAY_LOAD_IN_PROC, PM_REMOVE).as_bool() {
+                    reclaim_own_shared_handle(qmsg.lParam.0);
+                }
                 // (a property set on a window is removed before the window goes, or its name's atom stays behind)
                 for name in self.props.drain(..) {
                     let _ = RemovePropW(h, PCWSTR(name.as_ptr()));
@@ -686,12 +709,44 @@ fn wndproc_inner(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 note_local(msg);
                 unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
             }
-            m => match core_rc() {
-                Some(core) => LRESULT(core.on_other(Raw { msg, wparam: wp.0, lparam: lp.0 }, m)),
-                None => LRESULT(0),
-            },
+            m => {
+                let ans = match core_rc() {
+                    Some(core) => core.on_other(Raw { msg, wparam: wp.0, lparam: lp.0 }, m),
+                    None => 0,
+                };
+                if msg == WM_TRAY_LOAD_IN_PROC {
+                    reclaim_own_shared_handle(lp.0);
+                }
+                LRESULT(ans)
+            }
         },
     }
+}
+
+/// Frees an `SHAllocShared` cross-process handle carried by `WM_TRAY_LOAD_IN_PROC` (`WM_USER + 238`) if it still belongs to our
+/// process after handling/relay. `shell32!SHEnableServiceObject` allocates a 20-byte `{ CLSID, flags }` block in the `Shell_TrayWnd`
+/// owner's process via `SHAllocShared` (creating a `MARC` global atom + duplicated section handle) and posts it to `Shell_TrayWnd`,
+/// transferring ownership to the receiver. When Explorer's `Shell_TrayWnd` is absent (shell mode), hung, or fails to open our
+/// process, Explorer never frees that handle, leaking the section handle and permanently exhausting the 16,384-slot Windows Global
+/// Atom Table. Checking the `MARC` magic and our own PID guarantees we never touch unrelated atoms or handles Explorer already freed.
+fn reclaim_own_shared_handle(lparam: isize) -> bool {
+    let raw = lparam as usize;
+    if !(0xC000..=0xFFFF).contains(&raw) {
+        return false;
+    }
+    let mut buf = [0u16; 64];
+    let len = unsafe { GlobalGetAtomNameW(raw as u16, &mut buf) } as usize;
+    if len == 0 || len >= buf.len() {
+        return false;
+    }
+    let Ok(name) = String::from_utf16(&buf[..len]) else {
+        return false;
+    };
+    let own_pid = std::process::id();
+    if shared_atom_owner_pid(&name) != Some(own_pid) {
+        return false;
+    }
+    unsafe { SHFreeShared(HANDLE(raw as *mut c_void), own_pid).is_ok() }
 }
 
 /// Destroys our window through the lifecycle's window object, so that the object forgets the handle (see `destroy_window`). Falls
@@ -978,5 +1033,22 @@ mod gdi_tests {
     fn a_null_or_bad_handle_gives_nothing() {
         assert!(Win32Pixels.read(0).is_none());
         assert!(Win32Pixels.read(0x1234_5678).is_none());
+    }
+
+    #[test]
+    fn reclaim_own_shared_handle_ignores_non_atoms_and_unrelated_atoms() {
+        use windows::Win32::System::DataExchange::{GlobalAddAtomW, GlobalDeleteAtom};
+        assert!(!reclaim_own_shared_handle(0));
+        assert!(!reclaim_own_shared_handle(0x1234));
+        assert!(!reclaim_own_shared_handle(-1));
+        let atom = unsafe { GlobalAddAtomW(w!("rustyfiles_test_non_marc_atom")) };
+        assert!(atom >= 0xC000);
+        assert!(!reclaim_own_shared_handle(atom as isize), "unrelated global atoms must never be freed");
+        let mut buf = [0u16; 64];
+        let len = unsafe { GlobalGetAtomNameW(atom, &mut buf) } as usize;
+        assert_eq!(String::from_utf16_lossy(&buf[..len]), "rustyfiles_test_non_marc_atom");
+        unsafe {
+            GlobalDeleteAtom(atom);
+        }
     }
 }

@@ -1,0 +1,5 @@
+Repository: https://github.com/clouby/solarized-osaka-zed
+File: themes/solarized-osaka.json
+Commit: 9bd8a12955eb29fb555465d799b07aed2e03d417
+Zed extension: solarized-osaka-theme
+Licence: MIT (Copyright (c) 2026 Carlos López)

@@ -50,8 +50,42 @@ pub enum Tick {
     Stop,
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
-    a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+/// True when `a` and `b` name the same path (case-insensitively and regardless of a trailing separator).
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    let mut ca = a.components();
+    let mut cb = b.components();
+    loop {
+        match (ca.next(), cb.next()) {
+            (Some(x), Some(y)) if x.as_os_str().eq_ignore_ascii_case(y.as_os_str()) => {}
+            (None, None) => return true,
+            _ => return false,
+        }
+    }
+}
+
+/// True when `dir` is `ancestor` itself or lies inside it (component-wise, case-insensitively).
+fn is_same_or_descendant(dir: &Path, ancestor: &Path) -> bool {
+    let mut anc = ancestor.components().peekable();
+    if anc.peek().is_none() {
+        return false;
+    }
+    let mut d = dir.components();
+    for a in anc {
+        match d.next() {
+            Some(c) if c.as_os_str().eq_ignore_ascii_case(a.as_os_str()) => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether a drag of `sources` may spring-open `target`.
+///
+/// Opening a dragged folder itself or a folder inside it is refused (nothing dragged could be dropped under it).
+/// Opening the folder the dragged items came from IS allowed: once the drag has moved away (into another sidebar
+/// folder, a subfolder, or an ancestor in the address bar), resting on the origin folder lets the user return to it.
+pub(crate) fn can_open(sources: &[PathBuf], target: &Path) -> bool {
+    !sources.is_empty() && !sources.iter().any(|s| is_same_or_descendant(target, s))
 }
 
 impl SpringMachine {
@@ -119,18 +153,22 @@ struct SpringGlobal(SpringMachine);
 
 impl Global for SpringGlobal {}
 
+/// The growing accent fill while `target` is actively being waited on to spring-open; `None` otherwise.
+pub(crate) fn active_cue(target: &Path, accent: Hsla, cx: &App) -> Option<Hsla> {
+    cx.try_global::<SpringGlobal>()
+        .and_then(|g| g.0.progress(target, Instant::now()))
+        .map(|t| accent.opacity(0.12 + 0.38 * t))
+}
+
 /// The fill of a folder waited on, growing toward the accent while the delay runs; `base` (the ordinary drop fill) when it is not.
 /// Read by a target's drag-over style.
 pub(crate) fn cue(target: &Path, base: Hsla, accent: Hsla, cx: &App) -> Hsla {
-    match cx.try_global::<SpringGlobal>().and_then(|g| g.0.progress(target, Instant::now())) {
-        Some(t) => accent.opacity(0.12 + 0.38 * t),
-        None => base,
-    }
+    active_cue(target, accent, cx).unwrap_or(base)
 }
 
 /// Called by a drop target of files from its drag-move listener (`inside`: the pointer is over it). When the rest on `target`
 /// lasts [`SPRING_DELAY`], `open` runs (it opens the folder in the surface the target belongs to). Does nothing while the setting
-/// is off, or when the files could not be dropped into `target` anyway.
+/// is off, or when `target` is one of the dragged folders or inside one.
 pub(crate) fn hover<F>(target: &Path, ev: &DragMoveEvent<ExternalPaths>, inside: bool, window: &mut Window, cx: &mut App, open: &F)
 where
     F: Fn(&mut Window, &mut App) + Clone + 'static,
@@ -145,7 +183,7 @@ where
         return;
     }
     let sources = ev.drag(cx).paths();
-    if sources.is_empty() || rf_win::dnd::is_invalid_drop(sources, target) {
+    if !can_open(sources, target) {
         return;
     }
     let pos = ev.event.position;
@@ -262,5 +300,41 @@ mod tests {
         assert!((half - 0.5).abs() < 0.01);
         assert_eq!(m.progress(Path::new(r"C:\a"), at(5000, t0)), Some(1.));
         assert_eq!(m.progress(Path::new(r"C:\b"), at(350, t0)), None);
+    }
+
+    #[test]
+    fn can_return_to_origin_folder_but_never_into_a_dragged_folder_or_its_child() {
+        let root = PathBuf::from("root");
+        let downloads = root.join("Downloads");
+        let file = downloads.join("archive.zip");
+        let sub = downloads.join("Sub");
+        let inner = sub.join("Inner");
+        let sibling = root.join("Downloads2");
+
+        // Returning to the origin folder or its drive/parent is allowed (e.g. sidebar, tree, breadcrumb, or list)
+        assert!(can_open(std::slice::from_ref(&file), &downloads), "a file's origin folder can be spring-opened again");
+        assert!(can_open(std::slice::from_ref(&file), &root), "an ancestor of the origin folder can be spring-opened");
+        assert!(can_open(std::slice::from_ref(&sub), &downloads), "a dragged folder's parent can be spring-opened again");
+        assert!(can_open(std::slice::from_ref(&downloads), &sibling), "a sibling sharing a name prefix is not a descendant");
+
+        // Dragging a folder onto itself or inside its own subtree is still refused
+        assert!(!can_open(std::slice::from_ref(&downloads), &downloads));
+        assert!(!can_open(std::slice::from_ref(&downloads), &sub));
+        assert!(!can_open(std::slice::from_ref(&downloads), &inner));
+        assert!(!can_open(&[file, sub.clone()], &inner), "if any dragged item is an ancestor, refuse");
+        assert!(!can_open(&[], &downloads), "empty drag never opens");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_match_case_insensitively_and_ignore_trailing_slash() {
+        let file = vec![PathBuf::from(r"F:\Downloads\clip.mp4")];
+        let folder = vec![PathBuf::from(r"F:\Downloads\Photos")];
+        assert!(can_open(&file, Path::new(r"f:\downloads")));
+        assert!(can_open(&file, Path::new(r"F:\Downloads\")));
+        assert!(can_open(&file, Path::new(r"F:\")));
+        assert!(!can_open(&folder, Path::new(r"f:\downloads\photos")));
+        assert!(!can_open(&folder, Path::new(r"f:\downloads\photos\2026")));
+        assert!(same_path(Path::new(r"F:\Downloads"), Path::new(r"f:\downloads\")));
     }
 }

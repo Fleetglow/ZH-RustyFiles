@@ -1,0 +1,5 @@
+Repository: https://github.com/nezdemkovski/pointer-theme-for-zed
+File: themes/pointer.json
+Commit: 90ed0b378e98a6e3063028a2c23d9d37e5e9e039
+Zed extension: pointer-theme
+Licence: MIT (Copyright (c) 2026 Yuri Nezdemkovski)

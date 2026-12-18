@@ -89,13 +89,15 @@ impl Menu {
     }
 
     /// An item was clicked (or chosen with Enter). Returns the new state of the menu and what to do.
-    pub fn choose(self, action: Action) -> (Menu, Step) {
+    /// When `skip_confirmation` is true (issue 3196), Restart and Shut down run at once with no confirmation step.
+    pub fn choose(self, action: Action, skip_confirmation: bool) -> (Menu, Step) {
+        let ask = !skip_confirmation && action.needs_confirmation();
         match self {
             Menu::Closed => (Menu::Closed, Step::Asking),
-            Menu::Open if action.needs_confirmation() => (Menu::Confirming(action), Step::Asking),
+            Menu::Open if ask => (Menu::Confirming(action), Step::Asking),
             Menu::Open => (Menu::Closed, Step::Run(action)),
             // the question is only answered by its own buttons; a click on an item meanwhile asks about that one
-            Menu::Confirming(_) if action.needs_confirmation() => (Menu::Confirming(action), Step::Asking),
+            Menu::Confirming(_) if ask => (Menu::Confirming(action), Step::Asking),
             Menu::Confirming(_) => (Menu::Closed, Step::Run(action)),
         }
     }
@@ -192,7 +194,7 @@ mod tests {
     use super::*;
 
     fn run(m: Menu, a: Action) -> (Menu, Step) {
-        m.choose(a)
+        m.choose(a, false)
     }
 
     #[test]
@@ -204,6 +206,26 @@ mod tests {
         for a in [Action::Restart, Action::Shutdown] {
             assert!(a.needs_confirmation());
             assert_eq!(run(Menu::Open, a), (Menu::Confirming(a), Step::Asking), "nothing runs before the answer");
+        }
+    }
+
+    #[test]
+    fn restart_and_shutdown_run_at_once_when_confirmation_is_skipped_and_other_actions_are_unaffected() {
+        for skip in [false, true] {
+            for a in [Action::Lock, Action::Sleep, Action::Hibernate, Action::SignOut] {
+                assert!(!a.needs_confirmation());
+                assert_eq!(Menu::Open.choose(a, skip), (Menu::Closed, Step::Run(a)));
+                assert_eq!(Menu::Confirming(Action::Restart).choose(a, skip), (Menu::Closed, Step::Run(a)));
+                assert_eq!(Menu::Closed.choose(a, skip), (Menu::Closed, Step::Asking));
+            }
+        }
+        for a in [Action::Restart, Action::Shutdown] {
+            assert!(a.needs_confirmation());
+            assert_eq!(Menu::Open.choose(a, false), (Menu::Confirming(a), Step::Asking));
+            assert_eq!(Menu::Confirming(Action::Shutdown).choose(a, false), (Menu::Confirming(a), Step::Asking));
+            assert_eq!(Menu::Open.choose(a, true), (Menu::Closed, Step::Run(a)));
+            assert_eq!(Menu::Confirming(Action::Shutdown).choose(a, true), (Menu::Closed, Step::Run(a)));
+            assert_eq!(Menu::Closed.choose(a, true), (Menu::Closed, Step::Asking));
         }
     }
 
@@ -220,11 +242,11 @@ mod tests {
     #[test]
     fn a_click_on_another_item_while_asking_asks_about_that_one_and_never_runs_the_old_one() {
         let asking = Menu::Confirming(Action::Restart);
-        assert_eq!(asking.choose(Action::Shutdown), (Menu::Confirming(Action::Shutdown), Step::Asking));
-        assert_eq!(asking.choose(Action::Lock), (Menu::Closed, Step::Run(Action::Lock)));
+        assert_eq!(asking.choose(Action::Shutdown, false), (Menu::Confirming(Action::Shutdown), Step::Asking));
+        assert_eq!(asking.choose(Action::Lock, false), (Menu::Closed, Step::Run(Action::Lock)));
         // a menu that is closed runs nothing whatever arrives
         for a in Action::ALL {
-            assert_eq!(Menu::Closed.choose(a).1, Step::Asking);
+            assert_eq!(Menu::Closed.choose(a, false).1, Step::Asking);
         }
     }
 

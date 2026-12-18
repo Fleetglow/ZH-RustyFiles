@@ -1,0 +1,5 @@
+Repository: https://github.com/webhooked/asteroid-zed
+File: themes/asteroid.json
+Commit: d8bd879854aab84931385c2ef4cbb0a21da1d2b5
+Zed extension: asteroid
+Licence: MIT (Copyright (c) 2024 Webhooked)

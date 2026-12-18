@@ -65,6 +65,9 @@ pub struct Facts {
     pub has_program: bool,
     /// An app: it is among the panel's pinned apps.
     pub pinned_start: bool,
+    /// A file, a folder or a program file: an installed app is that very program (or, for a program file, bears its
+    /// name), so it can be pinned in Start as that app. An app result needs no such permission: it always can pin.
+    pub pin_start: bool,
 }
 
 /// The actions of a result, top to bottom.
@@ -80,9 +83,30 @@ pub fn actions(kind: Kind, f: Facts) -> Vec<Act> {
             v.push(Act::Uninstall);
             v
         }
-        Kind::Program => vec![Act::Open, Act::Admin, Act::Location, Act::CopyPath],
-        Kind::File => vec![Act::Open, Act::OpenWith, Act::Location, Act::CopyPath],
-        Kind::Folder => vec![Act::Open, Act::Location, Act::CopyPath],
+        Kind::Program => {
+            let mut v = vec![Act::Open, Act::Admin, Act::Location];
+            if f.pin_start {
+                v.push(if f.pinned_start { Act::UnpinStart } else { Act::PinStart });
+            }
+            v.push(Act::CopyPath);
+            v
+        }
+        Kind::File => {
+            let mut v = vec![Act::Open, Act::OpenWith, Act::Location];
+            if f.pin_start {
+                v.push(if f.pinned_start { Act::UnpinStart } else { Act::PinStart });
+            }
+            v.push(Act::CopyPath);
+            v
+        }
+        Kind::Folder => {
+            let mut v = vec![Act::Open, Act::Location];
+            if f.pin_start {
+                v.push(if f.pinned_start { Act::UnpinStart } else { Act::PinStart });
+            }
+            v.push(Act::CopyPath);
+            v
+        }
         Kind::Link => vec![Act::Open, Act::CopyLink],
         Kind::Web | Kind::Setting | Kind::StartMain => vec![Act::Open],
     }
@@ -159,7 +183,7 @@ mod tests {
     #[test]
     fn opening_is_always_first_and_every_kind_has_it() {
         for kind in [Kind::App, Kind::Program, Kind::File, Kind::Folder, Kind::Link, Kind::Web, Kind::Setting, Kind::StartMain] {
-            for f in [Facts::default(), Facts { has_program: true, pinned_start: true }] {
+            for f in [Facts::default(), Facts { has_program: true, pinned_start: true, pin_start: true }] {
                 let a = actions(kind, f);
                 assert_eq!(a[0], Act::Open, "{kind:?}");
                 let unique: std::collections::HashSet<Act> = a.iter().copied().collect();
@@ -170,9 +194,9 @@ mod tests {
 
     #[test]
     fn an_app_offers_its_folder_only_when_it_has_a_program_and_pins_by_what_it_is_now() {
-        let classic = actions(Kind::App, Facts { has_program: true, pinned_start: false });
+        let classic = actions(Kind::App, Facts { has_program: true, pinned_start: false, ..Default::default() });
         assert_eq!(classic, [Act::Open, Act::Admin, Act::Location, Act::PinStart, Act::PinDock, Act::Uninstall]);
-        let packaged = actions(Kind::App, Facts { has_program: false, pinned_start: true });
+        let packaged = actions(Kind::App, Facts { has_program: false, pinned_start: true, ..Default::default() });
         assert_eq!(packaged, [Act::Open, Act::Admin, Act::UnpinStart, Act::PinDock, Act::Uninstall]);
         // removal is last, and apart
         assert_eq!(*classic.last().unwrap(), Act::Uninstall);
@@ -196,6 +220,14 @@ mod tests {
         }
         let file = actions(Kind::File, Facts::default());
         assert!((0..file.len()).all(|i| !starts_group(&file, i)), "nothing lasting among a file's actions");
+        // a file or program that is an installed app can be pinned in Start as that app, and then the pin row begins a group
+        let pinned_file = Facts { pin_start: true, pinned_start: true, ..Default::default() };
+        assert_eq!(actions(Kind::Program, pinned_file), [Act::Open, Act::Admin, Act::Location, Act::UnpinStart, Act::CopyPath]);
+        assert_eq!(actions(Kind::File, pinned_file), [Act::Open, Act::OpenWith, Act::Location, Act::UnpinStart, Act::CopyPath]);
+        assert_eq!(actions(Kind::Folder, pinned_file), [Act::Open, Act::Location, Act::UnpinStart, Act::CopyPath]);
+        assert!(starts_group(&actions(Kind::File, pinned_file), 3));
+        let unpinned_file = Facts { pin_start: true, ..Default::default() };
+        assert_eq!(actions(Kind::File, unpinned_file)[3], Act::PinStart);
     }
 
     #[test]

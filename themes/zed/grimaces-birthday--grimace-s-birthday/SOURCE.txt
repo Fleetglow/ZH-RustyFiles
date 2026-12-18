@@ -1,0 +1,5 @@
+Repository: https://github.com/ssaunderss/grimaces-birthday
+File: themes/grimaces-birthday.json
+Commit: a20c7f5450362efb759552aea7095d3e936fc0fc
+Zed extension: grimaces-birthday
+Licence: MIT (Copyright (c) 2025 Austin Saunders)

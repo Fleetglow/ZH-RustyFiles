@@ -100,7 +100,7 @@ pub fn style_is_task(has_owner: bool, ex_style: u32) -> bool {
 /// games do) left the dock's running apps although Windows' taskbar kept it (issue 60: "the app's icon and its running indicator
 /// disappear from the Dock" as soon as focus moves elsewhere, "janela sem título", an untitled window).
 pub fn is_helper(title: &str, width: i32, height: i32, minimized: bool) -> bool {
-    !minimized && title.is_empty() && (width <= 0 || height <= 0)
+    !minimized && (crate::switcher::rules::is_speck(width, height) || title.is_empty() && (width <= 0 || height <= 0))
 }
 
 fn cloaked(h: HWND) -> bool {
@@ -566,6 +566,13 @@ mod helper_tests {
         assert!(is_helper("", 0, 0, false), "an untitled window of no size: a helper");
         assert!(!is_helper("", 0, 0, true), "the same window minimized (an untitled game that lost focus): a task");
         assert!(!is_helper("", 800, 600, false) && !is_helper("Notes", 0, 0, false));
+    }
+
+    #[test]
+    fn a_shown_window_of_a_few_pixels_is_a_helper_even_with_a_title() {
+        assert!(is_helper("Raycast", 2, 2, false), "Raycast's background window");
+        assert!(!is_helper("Raycast", 750, 475, false), "its real window");
+        assert!(!is_helper("Game", 2, 2, true), "a minimized window's size is not its own");
     }
 }
 

@@ -958,6 +958,10 @@ the view: `rf-app/src/dock/start_drag.rs` (a child of `start.rs`); the island's 
 
 ## The control centre
 
+When the right island grows into the control centre, the cards use the width of the expanded panel.
+The top tiles share a row. The media controls, volume, brightness and mixer use the space between the same side margins.
+The sliders use their rendered bounds for pointer input at the monitor's scale.
+
 The network and volume glyphs of the right island open our own panel instead of Windows' quick settings. It is the same machinery as
 the Start panel (`panel.rs`: one slot per panel, placed 8 px above the island's visible glass, lined up with its right edge, one panel
 open at a time), about 360 logical px wide and as tall as what it shows, on HyperGlass (`glass_watch::PopupGlass`, a plain fill until

@@ -1,0 +1,5 @@
+Repository: https://github.com/george-aidonidis/zed-one-dark-ocean
+File: themes/one-dark-ocean.json
+Commit: ae486b55262515c661c7d7ba6ad9d4c5a4ed0329
+Zed extension: one-dark-ocean
+Licence: MIT (Copyright (c) 2025 George Aidonidis)

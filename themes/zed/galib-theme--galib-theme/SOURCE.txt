@@ -1,0 +1,5 @@
+Repository: https://github.com/galib-savar/Galib-Theme
+File: themes/galib-theme.json
+Commit: 11cd5c103d6f3592cc983379b478c3cc2bae7cb0
+Zed extension: galib-theme
+Licence: MIT (Copyright (c) 2026 Galib)

@@ -14,6 +14,19 @@ const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 /// The guard's file name, next to rustyfiles.exe in an installed copy.
 pub const GUARD_FILE: &str = "rustyfiles-shellguard.exe";
 
+/// Path to Windows' `ShellAppRuntime.exe` (present on Windows 11 22H2+; absent on Windows 10),
+/// matching `rf-shellguard`'s lookup.
+pub fn shell_app_runtime_path_in(system_root: Option<&std::ffi::OsStr>) -> PathBuf {
+    let root = system_root.filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32").join("ShellAppRuntime.exe")
+}
+
+/// Whether `ShellAppRuntime.exe` exists on this Windows installation. Without it (such as on Windows 10), packaged UWP apps,
+/// Windows Settings, and some native file dialogs cannot complete activation or RPC when `explorer.exe` is not running.
+pub fn has_shell_app_runtime() -> bool {
+    shell_app_runtime_path_in(std::env::var_os("SystemRoot").as_deref()).is_file()
+}
+
 /// The guard next to `exe` (rustyfiles.exe), when there is one: a build without it (a development build) cannot offer the switch.
 pub fn guard_next_to(exe: &Path) -> Option<PathBuf> {
     Some(exe.parent()?.join(GUARD_FILE)).filter(|g| g.is_file())
@@ -194,5 +207,13 @@ mod tests {
         assert!(names_guard(&value_for(g), g));
         assert!(names_guard(r"c:\users\me\appdata\local\rustyfiles\current\RUSTYFILES-SHELLGUARD.EXE", g));
         assert!(!names_guard("explorer.exe", g));
+    }
+
+    #[test]
+    fn shell_app_runtime_path_falls_back_to_c_windows() {
+        use std::ffi::OsStr;
+        assert_eq!(shell_app_runtime_path_in(None), Path::new(r"C:\Windows\System32\ShellAppRuntime.exe"));
+        assert_eq!(shell_app_runtime_path_in(Some(OsStr::new(""))), Path::new(r"C:\Windows\System32\ShellAppRuntime.exe"));
+        assert_eq!(shell_app_runtime_path_in(Some(OsStr::new(r"D:\Win"))), Path::new(r"D:\Win\System32\ShellAppRuntime.exe"));
     }
 }

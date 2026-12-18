@@ -1,0 +1,5 @@
+Repository: https://github.com/lilyyy411/autumnal-marscape-zed
+File: themes/autumnal-marscape.json
+Commit: 6efe30851dc1546de6e83434d53e226847ddcc6b
+Zed extension: autumnal-marscape
+Licence: MIT (Copyright © 2025 lilyyy411)

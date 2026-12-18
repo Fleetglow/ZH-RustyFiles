@@ -1,0 +1,5 @@
+Repository: https://github.com/ruslan-kurchenko/osaka-jade-zed-theme
+File: themes/osaka-jade.json
+Commit: edc12674c17d3d46ae361bd5282670176ffc8926
+Zed extension: osaka-jade-theme
+Licence: MIT (Copyright (c) 2026 Ruslan Kurchenko)

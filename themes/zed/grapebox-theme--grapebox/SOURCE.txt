@@ -1,0 +1,5 @@
+Repository: https://github.com/fisherrjd/Grapebox
+File: themes/grapebox.json
+Commit: c4d500540a8ecdd445fb1a3841a4f50cf85ef5b4
+Zed extension: grapebox-theme
+Licence: MIT (Copyright (c) 2026 Jade Fisher)

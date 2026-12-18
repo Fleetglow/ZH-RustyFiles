@@ -31,7 +31,11 @@ pub(super) fn raw_icon(src: &IconSource, px: u32) -> anyhow::Result<Bgra> {
     let got = match src {
         IconSource::File(p) => shell(p)?,
         IconSource::Shell(name) => shell(Path::new(name))?,
-        IconSource::Packaged(id) => shell(Path::new(&format!("shell:AppsFolder\\{id}")))?,
+        IconSource::Packaged(id) => shell(Path::new(&crate::apps::parsing_of(id)))?,
+        // (an icon file on another computer is not opened, by this call or by the shell after it)
+        IconSource::Resource { file, .. } if crate::folder_custom::icon_on_another_computer(file, None) => {
+            anyhow::bail!("the icon file is on another computer")
+        }
         IconSource::Resource { file, index } => match extract_resource(file, *index, px) {
             Some(b) => b,
             // a damaged or moved icon file: what the shell shows for the file itself
@@ -83,11 +87,13 @@ fn shell_icon(p: &Path, size: u32) -> anyhow::Result<Bgra> {
 
 /// How long the shell may take for one icon before the dock gives up on this ask (it asks again later).
 const SHELL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+/// How long an icon may wait for the shell thread in all, its queue included (`sta::call_from_start`): Start asks for every app's icon at once.
+const SHELL_QUEUE_CAP: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The shell's icon for `p`, asked on the shell thread and waited for here, with a limit (see [`crate::sta::call`] for what happened
 /// when the dock's worker threads asked the shell themselves).
 fn on_shell_thread(p: std::path::PathBuf, size: u32) -> anyhow::Result<Bgra> {
-    match crate::sta::call(SHELL_TIMEOUT, move || shell_icon(&p, size)) {
+    match crate::sta::call_from_start(SHELL_TIMEOUT, SHELL_QUEUE_CAP, move || shell_icon(&p, size)) {
         Some(r) => r,
         None => anyhow::bail!("the shell did not give the icon in {SHELL_TIMEOUT:?}"),
     }
@@ -412,6 +418,8 @@ mod tests {
         assert!(rb.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
         let dl = icon_bgra(&super::super::model::Place::Downloads.icon_source(), 56).unwrap();
         assert!(dl.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+        let tm = icon_bgra(&super::super::model::Place::TaskManager.icon_source(), 56).unwrap();
+        assert!(tm.data.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Repository: https://github.com/sergeevalera/noted-theme
+File: themes/verdant-light.json
+Commit: 4a1d1d556d7a98479b6b13518cceb6dbb78c3616
+Zed extension: noted-theme
+Licence: MIT (Copyright (c) 2026 sergeevav)

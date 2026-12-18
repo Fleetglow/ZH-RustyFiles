@@ -1,0 +1,5 @@
+Repository: https://github.com/SM2507/cynosure-light-theme
+File: themes/cynosure-light-theme.json
+Commit: 36e36418b3a30eaad71584f9ada7b60997945f11
+Zed extension: cynosure-light-theme
+Licence: MIT (Copyright (c) 2026 Storm Maxwell)

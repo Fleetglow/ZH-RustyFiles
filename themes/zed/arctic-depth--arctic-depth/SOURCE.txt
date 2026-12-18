@@ -1,0 +1,5 @@
+Repository: https://github.com/MarvellinusVincent/Arctic-Depth-Zed
+File: themes/arctic-depth.json
+Commit: 7749cfd395e5e4aaca88b67eb876cfd5aa338a78
+Zed extension: arctic-depth
+Licence: MIT (Copyright (c) 2025 Marvellinus Vincent)

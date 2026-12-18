@@ -1,0 +1,5 @@
+Repository: https://github.com/tms-outsource/clearsight-vscode
+File: zed/themes/clearsight.json
+Commit: 1be556266843b2909b3312ebdf49d72aed18510e
+Zed extension: clearsight-theme
+Licence: MIT (Copyright (c) 2026 TMS Outsource)

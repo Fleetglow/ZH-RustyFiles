@@ -1,0 +1,5 @@
+Repository: https://github.com/rm-reins/Superior-Green
+File: themes/superior-green-no-italics.json
+Commit: 42a0746f1a6db5fd21fe2421ec83b5eef4af8dc7
+Zed extension: superior-green-theme
+Licence: MIT (Copyright (c) 2026 rm_reins)

@@ -1,0 +1,5 @@
+Repository: https://github.com/agrippa1027/zed-hubbamax
+File: themes/hubbamax.json
+Commit: 1f4944957c3be6a153fda35e0132872ad95c5196
+Zed extension: hubbamax-theme
+Licence: MIT (Copyright (c) 2026 afsalahamed)

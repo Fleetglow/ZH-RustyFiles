@@ -120,7 +120,8 @@ fn open_media(path: &std::path::Path) -> Opened {
         return Opened(kind, prepared);
     }
     let name = super::file_name(path);
-    let opened = rf_player::open(path);
+    // (stopped when the window lets the file go, see `LoadAbort`)
+    let opened = rf_player::open_abortable(path, crate::look::window::load_abort(path));
     let (kind, prepared) = match opened {
         Ok(media) => match media.info().video.clone() {
             // FilmCraft decodes on the CPU: 4K, or anything past 1080p60, doesn't keep up (4K60
@@ -676,6 +677,9 @@ impl MediaView {
     fn start_mf(&mut self, cx: &mut Context<Self>) {
         self.mf = true;
         self.controls = true;
+        // the volume and mute the window was opened with (the heavy clips of a game recorder take this route and had
+        // no volume control at all)
+        self.push_mf_sound();
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
         rf_win::preview_host::set_media_events(move |e| {
             let _ = tx.unbounded_send(e);
@@ -831,6 +835,14 @@ impl MediaView {
         }
     }
 
+    /// Gives the volume and mute to the video Windows plays (the Media Foundation route has no sink of ours to set them on).
+    fn push_mf_sound(&self) {
+        if self.mf {
+            let (v, m) = (self.volume, self.muted);
+            rf_win::sta::run_preview(move |_| rf_win::preview_host::media_set_sound(v, m));
+        }
+    }
+
     fn set_volume(&mut self, v: f32, cx: &mut Context<Self>) {
         self.volume = v.clamp(0.0, 1.0);
         if let Some(p) = &mut self.player {
@@ -839,6 +851,7 @@ impl MediaView {
         if let Some(rd) = &self.rd {
             rd.set_volume(self.volume);
         }
+        self.push_mf_sound();
         crate::look::config::update(cx, |s| s.look_volume = self.volume);
         cx.notify();
     }
@@ -962,19 +975,21 @@ impl MediaView {
                     crate::look::config::update(cx, |s| s.look_loop = on);
                     cx.notify();
                 })))
-                .child(btn("media-mute", if self.muted { L::Minus } else { L::Music }, self.muted).on_click(cx.listener(|v, _, _, cx| {
-                    v.muted = !v.muted;
-                    let m = v.muted;
-                    if let Some(p) = &mut v.player {
-                        p.set_mute(m);
-                    }
-                    if let Some(rd) = &v.rd {
-                        rd.set_muted(m);
-                    }
-                    cx.notify();
-                })))
-                .child(div().w(px(34.)).text_right().child(format!("{:.0}%", self.volume * 100.0)))
             })
+            // (also on the Media Foundation route: a 1440p120 recording from a game recorder takes it, and had no volume at all)
+            .child(btn("media-mute", if self.muted { L::Minus } else { L::Music }, self.muted).on_click(cx.listener(|v, _, _, cx| {
+                v.muted = !v.muted;
+                let m = v.muted;
+                if let Some(p) = &mut v.player {
+                    p.set_mute(m);
+                }
+                if let Some(rd) = &v.rd {
+                    rd.set_muted(m);
+                }
+                v.push_mf_sound();
+                cx.notify();
+            })))
+            .child(div().w(px(34.)).text_right().child(format!("{:.0}%", self.volume * 100.0)))
             .into_any_element()
     }
 }
@@ -1033,6 +1048,7 @@ impl Render for MediaView {
                 let dy = match ev.delta {
                     ScrollDelta::Pixels(p) => f32::from(p.y) / 100.0,
                     ScrollDelta::Lines(l) => l.y / 3.0,
+                    // (a wheel set to one screen at a time: a page is one notch of volume)
                 };
                 v.set_volume(v.volume + 0.04 * dy, cx);
                 v.show_controls(cx);

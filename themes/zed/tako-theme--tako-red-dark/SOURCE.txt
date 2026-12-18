@@ -1,0 +1,5 @@
+Repository: https://github.com/Zer0absolute/zed-tako-theme
+File: themes/tako.json
+Commit: 0737c3a96d9957e7de407899e20ed1c8c244ea5c
+Zed extension: tako-theme
+Licence: MIT (Copyright (c) 2026 Maël Colomé)

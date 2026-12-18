@@ -1,0 +1,5 @@
+Repository: https://github.com/abhinaaaavvv/truly-zen-theme
+File: themes/truly-zen-light.json
+Commit: 894463128e2c53f96a757a6b2a29e8ead4c29452
+Zed extension: truly-zen-theme
+Licence: MIT (Copyright (c) 2026 Abhinav Sarkar)

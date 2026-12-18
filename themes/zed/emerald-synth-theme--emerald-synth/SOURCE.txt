@@ -1,0 +1,5 @@
+Repository: https://github.com/malleroid/emerald-synth-zed
+File: themes/emerald-synth.json
+Commit: fe8919003e023357dce2cdde1e5ab4e121fb2cf6
+Zed extension: emerald-synth-theme
+Licence: MIT (Copyright (c) 2026 malleroid)

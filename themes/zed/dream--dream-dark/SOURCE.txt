@@ -1,0 +1,5 @@
+Repository: https://github.com/arturonegrete-dev/Dream-zed
+File: themes/dream-dark.json
+Commit: 9951a46e0fe83f4c6b2570e08f70d7cf41974655
+Zed extension: dream
+Licence: MIT (Copyright (c) 2025 arturonegrete)

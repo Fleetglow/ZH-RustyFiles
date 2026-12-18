@@ -1,0 +1,5 @@
+Repository: https://github.com/nstlgy/oc-2-theme
+File: themes/oc-2.json
+Commit: 06b59f74fd0cf5e1084895f9d6406c616cd177bf
+Zed extension: oc-2-theme
+Licence: MIT (Copyright (c) 2026 OC-2 Theme contributors)

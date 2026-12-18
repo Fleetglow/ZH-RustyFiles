@@ -13,9 +13,9 @@
 //!
 //! THE TASKBAR THE DOCK HIDES. While Explorer's taskbar is hidden (`shell_hide_taskbar`), the place Windows would fly a minimized
 //! window to is the button's, which is not on screen. For that time [`suppress_min_rect`] makes this hook answer `HSHELL_GETMINRECT`
-//! with TRUE: a third-party answer cannot move that flight (its rectangle is ignored), but TRUE makes Windows drop it, so the window
-//! fades instead of flying to a button nobody can see. It is not done while another shell owns the shell window, and it is put back
-//! when Explorer's taskbar returns.
+//! with TRUE and an empty 16-bit rectangle (`[0; 4]`): an empty rectangle makes Windows drop the flight so the window fades instead
+//! of flying to a button nobody can see, on every monitor (including monitors at negative coordinates). It is not done while another
+//! shell owns the shell window, and it is put back when Explorer's taskbar returns.
 //!
 //! NOT HEARD: the number badge Discord sets on its taskbar button (`ITaskbarList3::SetOverlayIcon`) goes to Explorer's taskbar alone.
 
@@ -109,17 +109,17 @@ fn run() {
 
 unsafe extern "system" fn wndproc(hwnd: windows::Win32::Foundation::HWND, msg: u32, wp: windows::Win32::Foundation::WPARAM, lp: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
-    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, GetForegroundWindow, GetWindowRect, SHELLHOOKINFO};
+    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, GetForegroundWindow};
     if msg != message_id() {
         return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
     }
     if wp.0 == HSHELL_GETMINRECT && SUPPRESS_MIN_RECT.load(Ordering::Relaxed) && shell_now() == Shell::Explorer {
-        // Explorer's taskbar is hidden: the rectangle Windows would use is the hidden button's place. A third-party
-        // rectangle is ignored, but TRUE stops the native flight, so the window fades instead of flying there. The
-        // window's own rectangle goes in so that an untouched buffer is not left; DWM ignores it in practice.
+        // Explorer's taskbar is hidden: the rectangle Windows would use is the hidden button's place. Writing an empty
+        // 16-bit rectangle (`SMALL_RECT`, not a 32-bit `RECT` — see `shellhook::ShellHookMinRect`) and returning TRUE
+        // makes Windows drop the flight cleanly on every monitor instead of flying to the hidden button or, at negative X
+        // coordinates, to the top edge of the screen.
         unsafe {
-            let info = &mut *(lp.0 as *mut SHELLHOOKINFO);
-            let _ = GetWindowRect(info.hwnd, &mut info.rc);
+            crate::shellhost::shellhook::write_min_rect(lp.0, [0; 4]);
         }
         return LRESULT(1);
     }

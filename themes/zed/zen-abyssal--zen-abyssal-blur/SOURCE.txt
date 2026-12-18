@@ -1,0 +1,5 @@
+Repository: https://github.com/KevInCompile/ZenAbyssal
+File: themes/zen-abyssal.json
+Commit: 6f34ff845ab2d46d6ea2be01a66352aee06776a3
+Zed extension: zen-abyssal
+Licence: MIT (Copyright (c) 2024 Zen Abyssal)

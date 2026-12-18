@@ -1,0 +1,5 @@
+Repository: https://github.com/Giossue/glass-theme
+File: themes/glass-theme.json
+Commit: 78396cf8ab24aa90159ad77e4bda49295c0b6dd8
+Zed extension: giossue-glass-theme
+Licence: MIT (Copyright (c) 2026 Giossue)

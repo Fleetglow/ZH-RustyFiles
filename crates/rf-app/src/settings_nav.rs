@@ -56,6 +56,7 @@ pub enum Sub {
     ContextMenu,
     Shortcuts,
     Scrolling,
+    HyperMouse,
     HyperSearch,
     FileSearch,
     DockGeneral,
@@ -123,7 +124,7 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 }
 
 /// Every sub-page, in the order of its category's cards.
-pub static SUBS: [SubInfo; 46] = [
+pub static SUBS: [SubInfo; 47] = [
     s(Sub::GeneralLanguage, Cat::General, L::Languages, "Dil ve bölge", "Arayüzün dili, tarih ve boyut biçimi", true),
     s(Sub::GeneralStartup, Cat::General, L::Power, "Başlangıç", "Açılışta ne açılır, Windows ile başlatma, arka planda çalışma", true),
     s(Sub::GeneralOps, Cat::General, L::ListChecks, "İşlemler ve bildirimler", "Kopyalama ilerlemesi, bitince bildirim ve ses", true),
@@ -150,6 +151,9 @@ pub static SUBS: [SubInfo; 46] = [
     s(Sub::ContextMenu, Cat::ContextMenu, L::Menu, "Sağ tık menüsü", "Menüdeki komutlar ve menünün davranışı", true),
     s(Sub::Shortcuts, Cat::Input, L::Keyboard, "Kısayollar", "Klavye kısayolları, komut paleti", true),
     s(Sub::Scrolling, Cat::Input, L::Mouse, "Kaydırma ve fare", "Akıcı kaydırma", true),
+    // the pointer's motion blur and shake to find (cursor_blur): named in the family of HyperGlass, HyperTask, HyperSearch, on its
+    // own page, as the user and the main session agreed on 2026-12-13
+    s(Sub::HyperMouse, Cat::Input, L::MousePointer, "HyperMouse", "İmleç hareket bulanıklığı, sallayınca büyüyen imleç", true),
     s(Sub::HyperSearch, Cat::Search, L::Search, "HyperSearch", "Her yerden arama: kısayolu, web araması, yer imleri", true),
     s(Sub::FileSearch, Cat::Search, L::FileSearch, "Dosya arama ve dizin", "Klasörlerde arama, hızlı arama dizini", true),
     s(Sub::DockGeneral, Cat::Shell, L::PanelBottom, "Dock", "Dock'u açma, boyutu, konumu, gizlenmesi, görünüşü", true),
@@ -161,10 +165,10 @@ pub static SUBS: [SubInfo; 46] = [
     s(Sub::LookWindow, Cat::Look, L::Eye, "Pencere", "DirectLook'u açma, penceresi ve davranışı", true),
     s(Sub::LookContent, Cat::Look, L::FileText, "İçerik", "Resim zemini, videolar, metin", true),
     s(Sub::LookTypes, Cat::Look, L::FileType, "Önizlenecek dosyalar", "Hangi dosyaların önizleneceği", true),
-    s(Sub::Addons, Cat::Addons, L::Package, "Eklentiler", "Eklentileri kurma ve kaldırma", true),
+    s(Sub::Addons, Cat::Addons, L::Package, "Eklenti mağazası", "Eklentileri ve temaları kurma, kaldırma", true),
     s(Sub::Ferry, Cat::Addons, L::Send, "Ferry", "Yakındaki cihazlara dosya gönderme", true),
     s(Sub::Organizer, Cat::Addons, L::WandSparkles, "Dosya düzenleyici", "Klasörleri kurallarla düzenleme", true),
-    s(Sub::Performance, Cat::Advanced, L::Gauge, "Performans", "Çizim yöntemi, performans bilgisi", true),
+    s(Sub::Performance, Cat::Advanced, L::Gauge, "Performans", "Performans bilgisi", true),
     s(Sub::Admin, Cat::Advanced, L::ShieldCheck, "Yönetici izinleri", "Yönetici izni gereken özellikler", true),
     s(Sub::Developer, Cat::Advanced, L::Code, "Geliştirici", "Düzenleyici, Git durumu", true),
     s(Sub::Diagnostics, Cat::Advanced, L::FileText, "Tanılama", "Günlük dosyası, önbellek, betikler", true),
@@ -304,6 +308,7 @@ pub fn arg_of(sub: Sub) -> &'static str {
         Sub::ContextMenu => "contextmenu",
         Sub::Shortcuts => "shortcuts",
         Sub::Scrolling => "scrolling",
+        Sub::HyperMouse => "hypermouse",
         Sub::HyperSearch => "hypersearch",
         Sub::FileSearch => "files",
         Sub::DockGeneral => "dock",
@@ -379,6 +384,8 @@ mod tests {
         assert_eq!(place_from_arg("shell"), Place::cat(Cat::Shell));
         // DirectLook's own "Settings" (its tray menu) opens its page, as it always did (review)
         assert_eq!(place_from_arg("directlook"), Place::sub(Sub::LookWindow));
+        // Edit panel in the control centre opens the page that holds its card (issue 3067)
+        assert_eq!(place_from_arg("shell/dockright"), Place::sub(Sub::DockRight));
         // a sub-page of the old page's category holds what the old page had
         for page in [Page::General, Page::Appearance, Page::Advanced] {
             let old = from_old(page);

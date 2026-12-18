@@ -153,9 +153,10 @@ fn button(id: &'static str, label: &'static str, primary: bool, enabled: bool, p
         .rounded(theme::RADIUS_SM)
         .text_sm()
         .tab_index(0)
-        .when(primary, |d| d.bg(p.accent).text_color(p.accent_text))
+        .when(primary, |d| d.bg(p.accent).text_color(p.accent_text).border_2().border_color(transparent_black()))
         .when(!primary, |d| d.bg(p.hover).border_1().border_color(p.border))
-        .when(enabled, |d| d.cursor_pointer().hover(|s| s.opacity(0.85)))
+        .when(enabled && primary, |d| d.cursor_pointer().hover(|s| p.dialog_primary_hover(s)).active(|s| s.bg(p.dialog_colored_button(p.accent, true))))
+        .when(enabled && !primary, |d| d.cursor_pointer().hover(|s| s.bg(p.dialog_button_hover())).active(|s| s.bg(p.dialog_button_pressed())))
         .when(!enabled, |d| d.opacity(0.45))
         .child(label)
 }

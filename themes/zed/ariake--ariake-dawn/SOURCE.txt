@@ -1,0 +1,5 @@
+Repository: https://github.com/artivilla/zed-ariake-theme
+File: themes/ariake.json
+Commit: 157d17a00321011dff1dad287b8444e449304fc6
+Zed extension: ariake
+Licence: MIT (Copyright (c) 2024 Arti Villa)

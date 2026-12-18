@@ -1,0 +1,5 @@
+Repository: https://github.com/hyperdevstuff/zed-gruvbox-material
+File: themes/gruvbox-material.json
+Commit: 42570496a2997ad9779e7d9dcef24b56ecb0e5bb
+Zed extension: gruvbox-material-mix
+Licence: MIT (Copyright (c) 2025 Hyper)

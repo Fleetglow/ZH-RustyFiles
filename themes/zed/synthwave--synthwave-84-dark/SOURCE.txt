@@ -1,0 +1,5 @@
+Repository: https://github.com/DanielMSchmidt/zed-synthwave
+File: themes/synthwave-84.json
+Commit: e2d20aeb0f4d66f3a88a8e3aef6575ccfc61f085
+Zed extension: synthwave
+Licence: MIT (Copyright (c) 2024 Daniel Schmidt)

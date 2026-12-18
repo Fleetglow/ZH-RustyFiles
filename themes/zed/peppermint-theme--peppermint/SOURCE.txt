@@ -1,0 +1,5 @@
+Repository: https://github.com/sttefaano/peppermint-zed
+File: themes/peppermint.json
+Commit: 742f3f99fdda0955f056380064eea8d7ff6b1d8b
+Zed extension: peppermint-theme
+Licence: MIT (Copyright (c) 2026 Stefano)

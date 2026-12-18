@@ -1,0 +1,5 @@
+Repository: https://github.com/Fyelne/carbonfox-andromeda
+File: themes/carbonfox-andromeda.json
+Commit: aa061d76a5098ab4dff23d01b6e2b1b31c64cea8
+Zed extension: carbonmeda-theme
+Licence: MIT (Copyright (c) 2026 Fyelne)

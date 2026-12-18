@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/mariana-theme-zed
+File: themes/mariana-sublime.json
+Commit: 37721fad2161ee1751939ff1c7aafc5ce7e7309a
+Zed extension: mariana-theme
+Licence: MIT (Copyright (c) 2024 blaqat)

@@ -248,12 +248,14 @@ impl LastKnown {
     }
 }
 
-/// How the real bin is asked: on the shell thread, `None` when it did not answer in time or failed.
-fn ask_the_shell() -> Option<bool> {
-    crate::sta::call(super::SHELL_LIMIT, || crate::recycle::info().ok().map(|(n, _)| n > 0)).flatten()
+/// How the real bin is asked: from its own folders (issue 2113). `SHQueryRecycleBin` on the shared shell thread took half an hour of that
+/// thread for a bin of 125,000 items, and everything else that waits on the thread (the start menu's app list, the dock's
+/// icons, the context menus) waited with it.
+fn ask_the_bin_folders() -> Option<bool> {
+    crate::recycle::is_full()
 }
 
-/// The real settings: the registry, and the Recycle Bin through `SHQueryRecycleBin` on the shell thread.
+/// The real settings: the registry, and the Recycle Bin from its own folders.
 pub struct SystemVirtuals {
     pub registry: Arc<dyn RegRead + Send + Sync>,
     last: LastKnown,
@@ -262,7 +264,7 @@ pub struct SystemVirtuals {
 
 impl SystemVirtuals {
     pub fn new(registry: Arc<dyn RegRead + Send + Sync>) -> Self {
-        SystemVirtuals { registry, last: LastKnown::default(), ask: Arc::new(ask_the_shell) }
+        SystemVirtuals { registry, last: LastKnown::default(), ask: Arc::new(ask_the_bin_folders) }
     }
     /// With another way to ask about the bin (tests: no real bin is touched or even looked at).
     pub fn with_asker(registry: Arc<dyn RegRead + Send + Sync>, ask: Arc<dyn Fn() -> Option<bool> + Send + Sync>) -> Self {

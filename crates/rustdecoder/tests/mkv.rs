@@ -110,6 +110,26 @@ fn small_clusters_and_reserved_index() {
     check_clip("mkv_h264_clusters.mkv", H264, &["-c:a", "aac"], &["-cluster_size_limit", "30000", "-cluster_time_limit", "300", "-reserve_index_space", "4000"], is_aac);
 }
 
+/// Issue 2116: the head-only reading (thumbnails) indexes the first clusters only, and what it has is the start of the full table.
+#[test]
+fn head_only_reading_stops_after_the_first_clusters() {
+    if !have_ffmpeg() {
+        eprintln!("skipped: ffmpeg not found");
+        return;
+    }
+    let clip = make_mkv("mkv_h264_head.mkv", H264, &["-c:a", "aac"], &["-cluster_size_limit", "30000", "-cluster_time_limit", "300"]);
+    let full = mkv::read(&mut File::open(&clip).unwrap()).unwrap();
+    let head = mkv::with_head_only(|| mkv::read(&mut File::open(&clip).unwrap()).unwrap());
+    let (fv, hv) = (full.video().unwrap(), head.video().unwrap());
+    assert!(!hv.samples.is_empty() && hv.samples.len() < fv.samples.len(), "{} of {}", hv.samples.len(), fv.samples.len());
+    for (h, f) in hv.samples.iter().zip(&fv.samples) {
+        assert_eq!((h.offset, h.size, h.key), (f.offset, f.size, f.key));
+    }
+    // (the mode ends with the call)
+    let again = mkv::read(&mut File::open(&clip).unwrap()).unwrap();
+    assert_eq!(again.video().unwrap().samples.len(), fv.samples.len());
+}
+
 #[test]
 fn live_stream_unknown_sizes() {
     check_clip("mkv_h264_live.mkv", H264, &["-c:a", "aac"], &["-live", "1"], is_aac);

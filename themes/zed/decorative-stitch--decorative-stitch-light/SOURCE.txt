@@ -1,0 +1,5 @@
+Repository: https://github.com/keithrowell/zed-theme-decorative-stitch
+File: themes/decorative-stich.json
+Commit: 7393f8584f43b4a5e438e8883bd3ddb3852f8cea
+Zed extension: decorative-stitch
+Licence: MIT (Copyright (c) 2024 kirqe)

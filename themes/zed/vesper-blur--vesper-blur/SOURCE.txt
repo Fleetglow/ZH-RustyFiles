@@ -1,0 +1,5 @@
+Repository: https://github.com/taras-tereschenko/vesper-blur
+File: themes/vesper-blur.json
+Commit: 28d6dfedcbe1e1e905d5df11efe32c8dd36f49c4
+Zed extension: vesper-blur
+Licence: MIT (Copyright (c) 2026 Taras Tereschenko)

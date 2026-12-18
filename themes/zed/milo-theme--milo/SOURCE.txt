@@ -1,0 +1,5 @@
+Repository: https://github.com/hazicy/milo-theme-zed
+File: themes/milo.json
+Commit: 7e77551eed0bfa2035b39cac95814acad3f656fb
+Zed extension: milo-theme
+Licence: MIT (Copyright (c) 2026 hazicy)

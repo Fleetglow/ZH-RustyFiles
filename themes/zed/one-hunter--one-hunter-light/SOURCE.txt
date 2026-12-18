@@ -1,0 +1,5 @@
+Repository: https://github.com/teziovsky/zed-one-hunter-theme
+File: themes/one-hunter.json
+Commit: 5b1e663352df4a95b790cf868e733eaf46ef7829
+Zed extension: one-hunter
+Licence: MIT (Copyright (c) 2024 Jakub Soboczyński)

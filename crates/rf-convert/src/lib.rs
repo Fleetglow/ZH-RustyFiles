@@ -177,7 +177,7 @@ pub fn picture_targets<'a>(exts: impl IntoIterator<Item = &'a str>) -> Vec<Pictu
 }
 
 /// How a picture is written.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PictureOptions {
     /// 1 to 100, for the formats that are [`PictureFormat::lossy`]. 90 is the usual "looks the same" setting.
     pub quality: u8,

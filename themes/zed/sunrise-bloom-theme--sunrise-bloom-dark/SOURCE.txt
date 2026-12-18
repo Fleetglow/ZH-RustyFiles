@@ -1,0 +1,5 @@
+Repository: https://github.com/tejasashinde/sunrise-bloom-theme
+File: themes/sunrise-bloom.json
+Commit: 9555b54720049a8f7750e47dbbc5f2ae5ca102e2
+Zed extension: sunrise-bloom-theme
+Licence: MIT (Copyright (c) 2026 Tejas Shinde)

@@ -1,0 +1,5 @@
+Repository: https://github.com/csalmeida/summercamp-zed-theme
+File: themes/summercamp.json
+Commit: 2681c85b877899746dbae3e0da5de62178310069
+Zed extension: summercamp-theme
+Licence: MIT (Copyright (c) 2026 Cristiano Almeida)

@@ -114,6 +114,23 @@ pub fn judge(t: &Target, live: &[LiveWindow]) -> Verdict {
     Verdict::Valid
 }
 
+/// Whether a window with this rectangle belongs to one of the `wanted` monitors, all of `monitors` being the ones there are: the
+/// monitor it overlaps most, and when it overlaps none (a taskbar parked below the edge) the one whose middle is nearest.
+pub fn on_monitor_of(rect: [i32; 4], monitors: &[[i32; 4]], wanted: &[[i32; 4]]) -> bool {
+    let overlap = |m: &[i32; 4]| -> i64 {
+        let w = (rect[2].min(m[2]) - rect[0].max(m[0])).max(0) as i64;
+        let h = (rect[3].min(m[3]) - rect[1].max(m[1])).max(0) as i64;
+        w * h
+    };
+    let dist = |m: &[i32; 4]| -> i64 {
+        let dx = ((rect[0] + rect[2]) / 2 - (m[0] + m[2]) / 2) as i64;
+        let dy = ((rect[1] + rect[3]) / 2 - (m[1] + m[3]) / 2) as i64;
+        dx * dx + dy * dy
+    };
+    let owner = monitors.iter().max_by_key(|m| (overlap(m), -dist(m)));
+    owner.is_some_and(|o| wanted.contains(o))
+}
+
 /// The windows to hide: taskbar class, Explorer's, visible, with a provable owner.
 pub fn windows_to_hide(live: &[LiveWindow]) -> Vec<Target> {
     live.iter().filter(|w| is_taskbar_class(&w.class) && w.explorer && w.visible && w.pid != 0 && w.start != 0).map(Target::of).collect()
@@ -539,5 +556,25 @@ mod tests {
         assert!(b.allow(0) && b.allow(2_000) && !b.allow(3_000));
         b.reset();
         assert!(b.allow(3_100));
+    }
+}
+
+#[cfg(test)]
+mod on_monitor_tests {
+    use super::on_monitor_of;
+
+    const A: [i32; 4] = [0, 0, 2560, 1440];
+    const B: [i32; 4] = [-1440, -200, 0, 2359];
+
+    #[test]
+    fn a_window_belongs_to_the_monitor_it_overlaps_most_or_is_nearest_to() {
+        let all = [A, B];
+        assert!(on_monitor_of([0, 1392, 2560, 1440], &all, &[A]));
+        assert!(!on_monitor_of([0, 1392, 2560, 1440], &all, &[B]));
+        // parked a few pixels over B's bottom edge, and wholly below it
+        assert!(on_monitor_of([-1440, 2357, 0, 2405], &all, &[B]));
+        assert!(on_monitor_of([-1440, 2400, 0, 2448], &all, &[B]));
+        assert!(!on_monitor_of([-1440, 2400, 0, 2448], &all, &[A]));
+        assert!(!on_monitor_of([0, 0, 10, 10], &[], &[A]));
     }
 }

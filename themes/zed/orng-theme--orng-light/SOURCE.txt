@@ -1,0 +1,5 @@
+Repository: https://github.com/aefly/orng
+File: themes/orng.json
+Commit: dbf228ebd886324676bef85235deeebd61354588
+Zed extension: orng-theme
+Licence: MIT (Copyright (c) 2026 aefly)

@@ -245,13 +245,13 @@ fn arc(c: (f32, f32), r: f32, a0: f32, a1: f32, out: &mut Vec<Point<Pixels>>) {
     }
 }
 
-fn fill(points: &[Point<Pixels>]) -> Option<Path<Pixels>> {
+fn fill(points: &[Point<Pixels>]) -> Option<Path> {
     let mut b = PathBuilder::fill();
     b.add_polygon(points, true);
     b.build().ok()
 }
 
-fn stroke(points: &[Point<Pixels>], width: f32, closed: bool) -> Option<Path<Pixels>> {
+fn stroke(points: &[Point<Pixels>], width: f32, closed: bool) -> Option<Path> {
     let mut b = PathBuilder::stroke(px(width));
     b.add_polygon(points, closed);
     b.build().ok()

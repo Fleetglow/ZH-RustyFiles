@@ -274,6 +274,10 @@ fn basis_changed(then: &Basis, now: Option<Basis>) -> bool {
 fn watch_once(serial: u64, cx: &mut App) -> bool {
     let Some(h) = cx.try_global::<MenuHost>() else { return false };
     let (Some(made), true) = (h.made.as_ref(), h.open && h.serial == serial) else { return false };
+    if crate::snip::active(cx) {
+        cx.global_mut::<MenuHost>().mouse_was_down = geo::any_button_down();
+        return true;
+    }
     let hwnd = made.hwnd;
     let (rect, opened_at, been_front, was_down, then) = (h.rect, h.opened_at, h.been_front, h.mouse_was_down, h.basis);
     if host::is_fullscreen(cx) {
@@ -294,6 +298,10 @@ fn watch_once(serial: u64, cx: &mut App) -> bool {
         let h = cx.global_mut::<MenuHost>();
         h.been_front |= front;
         h.mouse_was_down = down;
+    }
+    // (a screenshot is being taken: the menu stays to be in the picture, as the dock's panels do; see `panel::watch_once`)
+    if fg != 0 && fg != hwnd && rf_win::dock::fullscreen::is_capture_overlay(fg) {
+        return true;
     }
     if outside {
         close(CloseCause::ClickOutside, cx);

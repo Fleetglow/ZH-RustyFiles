@@ -1,0 +1,5 @@
+Repository: https://github.com/Kyoka-Suigetsu/the-forbidden-one
+File: themes/the-forbidden-one.json
+Commit: 6c34e23c90f59fccc2ac6fc3746b5a139ee97dd2
+Zed extension: the-forbidden-one-theme
+Licence: MIT (Copyright (c) 2026 Kyoka-Suigetsu)

@@ -1,0 +1,5 @@
+Repository: https://github.com/VatsalSy/comphy-zed-themes
+File: themes/comphy-crisp-velvet.json
+Commit: e61267343c0fae7ac493781ce85b57719c80b1c5
+Zed extension: comphy-crisp-themes
+Licence: MIT (Copyright (c) 2024 Vatsal Sanjay)

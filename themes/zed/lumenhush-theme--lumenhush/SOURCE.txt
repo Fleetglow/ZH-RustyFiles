@@ -1,0 +1,5 @@
+Repository: https://github.com/pedronhamirre/lumenhush-theme
+File: themes/lumenhush-theme.json
+Commit: 52511499ca78d52dc32833b4e7cbff2adaa25a03
+Zed extension: lumenhush-theme
+Licence: MIT (Copyright (c) 2026 Pedro Nhamirre)

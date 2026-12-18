@@ -1,0 +1,5 @@
+Repository: https://github.com/mertdeveci5/batcave-theme
+File: zed/themes/batcave.json
+Commit: 5f7ae67b4d453bd2b233e2db06787c81e63f81b0
+Zed extension: batcave-theme
+Licence: MIT (Copyright (c) 2025 Mert Deveci)

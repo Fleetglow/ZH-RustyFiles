@@ -1,0 +1,5 @@
+Repository: https://github.com/XiangpengHao/zed-theme-vscode-light-modern
+File: themes/vscode-light-modern.json
+Commit: 571702ad6b9555d24e2002323c901009a5035b26
+Zed extension: vscode-light-modern
+Licence: MIT (Copyright (c) Microsoft Corporation)

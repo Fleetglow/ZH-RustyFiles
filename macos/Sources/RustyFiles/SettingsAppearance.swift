@@ -248,7 +248,11 @@ extension AppSettings {
     /// The command bar's buttons (settings_view.rs "Toolbar buttons"); the optional ones are
     /// off unless asked for.
     enum ToolbarButton: String, CaseIterable {
-        case new, newFolder, cut, copy, paste, rename, share, delete, properties, terminal, hidden, refresh
+        case new, newFolder, cut, copy, paste, rename, share
+        /// Sending the selection in one click, as Finder's AirDrop button does: Ferry's devices
+        /// nearby, or the system's AirDrop window for Apple devices.
+        case ferry, airdrop
+        case delete, properties, terminal, hidden, refresh
         case undo, redo, selectAll, selectNone, invertSelection, extensions, dualPane, shelf
         case filter, sort, view, preview
 
@@ -278,11 +282,13 @@ extension AppSettings {
             case .sort: String(localized: "Sort")
             case .view: String(localized: "View")
             case .preview: String(localized: "Preview pane")
+            case .ferry: String(localized: "Send with Ferry")
+            case .airdrop: "AirDrop"
             }
         }
 
         var optional: Bool {
-            [.newFolder, .terminal, .hidden, .refresh, .undo, .redo, .selectAll, .selectNone, .invertSelection, .extensions, .dualPane, .shelf]
+            [.newFolder, .terminal, .hidden, .refresh, .undo, .redo, .selectAll, .selectNone, .invertSelection, .extensions, .dualPane, .shelf, .ferry, .airdrop]
                 .contains(self)
         }
     }

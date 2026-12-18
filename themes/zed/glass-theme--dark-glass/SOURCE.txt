@@ -1,0 +1,5 @@
+Repository: https://github.com/b4bury/zed-glass
+File: themes/glass.json
+Commit: 3c1f06c9cd9c5095d2bac13f34f396c59ac2d07a
+Zed extension: glass-theme
+Licence: MIT (Copyright (c) 2026 Hleb Bury)

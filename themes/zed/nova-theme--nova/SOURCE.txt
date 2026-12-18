@@ -1,0 +1,5 @@
+Repository: https://github.com/overstarry/zed-nova
+File: themes/nova.json
+Commit: b0b24247c8f073e439c0add9f0623eb9dbb8130f
+Zed extension: nova-theme
+Licence: MIT (Copyright (c) 2026 ming_jiang)

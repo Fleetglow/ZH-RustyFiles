@@ -1,0 +1,5 @@
+Repository: https://github.com/NathanBrodin/zed-vercel-theme
+File: themes/vercel-theme.json
+Commit: fae532ec65669ee293f5a3ea867a528d033a6b06
+Zed extension: vercel-theme
+Licence: MIT (Copyright (c) 2024 Nathan Brodin)

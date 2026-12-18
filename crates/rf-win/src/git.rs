@@ -248,8 +248,10 @@ fn git_cmd(root: &Path) -> Result<Command> {
     Ok(c)
 }
 
+// Matching lists an ignored folder itself without walking everything inside it. Traditional walked
+// large ignored folders on every scan and took about 28 seconds in issue 2569.
 const STATUS: [&str; 7] =
-    ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignored=traditional", "--ignore-submodules=dirty"];
+    ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignored=matching", "--ignore-submodules=dirty"];
 
 /// Added to [`STATUS`] in a partial clone. 1.0 is git's way to write 100% without a `%`, which a chosen program is not given.
 const EXACT_RENAMES: &str = "--find-renames=1.0";
@@ -1516,6 +1518,12 @@ mod tests {
         let o = overrides_from(b"local\0filter.a b.clean\0", true).unwrap();
         let mut c = git_read(root);
         assert!(refused(c.args(&o.args).args(STATUS)).is_some());
+    }
+
+    #[test]
+    fn status_does_not_walk_inside_ignored_folders() {
+        assert!(STATUS.contains(&"--ignored=matching"));
+        assert!(!STATUS.contains(&"--ignored=traditional"));
     }
 
     #[test]

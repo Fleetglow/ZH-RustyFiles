@@ -1,0 +1,5 @@
+Repository: https://github.com/fajriyan/deepz-theme
+File: themes/deepz-twilight.json
+Commit: 74bd407cb2c45b8ffa7fbedafbc36e2b250c0a81
+Zed extension: deepz-theme
+Licence: MIT (Copyright (c) 2026 fajriyan)

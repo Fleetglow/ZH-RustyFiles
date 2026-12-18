@@ -1,0 +1,5 @@
+Repository: https://github.com/youpele52/matte-black-theme
+File: themes/matte-black-theme.json
+Commit: 16481e04e6edd5c381a829ea88e5babc871bb276
+Zed extension: matte-black-theme
+Licence: MIT (Copyright (c) 2025 Youpele)

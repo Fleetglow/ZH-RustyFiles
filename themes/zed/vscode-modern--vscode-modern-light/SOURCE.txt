@@ -1,0 +1,5 @@
+Repository: https://github.com/fabrialberio/zed-vscode-modern-theme
+File: themes/vscode_modern.json
+Commit: 66495b44ace48282b1fb85ece9c53538bb5359eb
+Zed extension: vscode-modern
+Licence: MIT (Copyright (c) 2025 Fabrizio)

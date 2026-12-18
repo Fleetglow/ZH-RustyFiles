@@ -1,0 +1,5 @@
+Repository: https://github.com/pierrenel/replicant
+File: themes/replicant.json
+Commit: 1a74cb3012af5cb955d1344e886e91c61785a26d
+Zed extension: replicant
+Licence: MIT (see LICENSE)

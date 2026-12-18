@@ -1,0 +1,5 @@
+Repository: https://github.com/Smyrnis/united-gnome-theme
+File: themes/phreme.json
+Commit: bd70f9a49956b8050d34844ce9491169facc41bd
+Zed extension: united-gnome
+Licence: MIT (Copyright (c) 2025 Giannis Smyrnis)

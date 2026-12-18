@@ -57,8 +57,15 @@ impl DesktopView {
                 }
             }))
             .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                if this.band.is_some() || this.drag.is_some() || this.press.is_some() {
+                    this.cancel_pointer(cx);
+                    return;
+                }
                 if this.renaming.is_some() {
                     this.cancel_rename(window, cx);
+                } else if crate::cut_marks::cancel() {
+                    // Esc cancels a pending cut before it clears the selection (issue 1927), as in the file list
+                    cx.notify();
                 } else {
                     this.sel.clear();
                     this.notice = None;
@@ -173,6 +180,12 @@ impl DesktopView {
 
     // ---------- mouse: press, band, drag ----------
 
+    pub(super) fn cancel_pointer(&mut self, cx: &mut Context<Self>) {
+        if self.press.take().is_some() | self.band.take().is_some() | self.drag.take().is_some() | self.ext_hover.take().is_some() {
+            cx.notify();
+        }
+    }
+
     pub(super) fn on_tile_down(&mut self, id: &ItemId, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         // an open menu closes on this press at once (a Discord report, 2026-12-10: it sometimes needed a second click): the desktop is
@@ -184,6 +197,9 @@ impl DesktopView {
         self.notice = None;
         self.menu_at.clear();
         self.typing.reset();
+        self.band = None;
+        self.drag = None;
+        self.press = None;
         if self.renaming.is_some() {
             self.commit_rename(window, cx);
         }
@@ -191,7 +207,6 @@ impl DesktopView {
         let mods = Mods { ctrl: ev.modifiers.control, shift: ev.modifiers.shift };
         if !mods.ctrl && !mods.shift && ev.click_count >= 2 {
             self.sel.only(id);
-            self.press = None;
             self.open_item(id, cx);
             cx.notify();
             return;
@@ -203,6 +218,9 @@ impl DesktopView {
 
     pub(super) fn on_tile_right(&mut self, id: &ItemId, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        self.press = None;
+        self.band = None;
+        self.drag = None;
         window.focus(&self.focus, cx);
         if self.renaming.is_some() {
             self.commit_rename(window, cx);
@@ -227,6 +245,8 @@ impl DesktopView {
         self.notice = None;
         self.menu_at.clear();
         self.typing.reset();
+        self.press = None;
+        self.drag = None;
         if self.renaming.is_some() {
             self.commit_rename(window, cx);
         }
@@ -241,6 +261,9 @@ impl DesktopView {
 
     pub(super) fn on_background_right(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.press = None;
+        self.band = None;
+        self.drag = None;
         if self.renaming.is_some() {
             self.commit_rename(window, cx);
         }
@@ -258,23 +281,19 @@ impl DesktopView {
     pub(super) fn on_pointer_move(&mut self, ev: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let pt = self.map.to_canvas(f32::from(ev.position.x), f32::from(ev.position.y));
         let left = ev.pressed_button == Some(MouseButton::Left);
+        if !left {
+            self.cancel_pointer(cx);
+            return;
+        }
         if self.band.is_some() {
-            if left {
-                if let Some(b) = &mut self.band {
-                    b.cur = pt;
-                }
-                self.apply_band();
-            } else {
-                self.band = None;
+            if let Some(b) = &mut self.band {
+                b.cur = pt;
             }
+            self.apply_band();
             cx.notify();
             return;
         }
         if let Some(press) = &self.press {
-            if !left {
-                self.press = None;
-                return;
-            }
             let d = ev.position - press.at;
             if self.drag.is_none() && d.x.abs() + d.y.abs() > px(DRAG_START) {
                 self.begin_drag(window, cx);
@@ -284,12 +303,6 @@ impl DesktopView {
         // drag: it stays here, and where the button comes up decides the monitor (see `finish_drag`)
         let layout_only = self.drag.as_ref().is_some_and(|d| self.layout_only(&d.ids));
         let Some(d) = &mut self.drag else { return };
-        if !left {
-            // the button came up where this window did not see it
-            self.drag = None;
-            cx.notify();
-            return;
-        }
         let vp = window.viewport_size();
         let outside = ev.position.x < px(0.) || ev.position.y < px(0.) || ev.position.x > vp.width || ev.position.y > vp.height;
         // a window over the desktop (a folder, a program, the dock) is not the desktop either: the desktop fills the screen, so the
@@ -358,24 +371,25 @@ impl DesktopView {
     }
 
     pub(super) fn on_pointer_up(&mut self, _ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.band.take().is_some() {
+            self.drag = None;
+            self.press = None;
+            // The press deliberately did not activate the cover (see activation.rs), so a marquee or drag does not take the keyboard
+            // from the program being typed in. A completed background click does: Explorer focuses its desktop on click, and Ctrl+A,
+            // Delete and F2 need that focus. Activate on release, after the gesture, not on the press.
+            if let Some(hwnd) = self.cover.filter(|h| *h != 0)
+                && !rf_win::window::is_foreground(hwnd)
+            {
+                rf_win::desktop::cover::activate(hwnd);
+            }
+            cx.notify();
+            return;
+        }
         if let Some(d) = self.drag.take() {
             self.press = None;
             self.finish_drag(d, window, cx);
             cx.notify();
             return;
-        }
-        if self.band.take().is_some() {
-            // Cover mode: a press on empty space did not activate the window (so that it never takes the keyboard from the user's
-            // program for nothing). If the rubber band picked icons, the keyboard belongs to them now: Delete, F2 and Ctrl+C must
-            // act on the icons just chosen, as they do on Explorer's desktop.
-            // (not `Window::activate_window`: the toolkit's version moves the window back to its first rectangle and sends fake key
-            // presses to win the foreground; ours has just been clicked, which is the right to take it)
-            if let Some(hwnd) = self.cover.filter(|h| *h != 0)
-                && !self.sel.selected.is_empty()
-            {
-                rf_win::desktop::cover::activate(hwnd);
-            }
-            cx.notify();
         }
         if self.press.take().is_some() {
             self.sel.release();
@@ -468,10 +482,10 @@ impl DesktopView {
                 DropAction::HandTo { target, accepts: Accepts::Folder } => self.drop_target_folder(target, &paths, false, false).and_then(|(_, verdict)| verdict.ok()),
                 _ => None,
             };
-            gpui_windows::dnd_hint::set(match drop::effect_of(&action, take_in, into_folder) {
-                Effect::Refused => gpui_windows::dnd_hint::NONE,
-                Effect::Copy => gpui_windows::dnd_hint::COPY,
-                Effect::Move => gpui_windows::dnd_hint::MOVE,
+            gpui_platform_windows::dnd_hint::set(match drop::effect_of(&action, take_in, into_folder) {
+                Effect::Refused => gpui_platform_windows::dnd_hint::NONE,
+                Effect::Copy => gpui_platform_windows::dnd_hint::COPY,
+                Effect::Move => gpui_platform_windows::dnd_hint::MOVE,
             });
         }
         cx.notify();

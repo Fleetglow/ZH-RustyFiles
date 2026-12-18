@@ -1,0 +1,5 @@
+Repository: https://github.com/oxidescheme/zed
+File: themes/oxide.json
+Commit: 726ef608f8991412f980ad460e309ea88e3840ec
+Zed extension: oxide-theme
+Licence: MIT (Copyright (c) 2026 oxidescheme)

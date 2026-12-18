@@ -1,0 +1,5 @@
+Repository: https://github.com/iamanuclearwarhead/zed-dusty-plum
+File: themes/dusty_plum.json
+Commit: 35b7c3810fd2269ff55f4e9e300c82ceed386b32
+Zed extension: dusty-plum-theme
+Licence: MIT (Copyright (c) 2026 larp)

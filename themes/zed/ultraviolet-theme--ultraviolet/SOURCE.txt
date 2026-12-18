@@ -1,0 +1,5 @@
+Repository: https://github.com/Gurvirr/zed-ultraViolet
+File: themes/ultraViolet.json
+Commit: e73ae76c6c9258c495a398a08014b288280732ea
+Zed extension: ultraviolet-theme
+Licence: MIT (Copyright (c) 2026 Gurvir Randhawa)

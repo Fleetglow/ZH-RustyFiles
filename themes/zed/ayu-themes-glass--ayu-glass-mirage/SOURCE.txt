@@ -1,0 +1,5 @@
+Repository: https://github.com/jansol/zed-ayu-glass
+File: themes/ayu-glass.json
+Commit: fe3fc57e93e96539b110f33ebdbc46f0fee57728
+Zed extension: ayu-themes-glass
+Licence: MIT (Copyright (c) 2025 jansol)

@@ -1,0 +1,5 @@
+Repository: https://github.com/gentrithalili1/gh44-theme
+File: zed/themes/gh44.json
+Commit: 9fa28d92bbf5b493a63bd9cd2fc359055438ef58
+Zed extension: gh44-theme
+Licence: MIT (Copyright (c) 2026 Gentrit Halili)

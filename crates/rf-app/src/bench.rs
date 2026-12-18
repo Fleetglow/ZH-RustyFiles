@@ -992,15 +992,16 @@ mod live_all {
                 };
                 let m = runs[k].iter().min_by(|a, b| (a.settled_ms - mid).abs().total_cmp(&(b.settled_ms - mid).abs())).unwrap();
                 eprintln!(
-                    "  {name:32} {:>7.0} ms  window {:>6.0} ms  cpu {:>6.0} ms  memory {:>4} MB  runs {:?}{}",
+                    "  {name:32} {:>7.0} ms  window {:>6.0} ms  cpu {:>6.0} ms  memory {:>4} MB  processes {}  runs {:?}{}",
                     m.settled_ms,
                     m.window_ms,
                     m.cpu_ms,
                     m.private_ws >> 20,
+                    m.processes,
                     ms.iter().map(|v| v.round()).collect::<Vec<_>>(),
                     if runs[k].iter().any(|r| r.timed_out) { "  (timed out)" } else { "" }
                 );
-                row.insert(name.to_string(), serde_json::json!({ "ms": m.settled_ms, "window_ms": m.window_ms, "cpu_ms": m.cpu_ms, "memory_mb": m.private_ws >> 20, "runs": ms, "shared": m.shared }));
+                row.insert(name.to_string(), serde_json::json!({ "ms": m.settled_ms, "window_ms": m.window_ms, "cpu_ms": m.cpu_ms, "memory_mb": m.private_ws >> 20, "processes": m.processes, "runs": ms, "shared": m.shared }));
             }
             out.insert(t.folder().to_string(), serde_json::Value::Object(row));
         }

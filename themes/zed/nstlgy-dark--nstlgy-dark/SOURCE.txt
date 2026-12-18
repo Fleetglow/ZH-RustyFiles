@@ -1,0 +1,5 @@
+Repository: https://github.com/nstlgy/zed-nstlgy-dark
+File: themes/nstlgy-dark.json
+Commit: 8ac1dcf5d763b33a3e973fae062d945b75313b91
+Zed extension: nstlgy-dark
+Licence: MIT (Copyright (c) 2024 nstlgy)

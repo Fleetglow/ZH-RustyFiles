@@ -1,0 +1,5 @@
+Repository: https://github.com/0x96f-org/0x96f-zed-theme
+File: themes/0x96f-theme.json
+Commit: f6c54c16627d42244bff0f272f1d01eafd7178e1
+Zed extension: 0x96f
+Licence: MIT (Copyright (c) 2026 Filip)

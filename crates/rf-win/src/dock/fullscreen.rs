@@ -8,11 +8,58 @@
 //! e.g. SDL / Source 2 games in borderless full-screen mode).
 
 use super::layout::Rect;
+use std::sync::RwLock;
+
+/// Programs whose windows never count as full-screen applications, whatever they cover (setting `dock_fullscreen_ignored_apps`):
+/// a DAW that paints its own title bar over the whole monitor, a screenshot tool's overlay. Lower-case file names, `.exe` added.
+static IGNORED: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// Parses the setting's text: file names separated by commas or semicolons, `.exe` optional, case ignored.
+pub fn parse_ignored(list: &str) -> Vec<String> {
+    list.split([',', ';'])
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .map(|s| if s.ends_with(".exe") { s } else { format!("{s}.exe") })
+        .collect()
+}
+
+/// Sets the programs the full-screen test leaves alone (see [`IGNORED`]).
+pub fn set_ignored_apps(list: &str) {
+    let parsed = parse_ignored(list);
+    if let Ok(mut g) = IGNORED.write() {
+        *g = parsed;
+    }
+}
+
+/// Whether process `pid` runs one of the ignored programs.
+fn is_ignored_process(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let Ok(list) = IGNORED.read() else { return false };
+    if list.is_empty() || pid == 0 {
+        return false;
+    }
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut buf = [0u16; 1024];
+        let mut n = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(h);
+        if !ok {
+            return false;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]).to_ascii_lowercase();
+        let file = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        list.iter().any(|x| x == file)
+    }
+}
 
 /// What the decision needs to know about the window in front.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Foreground {
     pub rect: Rect,
+    /// A window of a program the user listed in `dock_fullscreen_ignored_apps`: never full screen.
+    pub ignored: bool,
     /// The desktop, the taskbar, the Start menu or another piece of the shell.
     pub shell: bool,
     /// A window of this process (the islands themselves, the app's own windows).
@@ -27,13 +74,105 @@ pub struct Foreground {
     pub borderless_popup: bool,
     /// An `ApplicationFrameWindow`: the frame every UWP app lives in.
     pub uwp_frame: bool,
+    /// A screen-capture program's overlay ([`is_capture_overlay`]).
+    pub capture: bool,
+}
+
+/// The programs whose screenshot overlay covers the monitor for a moment and takes the foreground (Win+Shift+S, Print Screen):
+/// Windows 11's Snipping Tool, the older screen clipping host and Snip & Sketch. Windows' taskbar and its open flyouts stay as they
+/// are under that overlay, and so a screenshot is expected to show the dock as it is: hiding it for "a full-screen app" took it out
+/// of every screenshot. Matched by the program's file name (the overlay's class, `XamlWindow`, is any WinUI 3 app's). Print Screen
+/// may belong to another program than Windows' own: Photoshop Express (`PSExpressCore.exe`, whose "ScreenshotWindow" is a
+/// borderless topmost window on every monitor, seen on a user's PC where Print Screen closed the open panel), and the capture tools
+/// people bind to it in its place (issue 2819: PixPin's shortcut took the foreground while its overlay was up, and the dock went out
+/// of the picture with the area the user was picking).
+pub const CAPTURE_EXES: [&str; 9] = [
+    "SnippingTool.exe",
+    "ScreenClippingHost.exe",
+    "ScreenSketch.exe",
+    "PSExpressCore.exe",
+    "ShareX.exe",
+    "Greenshot.exe",
+    "Lightshot.exe",
+    "flameshot.exe",
+    "PixPin.exe",
+];
+
+/// Whether `path` (a program's path or file name) is one of [`CAPTURE_EXES`].
+pub fn is_capture_exe(path: &str) -> bool {
+    let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    CAPTURE_EXES.iter().any(|e| e.eq_ignore_ascii_case(name))
+}
+
+/// Whether window `hwnd` belongs to a screen-capture program. The answer for the last window asked is kept (the dock asks every
+/// half second and the panels more often; the overlay is one window while it is up), so the program is looked up once per window.
+pub fn is_capture_window(hwnd: isize) -> bool {
+    use std::sync::Mutex;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    static LAST: Mutex<Option<(isize, u32, bool)>> = Mutex::new(None);
+    if hwnd == 0 {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid)) };
+    if pid == 0 {
+        return false;
+    }
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((h, p, yes)) = *last
+        && h == hwnd
+        && p == pid
+    {
+        return yes;
+    }
+    // (a program whose file cannot be read, a protected one, is remembered as not a capture: its window is not asked again every poll)
+    let yes = crate::tasklist::exe_of(pid).is_some_and(|exe| is_capture_exe(&exe.to_string_lossy()));
+    *last = Some((hwnd, pid, yes));
+    yes
+}
+
+/// Whether `hwnd` is a screen-capture program's OVERLAY: one of its windows that is topmost and covers its whole monitor. The program's
+/// own editor window (Snipping Tool's, Photoshop Express's) is an ordinary window, maximised or not, and a dock panel must close when a
+/// click goes to it like to any other. (Not "no title bar": Snipping Tool's WinUI overlay keeps the caption bits, `0x00C00000`.)
+pub fn is_capture_overlay(hwnd: isize) -> bool {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, WS_EX_TOPMOST};
+    if !is_capture_window(hwnd) {
+        return false;
+    }
+    let h = HWND(hwnd as *mut _);
+    let mut r = RECT::default();
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    // SAFETY: plain reads of a window's and its monitor's rectangles; a window that went meanwhile fails and is no overlay.
+    unsafe {
+        if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+            return false;
+        }
+        if GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return false;
+        }
+    }
+    let m = mi.rcMonitor;
+    Rect::new(r.left, r.top, r.right, r.bottom).covers(&Rect::new(m.left, m.top, m.right, m.bottom))
 }
 
 /// The frame window of every UWP app.
 pub const UWP_FRAME_CLASS: &str = "ApplicationFrameWindow";
 
 /// Window classes of the shell: they may cover the whole screen without being a full-screen application.
-pub const SHELL_CLASSES: [&str; 8] = [
+///
+/// `Shell_LightDismissOverlay` is the invisible, click-catching sheet Windows lays over every monitor behind the clipboard (Win+V)
+/// and emoji (Win+.) panels so a click outside closes them: it covers the screen without a title bar, so it looked like a full-screen
+/// program and the dock hid on the monitors where the panel was not (issues 1538, 1695).
+///
+/// `#32769` is the desktop window itself, the root of every other: visible, without a title bar, as large as the primary monitor. No
+/// walk over the windows meets it, but a chain of owners can end at it: Zoom makes it the owner of its thumbnail's windows while the
+/// meeting is minimised, so the thumbnail in front was taken for a dialog of a full-screen Zoom (issue 2944).
+pub const SHELL_CLASSES: [&str; 10] = [
+    "#32769",
+    "Shell_LightDismissOverlay",
     "Progman",
     "WorkerW",
     "Shell_TrayWnd",
@@ -53,7 +192,7 @@ pub fn is_shell_class(class: &str) -> bool {
 /// rectangle (not its work area).
 pub fn is_fullscreen(fg: Option<&Foreground>, monitor: Rect) -> bool {
     let Some(fg) = fg else { return false };
-    if fg.shell || fg.own || fg.maximized_frame {
+    if fg.shell || fg.own || fg.ignored || fg.maximized_frame || fg.capture {
         return false;
     }
     if monitor.width() <= 0 || monitor.height() <= 0 || !fg.rect.covers(&monitor) {
@@ -154,6 +293,7 @@ pub(crate) fn window_info(h: windows::Win32::Foundation::HWND) -> Option<Foregro
         let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
         Some(Foreground {
             rect: Rect::new(r.left, r.top, r.right, r.bottom),
+            ignored: pid != GetCurrentProcessId() && is_ignored_process(pid),
             // (our own desktop's cover windows are the desktop: never a full-screen application, whichever process asks - the first
             // test knows this process's covers, the second reads the mark every cover of a build with this change carries, so that the
             // cover of ANOTHER host process of such a build is not taken for a game either. A cover of an older build carries no mark
@@ -164,6 +304,7 @@ pub(crate) fn window_info(h: windows::Win32::Foundation::HWND) -> Option<Foregro
             maximized_frame: has_maximized_frame(style),
             borderless_popup: is_borderless_popup(style),
             uwp_frame: class.eq_ignore_ascii_case(UWP_FRAME_CLASS),
+            capture: is_capture_overlay(h.0 as isize),
         })
     }
 }
@@ -408,6 +549,13 @@ fn topmost_on_monitor(monitor: Rect) -> bool {
     false
 }
 
+/// Whether a program holds the screen in exclusive Direct3D full screen (`QUNS_RUNNING_D3D_FULL_SCREEN`): nothing may be drawn over it
+/// without breaking it (HyperIsland stays away then; over a borderless full-screen window it may show).
+pub fn exclusive_d3d() -> bool {
+    use windows::Win32::UI::Shell::{QUNS_RUNNING_D3D_FULL_SCREEN, SHQueryUserNotificationState};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
 /// Whether a full-screen application is in front on the primary monitor right now. Cheap (a few window calls): fine to call every
 /// half second or on every foreground change.
 pub fn on_primary() -> bool {
@@ -424,13 +572,46 @@ mod tests {
     fn fg(rect: Rect) -> Foreground {
         Foreground {
             rect,
+            ignored: false,
             shell: false,
             own: false,
             caption: false,
             maximized_frame: false,
             borderless_popup: false,
             uwp_frame: false,
+            capture: false,
         }
+    }
+
+    #[test]
+    fn a_screenshot_overlay_is_never_full_screen() {
+        // (Snipping Tool's overlay: a borderless window over the whole monitor, in front while the user picks the area)
+        assert!(!is_fullscreen(Some(&Foreground { capture: true, ..fg(MON) }), MON));
+    }
+
+    #[test]
+    fn capture_programs_are_known_by_their_file_name() {
+        assert!(is_capture_exe(r"C:\Program Files\WindowsApps\Microsoft.ScreenSketch_11.2609.15.0_x64__8wekyb3d8bbwe\SnippingTool\SnippingTool.exe"));
+        assert!(is_capture_exe("snippingtool.EXE"));
+        assert!(is_capture_exe(r"C:\Windows\SystemApps\x\ScreenClippingHost.exe"));
+        assert!(!is_capture_exe(r"C:\Windows\notepad.exe"));
+        assert!(!is_capture_exe("SnippingToolX.exe"));
+        // (Print Screen bound to Photoshop Express)
+        assert!(is_capture_exe(r"C:\Program Files\WindowsApps\AdobeSystemsIncorporated.AdobePhotoshopExpress_6.11.0.0_x64__mtcwf2zmmt10c\PSExpressCore.exe"));
+        assert!(is_capture_exe("sharex.exe"));
+        // (issue 2819: PixPin's screenshot shortcut)
+        assert!(is_capture_exe(r"C:\Program Files\PixPin\PixPin.exe"));
+        assert!(!is_capture_window(0));
+    }
+
+    #[test]
+    fn the_clipboard_panels_click_catcher_is_not_a_full_screen_program() {
+        assert!(is_shell_class("Shell_LightDismissOverlay"));
+        // (what was measured: a 4000 px popup without a caption from ShellAppRuntime, over the whole primary monitor)
+        let mut f = fg(Rect::new(-618, -618, 3382, 3382));
+        f.caption = false;
+        f.shell = is_shell_class("Shell_LightDismissOverlay");
+        assert!(!is_fullscreen(Some(&f), Rect::new(0, 0, 2560, 1440)));
     }
 
     #[test]
@@ -490,6 +671,18 @@ mod tests {
     }
 
     #[test]
+    fn an_ignored_program_is_never_full_screen() {
+        // FL Studio: a borderless WS_POPUP painting its own title bar over the whole monitor
+        assert!(!is_fullscreen(Some(&Foreground { ignored: true, borderless_popup: true, ..fg(MON) }), MON));
+    }
+
+    #[test]
+    fn the_ignored_list_is_parsed_leniently() {
+        assert_eq!(parse_ignored(" FL64.exe, lightshot ;; Game.EXE "), ["fl64.exe", "lightshot.exe", "game.exe"]);
+        assert!(parse_ignored("  ").is_empty());
+    }
+
+    #[test]
     fn the_desktop_the_shell_and_ourselves_are_never_full_screen() {
         assert!(!is_fullscreen(Some(&Foreground { shell: true, ..fg(MON) }), MON));
         assert!(!is_fullscreen(Some(&Foreground { own: true, ..fg(MON) }), MON));
@@ -515,6 +708,15 @@ mod tests {
         assert!(has_maximized_frame(0x0100_0000 | 0x0004_0000 | 0x1000_0000));
         assert!(!has_maximized_frame(0x0100_0000), "maximised without a sizing frame (a game)");
         assert!(!has_maximized_frame(0x0004_0000), "a sizing frame without being maximised");
+    }
+
+    /// Read-only: the desktop window covers the primary monitor, visible and without a title bar, and a program can make it the owner
+    /// of its windows: Zoom does for its thumbnail while the meeting is minimised, and a click on it hid the dock (issue 2944).
+    #[test]
+    fn the_desktop_window_at_the_end_of_an_owner_chain_is_not_a_full_screen_program() {
+        use windows::Win32::UI::WindowsAndMessaging::GetDesktopWindow;
+        let desktop = window_info(unsafe { GetDesktopWindow() }).expect("the desktop window can be measured");
+        assert!(!is_fullscreen(Some(&desktop), desktop.rect), "{desktop:?}");
     }
 
     /// Read-only: a window that is nobody's cover carries no mark (the real marked case needs a window, which no test here shows).

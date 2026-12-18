@@ -1,0 +1,5 @@
+Repository: https://github.com/Nidal-Bakir/zed-the-best-theme
+File: themes/the-best-theme.json
+Commit: 0c0d01ce6969fa2c320f6319250f41b660b5db87
+Zed extension: the-best-theme
+Licence: MIT (Copyright (c) 2025 Nidal Bakir)

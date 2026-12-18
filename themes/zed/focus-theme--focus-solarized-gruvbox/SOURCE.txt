@@ -1,0 +1,5 @@
+Repository: https://github.com/jigyansunanda/focus
+File: themes/Focus.json
+Commit: 18f71c95651ac3aaa019bcacf4377c44dfab7b8a
+Zed extension: focus-theme
+Licence: MIT (Copyright (c) 2024 Jigyansu Nanda)

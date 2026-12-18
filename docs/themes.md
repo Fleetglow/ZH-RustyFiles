@@ -64,7 +64,7 @@ this theme folder's pictures win and the pack fills what this folder does not de
 
 ## Themes from the community
 
-People share their themes in the theme-sharing channel of the [rustyfiles Discord](https://discord.gg/K2banZ36zJ).
+People share their themes in the theme-sharing channel of the [rustyfiles Discord](https://discord.gg/rustyfiles).
 Each theme goes in its own folder under `themes\` and pick it in Settings › Appearance › Theme folder.
 
 - [Catppuccin](https://discord.com/channels/1568794266015244319/1579612608552636537/1579626855357612043)

@@ -1,0 +1,5 @@
+Repository: https://github.com/Al-Pharaday/zed-theme-railgun
+File: themes/railgun.json
+Commit: e60b4731ffc7de397df756c38ded82e1106a208c
+Zed extension: railgun
+Licence: MIT (Copyright (c) 2023 Dracula Theme)

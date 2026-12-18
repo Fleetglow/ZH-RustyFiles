@@ -345,7 +345,8 @@ impl Drop for Endpoint {
     }
 }
 
-unsafe fn device_id(dev: &IMMDevice) -> Option<String> {
+/// A device's id (also the mixer's, `appvolume`, which lists every output device with its own level).
+pub(crate) unsafe fn device_id(dev: &IMMDevice) -> Option<String> {
     unsafe {
         let p = dev.GetId().ok()?;
         let s = p.to_string().ok();
@@ -354,7 +355,7 @@ unsafe fn device_id(dev: &IMMDevice) -> Option<String> {
     }
 }
 
-unsafe fn friendly_name(dev: &IMMDevice) -> Option<String> {
+pub(crate) unsafe fn friendly_name(dev: &IMMDevice) -> Option<String> {
     unsafe {
         let store = dev.OpenPropertyStore(STGM_READ).ok()?;
         let v = store.GetValue(&PKEY_Device_FriendlyName).ok()?;

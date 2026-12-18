@@ -1,0 +1,5 @@
+Repository: https://github.com/xandertaylorx/crooli-dark-theme
+File: themes/crooli-dark.json
+Commit: f8bd9823cdeaf3beead93e64c6f34dc3b40bc87f
+Zed extension: crooli-dark-theme
+Licence: MIT (Copyright (c) 2026 TizTech)

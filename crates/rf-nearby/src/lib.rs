@@ -643,13 +643,11 @@ impl Inner {
         self.cancelled.lock().unwrap_or_else(|e| e.into_inner()).contains(&tid)
     }
 
-    fn addrs_of(&self, peer_id: &str) -> Option<Vec<SocketAddr>> {
+    pub(crate) fn addrs_of(&self, peer_id: &str) -> Option<Vec<SocketAddr>> {
         let peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         let s = peers.get(peer_id)?;
-        // IPv4 first: an IPv6 link-local address needs its interface, which a plain address can't carry
-        let mut addrs: Vec<IpAddr> = s.addrs.clone();
-        addrs.sort_by_key(|a| a.is_ipv6());
-        Some(addrs.into_iter().map(|a| SocketAddr::new(a, s.port)).collect())
+        let v6 = self.endpoint.local_addr().is_ok_and(|a| a.is_ipv6());
+        Some(usable_addrs(&s.addrs, s.port, v6))
     }
 
     pub(crate) fn peer_seen(&self, seen: discovery::Seen) {
@@ -768,6 +766,34 @@ impl Inner {
 
     fn notify_peers(&self) {
         self.listener.peers_changed(self.peer_list());
+    }
+}
+
+/// The addresses of a device this endpoint can reach, IPv4 first: an IPv6 link-local address needs its interface, which a plain
+/// address can't carry. An IPv4 endpoint cannot send to an IPv6 address at all ("invalid remote address"), and a Mac's first
+/// announcement can hold its IPv6 address alone, its IPv4 one coming a few seconds later: such an address is left out, so the
+/// sender waits for the IPv4 one instead of failing (the first Windows to Mac transfer, 2026-12-13).
+fn usable_addrs(addrs: &[IpAddr], port: u16, endpoint_v6: bool) -> Vec<SocketAddr> {
+    let mut addrs: Vec<IpAddr> = addrs.iter().copied().filter(|a| endpoint_v6 || a.is_ipv4()).collect();
+    addrs.sort_by_key(|a| a.is_ipv6());
+    addrs.into_iter().map(|a| SocketAddr::new(a, port)).collect()
+}
+
+#[cfg(test)]
+mod addr_tests {
+    use super::usable_addrs;
+    use std::net::{IpAddr, SocketAddr};
+
+    #[test]
+    fn an_ipv4_endpoint_is_given_ipv4_addresses_only() {
+        let v6: IpAddr = "2a02:ff0:2a10:6bc:4816:8fd:ee8f:95a7".parse().unwrap();
+        let v4: IpAddr = "192.168.1.20".parse().unwrap();
+        // a Mac's first announcement, its IPv6 address alone: nothing to try yet
+        assert!(usable_addrs(&[v6], 55771, false).is_empty());
+        // the IPv4 address once it came
+        assert_eq!(usable_addrs(&[v6, v4], 55771, false), vec![SocketAddr::new(v4, 55771)]);
+        // a dual-stack endpoint keeps both, IPv4 first
+        assert_eq!(usable_addrs(&[v6, v4], 1, true), vec![SocketAddr::new(v4, 1), SocketAddr::new(v6, 1)]);
     }
 }
 

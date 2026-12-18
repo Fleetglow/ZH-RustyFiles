@@ -4,6 +4,6 @@
 
 **What this changes**
 
-**How I tried it** (Windows version, the steps; a picture for anything visible)
+**How I tried it** (Windows version, the steps; a screenshot, or a short GIF for anything that moves. Please try it yourself if you can: a change we have seen working is merged sooner.)
 
 **What I did not try**

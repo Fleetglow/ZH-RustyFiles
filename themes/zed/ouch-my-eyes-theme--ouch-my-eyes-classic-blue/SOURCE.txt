@@ -1,0 +1,5 @@
+Repository: https://github.com/KevBeltrao/ouch-my-eyes-theme
+File: zed/themes/ouch-my-eyes.json
+Commit: 181474ec42209cc523b794266536066512a2d5c3
+Zed extension: ouch-my-eyes-theme
+Licence: MIT (Copyright (c) 2024 Kevin Beltrão)

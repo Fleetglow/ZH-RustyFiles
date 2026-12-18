@@ -1,0 +1,5 @@
+Repository: https://github.com/jbisits/penumbra-zed
+File: themes/penumbra.json
+Commit: ec741f6049e68fcdc4ebbaf4b93a25455c859125
+Zed extension: penumbra
+Licence: MIT (Copyright (c) 2024 Josef Bisits)

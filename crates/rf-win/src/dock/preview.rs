@@ -253,6 +253,21 @@ pub fn beside_icon(icon_center: i32, glass_left: i32, size: (f32, f32), scale: f
     Rect::from_xywh(right - w, top, w, h)
 }
 
+/// The rectangle (device px, screen coordinates) of a menu of `size` logical px opened by a right click on a bottom dock's empty glass
+/// at `cursor`: as a context menu, its bottom left corner at the pointer, opening upward, or its bottom right corner there when it has
+/// no room on the pointer's right. Kept inside the monitor's `work` area sideways and at its top (a tall menu is cut to the room above
+/// the pointer); its bottom may lie over the dock's band, below the work area, where the pointer is. [`above_icon`] is for a pop-up that
+/// comes from an icon: it leaves the room an icon grows into above the glass, and on the empty glass that room and the pointer's
+/// distance from the glass's top edge were a gap between the pointer and the menu (issue 2069).
+pub fn at_pointer(cursor: (i32, i32), size: (f32, f32), scale: f32, work: Rect) -> Rect {
+    let w = px(size.0, scale).clamp(1, work.width().max(1));
+    let bottom = cursor.1.max(work.top + 1);
+    let h = px(size.1, scale).clamp(1, bottom - work.top);
+    let left = if cursor.0 + w <= work.right { cursor.0 } else { cursor.0 - w };
+    let left = left.clamp(work.left, (work.right - w).max(work.left));
+    Rect::from_xywh(left, bottom - h, w, h)
+}
+
 /// The room above the dock's glass for a pop-up, logical px (what [`above_icon`] shortens a tall pop-up to).
 pub fn room_above(glass_top: i32, scale: f32, dock: f32, work: Rect) -> f32 {
     let room = (glass_top - px(icon_gap(dock), scale) - work.top).max(1);
@@ -807,6 +822,22 @@ mod tests {
         let r = above_icon(900, 1_500, (200.0, 100.0), 1.5, 1.0, Rect::new(0, 0, 2_880, 1_548));
         assert_eq!((r.width(), r.height()), (300, 150));
         assert_eq!(r.bottom, 1_500 - 24, "16 px at 150 %");
+    }
+
+    #[test]
+    fn a_menu_on_the_empty_glass_opens_at_the_pointer() {
+        // the pointer on the glass, below the work area (in the dock's band): the menu's bottom left corner is the pointer (issue 2069)
+        let r = at_pointer((1_000, 1_420), (268.0, 400.0), 1.25, WORK);
+        assert_eq!((r.width(), r.height()), (335, 500));
+        assert_eq!((r.left, r.bottom), (1_000, 1_420));
+        // no room on the pointer's right: its bottom right corner is the pointer
+        let r = at_pointer((2_500, 1_420), (268.0, 400.0), 1.0, WORK);
+        assert_eq!((r.right, r.bottom), (2_500, 1_420));
+        // a menu taller than the room above the pointer is cut to it and a wide one kept on the monitor
+        let work = Rect::new(-1_440, -400, 0, 2_100);
+        let r = at_pointer((-1_400, -100), (300.0, 900.0), 1.0, work);
+        assert_eq!((r.top, r.bottom), (-400, -100));
+        assert!(work.covers(&r), "{r:?}");
     }
 
     // ---- the cards

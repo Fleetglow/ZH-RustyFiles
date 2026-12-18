@@ -116,7 +116,15 @@ pub fn panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
 /// [`panel_fill`] for the dock's popups: with Settings > Dock > "Flat background" a popup that has no glass is a solid panel, not
 /// the dense see-through one (there is nothing blurred behind it, and the switch asks for no glass at all).
 pub fn dock_panel_fill(dark: bool, fallback: bool) -> gpui_kit::Hsla {
-    flat_panel_fill(dark, fallback, crate::dock::look::plain())
+    let flat = crate::dock::look::plain() || crate::dock::look::popup_no_glass();
+    if crate::dock::look::follows_app_theme() && fallback {
+        let p = crate::dock::look::app_theme(dark);
+        let (rgb, _) = crate::dock::look::solid_bar_rgb(&p);
+        let mut c: gpui_kit::Hsla = gpui_kit::rgb(rgb).into();
+        c.a = if crate::dock::look::plain() || !crate::settings::glass_available() { 1.0 } else { 0.94 };
+        return c;
+    }
+    flat_panel_fill(dark, fallback, flat)
 }
 
 fn flat_panel_fill(dark: bool, fallback: bool, flat: bool) -> gpui_kit::Hsla {
@@ -187,14 +195,22 @@ impl PopupGlass {
     }
 
     fn flat_or(hwnd: isize, glassy: impl FnOnce() -> PopupGlass) -> PopupGlass {
-        if crate::dock::look::plain() {
+        if crate::dock::look::plain() || crate::dock::look::popup_no_glass() {
             return Self::without_glass(hwnd);
         }
         glassy()
     }
 
     /// A popup that never gets glass: it keeps its plain fill and the engine is not asked.
+    /// While the dock follows the app's theme a dock panel's window is reused across opens and may still hold the glass of a HyperGlass material the
+    /// user just switched away from, so that glass is taken off first.
     fn without_glass(hwnd: isize) -> PopupGlass {
+        if hwnd != 0 && crate::dock::look::follows_app_theme() {
+            rf_win::glass::detach(hwnd);
+            crate::glass::set_liquid_popup(hwnd, false);
+        }
+        // (a window kept from an earlier glass may still carry its capture exclusion: issue 2125)
+        rf_win::glass::lift_leftover_exclusion(hwnd);
         let mut g = PopupGlass { hwnd, machine: Machine::default(), started: Instant::now(), attached: false, gave_up: true };
         g.machine.attach_failed(0);
         g

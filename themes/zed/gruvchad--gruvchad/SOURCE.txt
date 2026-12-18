@@ -1,0 +1,5 @@
+Repository: https://github.com/hey-ewan/zed-gruvchad
+File: themes/gruvchad.json
+Commit: 1616ff9b7719efc8b6eb3fb3a3f7e38470557929
+Zed extension: gruvchad
+Licence: MIT (Copyright (c) 2025 notxorand)

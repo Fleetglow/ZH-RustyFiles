@@ -1,0 +1,5 @@
+Repository: https://github.com/zphrs/forest-cottage-theme-zed
+File: themes/classy-zed.json
+Commit: a5d6bd4390dc98a2feff2d582eb68ec5aaa1c257
+Zed extension: forest-cottage-theme
+Licence: MIT (Copyright 2026 zphrs)

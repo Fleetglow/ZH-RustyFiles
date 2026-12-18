@@ -1,0 +1,5 @@
+Repository: https://github.com/phisch/phine-zed
+File: themes/phine.json
+Commit: 301c017eaf8dda1fffdaa749952599de84ef6eb1
+Zed extension: phine-theme
+Licence: MIT (Copyright (c) 2024 Philipp Schaffrath)

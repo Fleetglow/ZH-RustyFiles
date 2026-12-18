@@ -1,0 +1,5 @@
+Repository: https://github.com/hnatiukr/zed-mariana-theme
+File: themes/mariana.json
+Commit: f1fd52ed025b7aa64b8bcae5f32b1ec02d7e1505
+Zed extension: sublime-mariana-theme
+Licence: MIT (Copyright (c) 2025 Roman Hnatiuk)

@@ -1,0 +1,5 @@
+Repository: https://github.com/b6k-dev/zed-templeos-theme
+File: themes/templeos.json
+Commit: 64814f8b8870bbb78b75e239626bea77f394f3e9
+Zed extension: templeos-theme
+Licence: MIT (Copyright (c) 2026 Maciej)

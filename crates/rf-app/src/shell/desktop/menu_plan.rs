@@ -36,6 +36,10 @@ pub struct ItemCtx {
     pub bin_full: bool,
     /// The bin on screen is the user's real one seen from a scratch desktop: it may not be emptied from there (`policy::empty_bin`).
     pub bin_locked: bool,
+    /// The Compress row is switched on in Settings (issue 2094: the desktop menu had none of its own).
+    pub compress: bool,
+    /// Offering "Pin to dock" is supported for the single selected item in the live shell host.
+    pub dock_pin: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,11 +49,15 @@ pub enum ItemCmd {
     OpenLocation,
     /// The shell's "Open with" dialog: one file.
     OpenWith,
+    /// Pin a virtual icon (such as This PC), folder, shortcut, or app to the dock.
+    PinToDock,
     /// A shortcut (.lnk) to each selected file or folder, made on the user's Desktop.
     CreateShortcut,
     /// Empty the Recycle Bin (Windows asks first).
     EmptyBin,
     CopyPath,
+    /// Compress the selection the way a file window does: a click makes the format chosen in Settings (issue 2094).
+    Compress,
     Properties,
 }
 
@@ -99,8 +107,16 @@ pub fn item_menu(sel: &[Kind], ctx: ItemCtx) -> Vec<Row<ItemCmd>> {
         // the shortcut goes on the user's own Desktop, also for an item of the Public one
         open.push(Row::Cmd(CreateShortcut, !ctx.read_only));
     }
+    // (issue 2094: without a row of our own the only Compress here was Windows' own under Show more options, and that one
+    // makes ZIP whatever the Clicking Compress setting says)
+    if files && ctx.compress {
+        open.push(Row::Cmd(Compress, !ctx.read_only));
+    }
     if one_virtual == Some(VirtualKind::RecycleBin) {
         open.push(Row::Cmd(EmptyBin, ctx.bin_full && !ctx.read_only && !ctx.bin_locked));
+    }
+    if single && ctx.dock_pin {
+        open.push(Row::Cmd(PinToDock, true));
     }
     let mut info = Vec::new();
     if files {
@@ -128,7 +144,11 @@ pub fn item_quick(sel: &[Kind], ctx: ItemCtx) -> Quick {
     // only the user's own files change: not the Public Desktop's (administrator rights) and not a system icon
     let own = !sel.is_empty() && sel.iter().all(|k| matches!(k, Kind::File { origin: Origin::User, .. }));
     let can_change = own && !ctx.read_only;
-    Quick { cut: can_change, copy: sel.iter().any(|k| !k.is_virtual()), rename: can_change && sel.len() == 1, delete: can_change }
+    // ...except a delete, which takes the Public Desktop's items too, after a question and Windows' administrator prompt (the rule is
+    // `policy::delete_items`; a scratch desktop, `bin_locked`, leaves the real Public Desktop alone)
+    let origins: Option<Vec<Origin>> = sel.iter().map(|k| if let Kind::File { origin, .. } = k { Some(*origin) } else { None }).collect();
+    let delete = !sel.is_empty() && origins.is_some_and(|o| super::policy::delete_items(ctx.read_only, ctx.bin_locked, &o).is_ok());
+    Quick { cut: can_change, copy: sel.iter().any(|k| !k.is_virtual()), rename: can_change && sel.len() == 1, delete }
 }
 
 // ---------------------------------------------------------------- the empty desktop
@@ -306,7 +326,7 @@ mod tests {
     fn cmds(rows: &[Row<ItemCmd>]) -> Vec<(ItemCmd, bool)> {
         rows.iter().filter_map(|r| if let Row::Cmd(c, e) = r { Some((*c, *e)) } else { None }).collect()
     }
-    const RW: ItemCtx = ItemCtx { read_only: false, bin_full: true, bin_locked: false };
+    const RW: ItemCtx = ItemCtx { read_only: false, bin_full: true, bin_locked: false, compress: true, dock_pin: false };
 
     #[test]
     fn a_file_has_open_open_with_shortcut_path_and_properties() {
@@ -318,6 +338,7 @@ mod tests {
                 Row::Cmd(OpenLocation, true),
                 Row::Cmd(OpenWith, true),
                 Row::Cmd(CreateShortcut, true),
+                Row::Cmd(Compress, true),
                 Row::Sep,
                 Row::Cmd(CopyPath, true),
                 Row::Cmd(Properties, true),
@@ -333,7 +354,7 @@ mod tests {
         assert_eq!(cmds(&item_menu(&[dir()], RW))[1], (OpenLocation, true));
         assert!(cmds(&item_menu(&[public()], RW)).contains(&(OpenLocation, true)), "a Public Desktop item is somewhere too");
         // (the protected preview looks at a folder without changing anything)
-        assert!(cmds(&item_menu(&[file()], ItemCtx { read_only: true, bin_full: false, bin_locked: false })).contains(&(OpenLocation, true)));
+        assert!(cmds(&item_menu(&[file()], ItemCtx { read_only: true, bin_full: false, bin_locked: false, compress: true, dock_pin: false })).contains(&(OpenLocation, true)));
         // two items can be in two folders: no one folder holds the selection
         assert!(!cmds(&item_menu(&[file(), dir()], RW)).iter().any(|(c, _)| *c == OpenLocation));
         assert!(!cmds(&item_menu(&[file(), v(VirtualKind::ThisPc)], RW)).iter().any(|(c, _)| *c == OpenLocation));
@@ -351,7 +372,7 @@ mod tests {
 
     #[test]
     fn the_read_only_preview_makes_no_shortcut_but_still_opens_and_shows_properties() {
-        let m = cmds(&item_menu(&[file()], ItemCtx { read_only: true, bin_full: false, bin_locked: false }));
+        let m = cmds(&item_menu(&[file()], ItemCtx { read_only: true, bin_full: false, bin_locked: false, compress: true, dock_pin: false }));
         assert!(m.contains(&(CreateShortcut, false)));
         assert!(m.contains(&(Open, true)) && m.contains(&(Properties, true)));
     }
@@ -362,17 +383,30 @@ mod tests {
     }
 
     #[test]
+    fn files_can_be_compressed_from_the_desktop_and_system_icons_cannot() {
+        // (issue 2094: the desktop menu follows the Clicking Compress setting like a file window does)
+        assert!(cmds(&item_menu(&[dir()], RW)).contains(&(Compress, true)));
+        assert!(cmds(&item_menu(&[file(), dir()], RW)).contains(&(Compress, true)));
+        assert!(!cmds(&item_menu(&[v(VirtualKind::ThisPc)], RW)).iter().any(|(c, _)| *c == Compress));
+        assert!(!cmds(&item_menu(&[file(), v(VirtualKind::ThisPc)], RW)).iter().any(|(c, _)| *c == Compress));
+        let off = ItemCtx { compress: false, ..RW };
+        assert!(!cmds(&item_menu(&[file()], off)).iter().any(|(c, _)| *c == Compress), "switched off in Settings stays off");
+        let ro = ItemCtx { read_only: true, ..RW };
+        assert!(cmds(&item_menu(&[file()], ro)).contains(&(Compress, false)), "the protected preview makes no archive");
+    }
+
+    #[test]
     fn the_recycle_bin_can_be_opened_emptied_and_asked_about() {
         let m = item_menu(&[v(VirtualKind::RecycleBin)], RW);
         assert_eq!(m, [Row::Cmd(Open, true), Row::Cmd(EmptyBin, true), Row::Sep, Row::Cmd(Properties, true), Row::Sep, Row::More]);
         // an empty bin has nothing to empty, and the protected preview does not empty it
-        assert!(cmds(&item_menu(&[v(VirtualKind::RecycleBin)], ItemCtx { read_only: false, bin_full: false, bin_locked: false })).contains(&(EmptyBin, false)));
-        assert!(cmds(&item_menu(&[v(VirtualKind::RecycleBin)], ItemCtx { read_only: true, bin_full: true, bin_locked: false })).contains(&(EmptyBin, false)));
+        assert!(cmds(&item_menu(&[v(VirtualKind::RecycleBin)], ItemCtx { read_only: false, bin_full: false, bin_locked: false, compress: true, dock_pin: false })).contains(&(EmptyBin, false)));
+        assert!(cmds(&item_menu(&[v(VirtualKind::RecycleBin)], ItemCtx { read_only: true, bin_full: true, bin_locked: false, compress: true, dock_pin: false })).contains(&(EmptyBin, false)));
     }
 
     #[test]
     fn a_scratch_desktops_bin_is_the_real_one_and_cannot_be_emptied_from_there() {
-        let scratch = ItemCtx { read_only: false, bin_full: true, bin_locked: true };
+        let scratch = ItemCtx { read_only: false, bin_full: true, bin_locked: true, compress: true, dock_pin: false };
         let m = cmds(&item_menu(&[v(VirtualKind::RecycleBin)], scratch));
         assert!(m.contains(&(EmptyBin, false)), "shown dimmed, not usable");
         // everything else of the bin's menu still works there
@@ -424,7 +458,7 @@ mod tests {
             vec![v(VirtualKind::Network), v(VirtualKind::UserFiles)],
         ];
         for sel in sels {
-            for ctx in [RW, ItemCtx { read_only: true, bin_full: false, bin_locked: false }] {
+            for ctx in [RW, ItemCtx { read_only: true, bin_full: false, bin_locked: false, compress: true, dock_pin: false }] {
                 let m = item_menu(&sel, ctx);
                 assert!(matches!(m.first(), Some(Row::Cmd(Open, true))), "{sel:?}");
                 assert_eq!(m.last(), Some(&Row::More));
@@ -436,15 +470,24 @@ mod tests {
 
     #[test]
     fn the_quick_buttons_follow_who_owns_the_item() {
-        let q = |sel: &[Kind], ro: bool| item_quick(sel, ItemCtx { read_only: ro, bin_full: false, bin_locked: false });
+        let q = |sel: &[Kind], ro: bool| item_quick(sel, ItemCtx { read_only: ro, bin_full: false, bin_locked: false, compress: true, dock_pin: false });
         assert_eq!(q(&[file()], false), Quick { cut: true, copy: true, rename: true, delete: true });
         assert_eq!(q(&[file(), dir()], false), Quick { cut: true, copy: true, rename: false, delete: true }, "rename is for one");
-        assert_eq!(q(&[public()], false), Quick { cut: false, copy: true, rename: false, delete: false }, "the Public Desktop is copied, not changed");
-        assert_eq!(q(&[file(), public()], false), Quick { cut: false, copy: true, rename: false, delete: false });
+        assert_eq!(q(&[public()], false), Quick { cut: false, copy: true, rename: false, delete: true }, "the Public Desktop is copied, and deleted only for everyone");
+        assert_eq!(q(&[file(), public()], false), Quick { cut: false, copy: true, rename: false, delete: true });
         assert_eq!(q(&[v(VirtualKind::RecycleBin)], false), Quick { cut: false, copy: false, rename: false, delete: false }, "a system icon is not a file");
         assert_eq!(q(&[file()], true), Quick { cut: false, copy: true, rename: false, delete: false }, "the protected preview only copies");
         assert!(q(&[file(), v(VirtualKind::ThisPc)], false).copy);
         assert_eq!(q(&[], false), Quick { cut: false, copy: false, rename: false, delete: false });
+    }
+
+    #[test]
+    fn single_item_offers_pin_to_dock_when_supported() {
+        let ctx = ItemCtx { dock_pin: true, ..RW };
+        let m = cmds(&item_menu(&[v(VirtualKind::ThisPc)], ctx));
+        assert!(m.contains(&(PinToDock, true)));
+        let multi = cmds(&item_menu(&[v(VirtualKind::ThisPc), file()], ctx));
+        assert!(!multi.iter().any(|(c, _)| *c == PinToDock));
     }
 
     // ---- the empty desktop

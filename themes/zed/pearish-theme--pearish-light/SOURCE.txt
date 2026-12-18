@@ -1,0 +1,5 @@
+Repository: https://github.com/dvhthomas/pearish-theme
+File: themes/pearish-theme.json
+Commit: c3a08cf2d82579bef536fe6bb3c7dfb71345f25f
+Zed extension: pearish-theme
+Licence: MIT (Copyright (c) 2026 BitsByD)

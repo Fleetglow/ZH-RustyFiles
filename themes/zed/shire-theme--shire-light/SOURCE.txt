@@ -1,0 +1,5 @@
+Repository: https://github.com/Emestie/zed-shire-theme
+File: themes/shire.json
+Commit: 807b49c85fcfa6a04765f666e28fefbe760ec6bd
+Zed extension: shire-theme
+Licence: MIT (Copyright (c) 2026 Valery Murashko)

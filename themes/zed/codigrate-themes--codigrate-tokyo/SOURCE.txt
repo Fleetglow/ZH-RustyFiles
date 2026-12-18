@@ -1,0 +1,5 @@
+Repository: https://github.com/codigrate/zed-themes
+File: themes/tokyo.json
+Commit: 0c668b56a0365cd77aae6fafd1147fa3b583401f
+Zed extension: codigrate-themes
+Licence: MIT (Copyright (c) 2026 Codigrate)

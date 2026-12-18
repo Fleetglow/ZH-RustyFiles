@@ -1,0 +1,5 @@
+Repository: https://github.com/brunoocrv/onurb-zed
+File: themes/onurb.json
+Commit: f859b02d8ec754cb42fa83fd0702ae6cfb95a534
+Zed extension: onurb
+Licence: MIT (Copyright (c) 2017 <eliverlara@gmail.com>)

@@ -1,0 +1,5 @@
+Repository: https://github.com/cringoleg/jetbrains-high-contrast-zed
+File: themes/jb-high-contrast.json
+Commit: 543269fd21026a173cd61d538442f81c1b030b80
+Zed extension: jb-high-contrast-theme
+Licence: MIT (Copyright (c) 2026)

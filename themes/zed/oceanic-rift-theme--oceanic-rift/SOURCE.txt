@@ -1,0 +1,5 @@
+Repository: https://github.com/jeffschuil/oceanic-rift-zed
+File: themes/oceanic-rift.json
+Commit: e5ff2a71606fd8b7f6b0c7f44dd786d1793387d5
+Zed extension: oceanic-rift-theme
+Licence: MIT (Copyright (c) 2026 Jeff Schuil)

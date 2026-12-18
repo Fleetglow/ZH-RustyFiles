@@ -1,0 +1,5 @@
+Repository: https://github.com/stevedylandev/darkmatter-theme-zed
+File: themes/darkmatter.json
+Commit: 1e331b64059b817f082bf2e8d6e4f3f8d93e499c
+Zed extension: darkmatter-theme
+Licence: MIT (Copyright (c) 2025 Steve Simkins)

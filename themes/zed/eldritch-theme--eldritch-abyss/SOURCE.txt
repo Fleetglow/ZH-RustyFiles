@@ -1,0 +1,5 @@
+Repository: https://github.com/edheltzel/eldritch-zed
+File: themes/eldritch.json
+Commit: 7cc9840d0e1b931ef21458e296d1297abe359a3c
+Zed extension: eldritch-theme
+Licence: MIT (Copyright (c) 2025 Ed Heltzel)

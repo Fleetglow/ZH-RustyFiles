@@ -1,0 +1,5 @@
+Repository: https://github.com/akullpp/monobrut-theme
+File: themes/monobrut.json
+Commit: da9db1bc1fac9da538b0b5a2c3251ccfcb5fcfa7
+Zed extension: monobrut-theme
+Licence: MIT (Copyright (c) 2026 Andreas Kull)

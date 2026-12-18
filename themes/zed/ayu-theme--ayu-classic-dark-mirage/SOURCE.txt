@@ -1,0 +1,5 @@
+Repository: https://github.com/shamsghi/Ayu-in-Zed
+File: themes/ayu.json
+Commit: b95bdbfbe22a30da4872175a782ea0a3bb238507
+Zed extension: ayu-theme
+Licence: MIT (Copyright (c) 2016 Ike Kurghinyan (Ike Ku))

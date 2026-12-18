@@ -1,0 +1,5 @@
+Repository: https://github.com/SuperGregM/SuperGreatMonokai-Zed
+File: themes/SuperGreatMonokai-Zed-color-theme.json
+Commit: 291b09a318cabab2d99aa812dabe0dd0fb971cb6
+Zed extension: supergreatmonokai
+Licence: MIT (Copyright (c) 2024 SuperGregM)

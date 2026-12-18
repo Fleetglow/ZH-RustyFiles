@@ -1,0 +1,5 @@
+Repository: https://github.com/nauvalazhar/cosmos
+File: themes/cosmos.json
+Commit: cb841e2e02a800099309bb996e19563a3550fbf5
+Zed extension: cosmos
+Licence: MIT (Copyright (c) 2024 nauvalazhar)

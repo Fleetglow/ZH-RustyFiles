@@ -1,0 +1,5 @@
+Repository: https://github.com/ihormanzii/zed-lull-theme
+File: themes/lull.json
+Commit: aa226779c54e9be4f6cf7a8fa8c0c106ab12170b
+Zed extension: lull-theme
+Licence: MIT (Copyright (c) 2026 Ihor Manzii)

@@ -42,6 +42,8 @@ pub(super) struct MonInput {
     pub wanted: bool,
     /// A full-screen app is currently in front on this monitor (islands hide immediately, so the backdrop hides in lockstep).
     pub fullscreen: bool,
+    /// Auto hide has tucked this dock away. The bar hides with it at once and stands again when the dock comes up.
+    pub tucked: bool,
     /// Full monitor rectangle (device px) used for a one-shot full-screen check when starting a retract.
     pub monitor_rect: Rect,
     pub read_pending: bool,
@@ -57,6 +59,8 @@ pub(super) struct MonInput {
     pub middle_win: Option<Rect>,
     pub right_win: Option<Rect>,
     pub radius_px: f32,
+    /// The app theme's `(fill_rgb, border_rgb)` for a solid bar while the One bar follows the app's theme (None: the system's tones).
+    pub solid_theme: Option<(u32, u32)>,
     pub behind_hwnd: isize,
     pub middle_hwnd: isize,
 }
@@ -84,6 +88,9 @@ struct MonAnim {
     /// Symmetric retract-end handoff for `MergeBar`: keeps the backdrop alive behind `middle_hwnd` after unclipping/unmerging it until
     /// the middle island presents its restored frame, preventing a split-second Dock disappearance (issue 1065).
     disarming: Option<DisarmState>,
+    /// The bar was put away at once for a fullscreen program. When that program leaves and the bar is wanted it stands
+    /// whole again at once instead of merging back while the islands already show (issue 2916).
+    fullscreen_hidden: bool,
     last: MonInput,
 }
 
@@ -100,6 +107,7 @@ impl MonAnim {
             dur_ms: 0,
             arming_since: None,
             disarming: None,
+            fullscreen_hidden: false,
             last: input,
         }
     }
@@ -211,7 +219,28 @@ fn hide_immediately(entry: &mut MonAnim, inp: MonInput) {
     entry.dur_ms = 0;
     entry.arming_since = None;
     entry.disarming = None;
+    entry.fullscreen_hidden = inp.fullscreen;
     entry.last = MonInput { style: next_style, ..inp };
+}
+
+/// The first look after a fullscreen program leaves. A wanted bar stands whole at once so the dock comes back in the
+/// shape it went away in. A bar that is not wanted forgets the fullscreen stay so its next merge is a real merge. While
+/// the maximised read is still out the stay is remembered until that read says whether the bar is wanted.
+fn stand_whole_after_fullscreen(entry: &mut MonAnim, want: f32, read_pending: bool) {
+    if !entry.fullscreen_hidden {
+        return;
+    }
+    if want > 0.5 {
+        entry.fullscreen_hidden = false;
+        entry.progress = 1.0;
+        entry.from = 1.0;
+        entry.target = 1.0;
+        entry.dur_ms = 0;
+        entry.arming_since = None;
+        entry.disarming = None;
+    } else if !read_pending {
+        entry.fullscreen_hidden = false;
+    }
 }
 
 fn step_linear(progress: &mut f32, from: f32, target: f32, started: Instant, dur_ms: u64, now: Instant) {
@@ -348,6 +377,8 @@ pub(super) fn refresh(cx: &mut App) {
     if !cx.has_global::<BackdropHost>() {
         return;
     }
+    // (the islands go opaque while the switch is on and a window is maximized: the bar's own glass would still look translucent)
+    super::host::sync_plain(cx);
     let inputs = host::backdrop_inputs(cx);
     let animations_on = crate::settings::animations();
     let now = Instant::now();
@@ -381,7 +412,7 @@ pub(super) fn refresh(cx: &mut App) {
                         }
                     };
 
-                    if inp.fullscreen {
+                    if inp.fullscreen || inp.tucked {
                         hide_immediately(entry, inp);
                         continue;
                     }
@@ -425,8 +456,11 @@ pub(super) fn refresh(cx: &mut App) {
                         || rf_win::dock::fullscreen::on_monitor(inp.monitor_rect),
                     ) {
                         hide_immediately(entry, inp);
+                        // the probe found the fullscreen program before the poll did
+                        entry.fullscreen_hidden = true;
                         continue;
                     }
+                    stand_whole_after_fullscreen(entry, want, inp.read_pending);
                     log::debug!("dock: backdrop of dock {}: wanted {} want {want} progress {:.2} behind {:#x}", inp.mon.0, inp.wanted, entry.progress, inp.behind_hwnd);
                     advance_mon(entry, Some(inp), want, animations_on, now, &mut tone_refresh);
                 }
@@ -502,6 +536,7 @@ pub(super) fn refresh(cx: &mut App) {
                         radius_px,
                         rim_edges,
                         alpha: 1.0,
+                        solid_theme: inp.solid_theme,
                         behind_hwnd: inp.behind_hwnd,
                     });
                 }
@@ -544,6 +579,7 @@ pub(super) fn refresh(cx: &mut App) {
                         radius_px,
                         rim_edges: [0.0; 4],
                         alpha,
+                        solid_theme: inp.solid_theme,
                         behind_hwnd: inp.behind_hwnd,
                     });
                 }
@@ -565,6 +601,7 @@ pub(super) fn refresh(cx: &mut App) {
                         radius_px,
                         rim_edges: [0.0; 4],
                         alpha,
+                        solid_theme: inp.solid_theme,
                         behind_hwnd: inp.behind_hwnd,
                     });
                 }
@@ -759,6 +796,7 @@ mod tests {
     use super::{
         DisarmState, LifecycleAction, MonAnim, MonInput, StopAction, Style, blur_island_tone_lock, hide_immediately,
         lifecycle_action, reconcile_stop_state, resolve_style_change, should_hide_immediately, smooth_alpha,
+        stand_whole_after_fullscreen,
     };
     use crate::dock::host::MonId;
 
@@ -768,6 +806,7 @@ mod tests {
             mon: MonId::HOME,
             wanted,
             fullscreen,
+            tucked: false,
             monitor_rect: Rect::new(0, 0, 2560, 1440),
             read_pending: false,
             style,
@@ -782,6 +821,7 @@ mod tests {
             middle_win: Some(Rect::new(900, 1388, 1660, 1436)),
             right_win: None,
             radius_px: 14.0,
+            solid_theme: None,
             behind_hwnd: 100,
             middle_hwnd: 200,
         }
@@ -899,5 +939,33 @@ mod tests {
         assert_eq!(entry.style, Style::Blur, "queued style settles cleanly while hidden");
         assert!(entry.pending_style.is_none());
         assert!(entry.last.fullscreen);
+        assert!(entry.fullscreen_hidden);
+    }
+
+    #[test]
+    fn a_wanted_bar_stands_whole_when_a_fullscreen_program_leaves() {
+        let now = Instant::now();
+        let mut entry = MonAnim::new(sample_input(Style::MergeBar, true, false), now);
+        entry.progress = 1.0;
+        entry.target = 1.0;
+        hide_immediately(&mut entry, sample_input(Style::MergeBar, true, true));
+        stand_whole_after_fullscreen(&mut entry, 1.0, false);
+        assert_eq!(entry.progress, 1.0, "the bar is whole at once and the islands never stand alone");
+        assert_eq!(entry.target, 1.0);
+        assert!(!entry.is_animating());
+        assert!(!entry.fullscreen_hidden);
+    }
+
+    #[test]
+    fn an_unwanted_bar_forgets_the_fullscreen_stay() {
+        let now = Instant::now();
+        let mut entry = MonAnim::new(sample_input(Style::MergeBar, true, false), now);
+        hide_immediately(&mut entry, sample_input(Style::MergeBar, false, true));
+        stand_whole_after_fullscreen(&mut entry, 0.0, true);
+        assert!(entry.fullscreen_hidden, "the maximised read is still out so the stay is remembered");
+        assert_eq!(entry.progress, 0.0);
+        stand_whole_after_fullscreen(&mut entry, 0.0, false);
+        assert!(!entry.fullscreen_hidden, "not wanted on the way back so the next merge runs as a merge");
+        assert_eq!(entry.progress, 0.0);
     }
 }

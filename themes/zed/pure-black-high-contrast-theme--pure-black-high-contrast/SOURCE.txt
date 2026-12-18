@@ -1,0 +1,5 @@
+Repository: https://github.com/Dhanush-S-Gowda/zed-theme-Pure-Black-High-Contrast
+File: themes/Pure-Black-High-Contrast.json
+Commit: b9053f400eeee377b3d94d80bb76378823fab8c4
+Zed extension: pure-black-high-contrast-theme
+Licence: MIT (Copyright (c) 2026 Dhanush S Gowda)

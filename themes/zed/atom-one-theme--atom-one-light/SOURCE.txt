@@ -1,0 +1,5 @@
+Repository: https://github.com/Stelath/zed-atom-one-theme
+File: themes/one-light.json
+Commit: ed0513f0655ec72ffcfd33e87e31fb0a06c28948
+Zed extension: atom-one-theme
+Licence: MIT (Copyright (c) 2026 Alex)

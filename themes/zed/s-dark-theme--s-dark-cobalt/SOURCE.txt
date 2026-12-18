@@ -1,0 +1,5 @@
+Repository: https://github.com/sinamombeiny/S-DarkTheme.zed
+File: themes/S-Dark.json
+Commit: fce10f11d38d227632c653fc93e864b8dc28a692
+Zed extension: s-dark-theme
+Licence: MIT (Copyright (c) 2026 Sina Mombeiny)

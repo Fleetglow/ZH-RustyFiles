@@ -1,0 +1,5 @@
+Repository: https://github.com/KarmanyaIyer/zed-easy-opaque-theme
+File: themes/easy-opaque.json
+Commit: 21b00ef7ef621531d0e4fcb1cd445f4e7be4d930
+Zed extension: easy-opaque-theme
+Licence: MIT (Copyright (c) 2026 Karmanya Iyer)

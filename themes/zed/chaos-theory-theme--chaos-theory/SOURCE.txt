@@ -1,0 +1,5 @@
+Repository: https://github.com/FeurJak/Chaos-Theory-Zed
+File: themes/chaos-theory-theme.json
+Commit: b997ff56992cf9dc6492da95706c08e74e2d05a1
+Zed extension: chaos-theory-theme
+Licence: MIT (Copyright (c) 2024 Vomer)

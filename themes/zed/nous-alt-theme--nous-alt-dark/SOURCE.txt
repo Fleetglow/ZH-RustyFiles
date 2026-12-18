@@ -1,0 +1,5 @@
+Repository: https://github.com/lvabarajithan/nous-alt-theme
+File: themes/nous-alt.json
+Commit: 41d6d2885ffb5430ebb46a6fb2ee59558f660149
+Zed extension: nous-alt-theme
+Licence: MIT (Copyright (c) 2026 Abara)

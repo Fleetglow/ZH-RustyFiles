@@ -216,8 +216,9 @@ fn spawn_reporter(view: TrayView, quit: crossbeam_channel::Receiver<()>, log_onl
                 Some(StallEvent::Stalled { secs }) => {
                     log::error!("tray host: the host thread has not ticked for {secs} s (stuck or very busy); its window can only go when it does or the process ends");
                 }
-                Some(StallEvent::Recovered) => {
-                    log::info!("tray host: the host thread ticks again");
+                Some(StallEvent::Recovered { secs }) => {
+                    // a warning so the default log shows the recovery beside the stall line (issue 2398)
+                    log::warn!("tray host: the host thread ticks again after {secs} s");
                 }
                 None => {}
             }

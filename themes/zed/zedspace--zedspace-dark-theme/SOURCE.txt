@@ -1,0 +1,5 @@
+Repository: https://github.com/Brunowilliang/zedspace
+File: themes/zedspace.json
+Commit: a945faf0fda6bb5bbef73368f763a9e820168580
+Zed extension: zedspace
+Licence: MIT (Copyright (c) 2024 ZedSpace)

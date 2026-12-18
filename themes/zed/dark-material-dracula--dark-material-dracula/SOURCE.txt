@@ -1,0 +1,5 @@
+Repository: https://github.com/wladpaiva/zed-dark-material-dracula
+File: themes/dark-material-dracula.json
+Commit: 9810fbbf5a5e2eda434b727687dad4e1bf386e10
+Zed extension: dark-material-dracula
+Licence: MIT (Copyright (c) 2024 Wlad Paiva)

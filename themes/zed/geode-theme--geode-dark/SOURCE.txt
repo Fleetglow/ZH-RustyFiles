@@ -1,0 +1,5 @@
+Repository: https://github.com/almeladev/geode-zed
+File: themes/geode.json
+Commit: 04bfb106d6784242098ea836e93dec6b6a6d8019
+Zed extension: geode-theme
+Licence: MIT (Copyright (c) 2026 Almela)

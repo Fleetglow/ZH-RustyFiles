@@ -1,0 +1,5 @@
+Repository: https://github.com/tensorfoundrylabs/theme-zed
+File: themes/tensorfoundry-dark-night.json
+Commit: 7dc108c200bb3d634c04d34c12d5b6753d5ffd03
+Zed extension: tensorfoundry-theme
+Licence: MIT (Copyright (c) 2025 - 2026 TensorFoundry Pty Ltd)

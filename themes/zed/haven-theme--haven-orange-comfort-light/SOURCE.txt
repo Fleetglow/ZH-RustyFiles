@@ -1,0 +1,5 @@
+Repository: https://github.com/GersonDantas/Haven-Theme
+File: themes/haven.json
+Commit: 0e5927f6b47186d8912785db82931a6e4419e2d8
+Zed extension: haven-theme
+Licence: MIT (Copyright (c) 2024 Austin Saunders)

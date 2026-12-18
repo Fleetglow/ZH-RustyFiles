@@ -1,0 +1,5 @@
+Repository: https://github.com/Zev18/marathon-theme-zed
+File: themes/marathon.json
+Commit: e62c31ce1ea67dca9d2b6abb789960d784689389
+Zed extension: marathon-theme
+Licence: MIT (Copyright (c) 2026 Zev Ross)

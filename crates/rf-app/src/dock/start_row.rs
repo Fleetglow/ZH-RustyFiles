@@ -18,6 +18,7 @@ impl StartView {
     /// `size` is the picture's side, `text` the name's size and `gap` the space between them, logical px.
     pub(super) fn account(&self, size: f32, text: f32, gap: f32, pal: Palette) -> Div {
         let initial = self.user.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+        let letter = size * 13.0 / 28.0;
         let picture = match &self.avatar {
             // (the radius is on the picture itself: a parent's overflow_hidden clips to a rectangle and would leave it square)
             Some(img) => div().size(px(size)).flex_shrink_0().child(gpui_kit::img(img.clone()).size(px(size)).rounded_full()).into_any_element(),
@@ -29,9 +30,11 @@ impl StartView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(size * 13.0 / 28.0))
+                .text_size(px(letter))
                 .text_color(pal.text_secondary().hsla())
-                .child(initial)
+                // Centring puts the line's ascent and descent in the middle, not the capital: in Segoe UI a capital stands 0.064 em
+                // low (ascent 1.079, descent 0.251, capitals 0.700 em), so it is lifted by that much (issue 2332, measured by svqeh).
+                .child(div().relative().top(px(-letter * 0.064)).child(initial))
                 .into_any_element(),
         };
         h_flex().flex_1().min_w_0().gap(px(gap)).items_center().child(picture).child(div().min_w_0().truncate().text_size(px(text)).child(self.user.clone()))

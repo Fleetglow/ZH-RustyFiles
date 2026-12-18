@@ -1,0 +1,5 @@
+Repository: https://github.com/ddh4r4m/zed-shades-of-stoicism
+File: themes/shades-of-stoicism.json
+Commit: 777516e7773c4c75368f3d9d958af520d55f0f50
+Zed extension: shades-of-stoicism-theme
+Licence: MIT (Copyright (c) 2026 Dharam Dhurandhar)

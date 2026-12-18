@@ -1,0 +1,5 @@
+Repository: https://github.com/pavles6/one-dark-darkened
+File: themes/one-dark-darkened.json
+Commit: 5e1727d19c32a989b68809f00e13e2f6bf15d474
+Zed extension: one-dark-darkened
+Licence: MIT (Copyright © 2024 pavles6)

@@ -1,0 +1,5 @@
+Repository: https://github.com/kussumma/one-dark-pro-max
+File: themes/one-dark-pro-max.json
+Commit: 34f3949c22806a416700b3548066df04f8692f29
+Zed extension: one-dark-pro-max
+Licence: MIT (Copyright (c) 2025 Kusuma)

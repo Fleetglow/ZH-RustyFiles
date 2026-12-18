@@ -1,0 +1,5 @@
+Repository: https://github.com/superkacper4/supertheme4
+File: themes/supertheme4.json
+Commit: 101e44cbb306de5446fa73a0b6ecc4919ef98840
+Zed extension: supertheme4
+Licence: MIT (Copyright (c) 2026 superkacper4)

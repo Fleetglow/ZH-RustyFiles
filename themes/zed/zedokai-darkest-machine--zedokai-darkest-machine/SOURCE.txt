@@ -1,0 +1,5 @@
+Repository: https://github.com/tuzemec/zedokai-darkest-machine
+File: themes/zedokai-darkest-machine.json
+Commit: a9240ca12dd2b3d6f117a84f2f3cec6277ca9504
+Zed extension: zedokai-darkest-machine
+Licence: MIT (Copyright (c) 2025 Stamen Georgiev)

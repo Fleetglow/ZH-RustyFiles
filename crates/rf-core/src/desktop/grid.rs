@@ -144,6 +144,9 @@ pub struct Grid {
     pub cols: u32,
     pub rows: u32,
     work_size: (u32, u32),
+    /// Leftover work width past the last whole column. It is spread evenly over the columns so the last column ends
+    /// at the right edge instead of leaving one empty strip there (issue 2077).
+    extra_x: u32,
 }
 
 impl Grid {
@@ -161,12 +164,14 @@ impl Grid {
                 rows += 1;
             }
         }
+        let extra_x = if cols > 0 && metrics.pitch_x > 0 { w - cols * metrics.pitch_x } else { 0 };
         Grid {
             origin: (work.left, work.top),
             metrics,
             cols,
             rows,
             work_size: (w, h),
+            extra_x,
         }
     }
     pub fn len(&self) -> usize {
@@ -178,10 +183,18 @@ impl Grid {
     pub fn contains(&self, c: Cell) -> bool {
         c.col < self.cols && c.row < self.rows
     }
+    /// The left edge of a column in monitor pixels. Column widths differ by at most one pixel.
+    fn col_left(&self, col: u32) -> i32 {
+        let spread = if self.cols > 0 { col as u64 * self.extra_x as u64 / self.cols as u64 } else { 0 };
+        self.origin.0 + col as i32 * self.metrics.pitch_x as i32 + spread as i32
+    }
+    fn col_width(&self, col: u32) -> u32 {
+        (self.col_left(col + 1) - self.col_left(col)) as u32
+    }
     /// The cell's rectangle in monitor pixels.
     pub fn cell_rect(&self, c: Cell) -> Rect {
-        let (px, py) = (self.metrics.pitch_x as i32, self.metrics.pitch_y as i32);
-        Rect::from_size(self.origin.0 + c.col as i32 * px, self.origin.1 + c.row as i32 * py, px as u32, py as u32)
+        let py = self.metrics.pitch_y as i32;
+        Rect::from_size(self.col_left(c.col), self.origin.1 + c.row as i32 * py, self.col_width(c.col), py as u32)
     }
     fn index(&self, c: Cell) -> usize {
         c.col as usize * self.rows as usize + c.row as usize
@@ -217,13 +230,22 @@ impl Grid {
         if self.is_empty() {
             return None;
         }
-        let (px, py) = (self.metrics.pitch_x as i32, self.metrics.pitch_y as i32);
+        let py = self.metrics.pitch_y as i32;
         let (rx, ry) = (x - self.origin.0, y - self.origin.1);
-        let (cx, cy) = if align_to_grid { ((rx + px / 2).div_euclid(px), (ry + py / 2).div_euclid(py)) } else { (rx.div_euclid(px), ry.div_euclid(py)) };
+        // Columns are not all the same width when the leftover strip is spread over them. Aligned takes the column whose
+        // left edge is nearest. Free takes the column the corner falls in.
+        let cx = if align_to_grid {
+            (0..self.cols).min_by_key(|&c| (x - self.col_left(c)).abs()).unwrap_or(0) as i32
+        } else if rx < 0 {
+            -1
+        } else {
+            (0..self.cols).find(|&c| x < self.col_left(c) + self.col_width(c) as i32).unwrap_or(self.cols - 1) as i32
+        };
+        let cy = if align_to_grid { (ry + py / 2).div_euclid(py) } else { ry.div_euclid(py) };
         let col = cx.clamp(0, self.cols as i32 - 1);
         let row = cy.clamp(0, self.rows as i32 - 1);
         let in_work = rx >= 0 && ry >= 0 && rx < self.work_size.0 as i32 && ry < self.work_size.1 as i32;
-        let (dx, dy) = if align_to_grid || !in_work { (0, 0) } else { (rx - col * px, ry - row * py) };
+        let (dx, dy) = if align_to_grid || !in_work { (0, 0) } else { (x - self.col_left(col as u32), ry - row * py) };
         Some((Cell { col: col as u32, row: row as u32 }, dx, dy))
     }
 }
@@ -320,7 +342,8 @@ mod tests {
         // a bar on the left shifts the origin
         let g = Grid::new(Rect::new(60, 0, 1920, 1080), metrics(IconSize::Medium, 100));
         assert_eq!(g.origin, (60, 0));
-        assert_eq!(g.cell_rect(Cell::new(1, 2)), Rect::new(135, 150, 210, 225));
+        // (1860 px wide: 24 columns of 75 and 60 px left over, spread over the 24 columns, so the second column is 78 px wide)
+        assert_eq!(g.cell_rect(Cell::new(1, 2)), Rect::new(137, 150, 215, 225));
         // nothing fits: an empty grid, not a panic
         let g = Grid::new(Rect::new(0, 0, 50, 50), metrics(IconSize::Medium, 100));
         assert!(g.is_empty() && g.first_free(&HashSet::new()).is_none() && g.snap(0, 0, true).is_none());
@@ -380,6 +403,24 @@ mod tests {
         assert_eq!(g.snap(-500, -500, false), Some((Cell::new(0, 0), 0, 0)));
         assert_eq!(g.snap(5000, 5000, true), Some((Cell::new(2, 1), 0, 0)));
         assert_eq!(g.snap(5000, 10, false), Some((Cell::new(2, 0), 0, 0)));
+    }
+
+    #[test]
+    fn the_leftover_strip_is_spread_over_the_columns() {
+        // Issue 2077: 1920 wide at 125 % with spacing 76 across for 48 icons. The pitch is 103 and 18 columns fill 1854.
+        // The 66 leftover pixels are spread over the 18 columns, so the last column ends at 1920.
+        let m = metrics_spaced(IconSize::Medium, 125, Some(Spacing { icon: 42, x: 76, y: 105 }));
+        assert_eq!(m.pitch_x, 103);
+        let g = Grid::new(Rect::new(0, 0, 1920, 1150), m);
+        assert_eq!(g.cols, 18);
+        assert_eq!(g.cell_rect(Cell::new(0, 0)).left, 0);
+        assert_eq!(g.cell_rect(Cell::new(1, 0)).left, 106);
+        let last = g.cell_rect(Cell::new(17, 0));
+        assert_eq!((last.left, last.right), (1813, 1920));
+        // Snapping follows the spread columns both ways.
+        assert_eq!(g.snap(1813, 0, true), Some((Cell::new(17, 0), 0, 0)));
+        assert_eq!(g.snap(1900, 0, false), Some((Cell::new(17, 0), 87, 0)));
+        assert_eq!(g.snap(106, 0, false), Some((Cell::new(1, 0), 0, 0)));
     }
 
     #[test]

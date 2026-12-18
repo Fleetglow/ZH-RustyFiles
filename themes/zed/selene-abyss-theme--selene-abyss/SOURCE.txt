@@ -1,0 +1,5 @@
+Repository: https://github.com/envoidia/zed-selene-abyss
+File: themes/selene-abyss-theme.json
+Commit: 1edb76f4690598b3a874364d0a893a6493d56819
+Zed extension: selene-abyss-theme
+Licence: MIT (Copyright (c) 2025 envoidia)

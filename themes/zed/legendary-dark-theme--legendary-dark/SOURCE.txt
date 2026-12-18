@@ -1,0 +1,5 @@
+Repository: https://github.com/Llewellyn500/Legendary-Dark
+File: zed/themes/legendary-dark.json
+Commit: dd432d84109a152a803682c5f2b6d713685dbc99
+Zed extension: legendary-dark-theme
+Licence: MIT (see LICENSE)

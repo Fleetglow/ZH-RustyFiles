@@ -18,9 +18,12 @@ use super::rule::{Action, FileFact, FileKind, Rule, RuleProblem, clean_value, ex
 use super::safety::{ProtectedPaths, Refusal, is_inside, is_partial_download, norm};
 use crate::rename;
 
-/// A path longer than this (in UTF-16 units) is not produced: Explorer, the shell's copy engine
-/// and most programs cannot work with it.
-pub const MAX_PATH_UNITS: usize = 259;
+/// The longest path the organizer makes, in UTF-16 units: Windows' extended-length maximum
+/// (32 767, the terminating NUL included) less that NUL and the eight units of the longest
+/// extended-length prefix the move engine adds. Its own engine takes such paths
+/// (rf_win::organize::long_path), so Explorer's 260-character limit is not the organizer's
+/// (issue 2649).
+pub const MAX_PATH_UNITS: usize = 32_767 - 8 - 1;
 /// The longest file name NTFS takes (UTF-16 units).
 pub const MAX_NAME_UNITS: usize = 255;
 /// How far the numbering of a name goes before the file is given up.
@@ -792,19 +795,31 @@ mod tests {
     }
 
     #[test]
-
-    #[cfg_attr(not(windows), ignore = "Windows paths and APIs; a Unix test comes when the Mac port uses this")]
-    fn a_path_that_is_too_long_is_skipped_not_made() {
-        let deep = format!(r"D:\{}", "klasör\\".repeat(45));
-        let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(deep) });
-        let p = run(&[r], &[file(DL, "a.jpg")], &[]);
+    fn a_path_past_the_extended_limit_is_skipped_not_made() {
+        let root = if cfg!(windows) { r"C:\Users\Ali\Downloads" } else { "/data/Downloads" };
+        let deep = format!("{root}/{}", "klasör/".repeat(5_000));
+        assert!(units(&deep) > MAX_PATH_UNITS, "the test path is past the limit");
+        let r = Rule { folder: PathBuf::from(root), ..rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(deep) }) };
+        let p = run(&[r], &[file(root, "a.jpg")], &[]);
         assert!(p.steps.is_empty());
         assert_eq!(p.skipped.len(), 1);
         assert_eq!(p.skipped[0].reason, SkipReason::PathTooLong);
-        // just inside the limit is fine
-        let ok_dir = format!(r"D:\{}", "a".repeat(200));
-        let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(ok_dir) });
-        assert_eq!(run(&[r], &[file(DL, "a.jpg")], &[]).steps.len(), 1);
+        // a path of an ordinary length is fine
+        let ok_dir = format!("{root}/{}", "a".repeat(200));
+        let r = Rule { folder: PathBuf::from(root), ..rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(ok_dir) }) };
+        assert_eq!(run(&[r], &[file(root, "a.jpg")], &[]).steps.len(), 1);
+    }
+
+    /// Issue 2649: a destination past Explorer's 260-character cap is still planned. The organizer
+    /// moves files with its own engine, which asks Windows for the path in the `\\?\` form.
+    #[test]
+    fn a_long_destination_is_planned_not_skipped() {
+        let root = if cfg!(windows) { r"C:\Users\Ali\Downloads" } else { "/data/Downloads" };
+        let deep = format!("{root}/{}", "uzun/".repeat(60));
+        assert!(units(&deep) > 259, "the test path is past Explorer's cap");
+        let r = Rule { folder: PathBuf::from(root), ..rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(&deep) }) };
+        let p = run(&[r], &[file(root, "a.jpg")], &[]);
+        assert_eq!(p.steps.len(), 1, "{p:?}");
     }
 
     #[test]
@@ -907,7 +922,8 @@ mod tests {
         assert_eq!(preview_dest(&r, &file(DL, "a.jpg"), &ctx), Ok(Dest::Move(PathBuf::from(format!(r"{PICS}\2024\03\a.jpg")))));
         let r = rule(1, "r", vec![], Action::Recycle);
         assert_eq!(preview_dest(&r, &file(DL, "a.jpg"), &ctx), Ok(Dest::Recycle));
-        let deep = format!(r"D:\{}", "klasör\\".repeat(45));
+        // (past the extended-length limit, issue 2649: a path over Explorer's 260 is fine now)
+        let deep = format!(r"D:\{}", "klasör\\".repeat(4700));
         let r = rule(1, "r", vec![], Action::MoveTo { folder: PathBuf::from(deep) });
         assert_eq!(preview_dest(&r, &file(DL, "a.jpg"), &ctx), Err(SkipReason::PathTooLong));
         let r = rule(1, "r", vec![], Action::MoveToTemplate { template: r"D:\{name}".into() });

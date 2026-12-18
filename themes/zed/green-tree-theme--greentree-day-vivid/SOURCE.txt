@@ -1,0 +1,5 @@
+Repository: https://github.com/yuukiLike/zed-skin
+File: themes/green-tree.json
+Commit: 68ca0c1140b070a644afe50f76146577071aeac5
+Zed extension: green-tree-theme
+Licence: MIT (Copyright (c) 2026 yuukiLike)

@@ -406,6 +406,30 @@ enum Icons {
         return NSRect(x: CGFloat(x0) / scale, y: CGFloat(h - 1 - y1) / scale, width: CGFloat(x1 - x0 + 1) / scale, height: CGFloat(y1 - y0 + 1) / scale)
     }
 
+    /// AirDrop's rings, drawn here: neither SF Symbols nor Lucide has them (the symbol Finder
+    /// draws is not public). Two rings open at the bottom round a dot, in Lucide's 24-unit box,
+    /// with Lucide's 2-unit line, or a lighter one beside Apple's symbols.
+    private static func airdrop() -> NSImage {
+        let line: CGFloat = AppSettings.iconStyle == "macos" ? 1.6 : 2
+        let image = NSImage(size: NSSize(width: 24, height: 24), flipped: false) { _ in
+            let c = NSPoint(x: 12, y: 12)
+            for r: CGFloat in [9, 5] {
+                // the opening is centred on the bottom (270°)
+                let ring = NSBezierPath()
+                ring.appendArc(withCenter: c, radius: r, startAngle: -60, endAngle: 240, clockwise: false)
+                ring.lineWidth = line
+                ring.lineCapStyle = .round
+                NSColor.black.setStroke()
+                ring.stroke()
+            }
+            NSColor.black.setFill()
+            NSBezierPath(ovalIn: NSRect(x: c.x - 1.6, y: c.y - 1.6, width: 3.2, height: 3.2)).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     /// The icon for a menu row: 16 pt with a light line, as macOS draws its own menu symbols
     /// (the 24 px, 2 px Lucide drawing reads heavy at menu size).
     static func menu(_ name: String) -> NSImage {
@@ -430,6 +454,11 @@ enum Icons {
 
     static func named(_ name: String) -> NSImage {
         if let cached = cache[name] { return cached }
+        if name == "airdrop" {
+            let image = airdrop()
+            cache[name] = image
+            return image
+        }
         if let sym = symbol(name, side: 24, inset: 2.5, weight: .regular) {
             cache[name] = sym
             return sym

@@ -1,0 +1,5 @@
+Repository: https://github.com/serhiiboreiko/one-black-theme-zed
+File: themes/one-black.json
+Commit: 4dabb54d1c774b48f65364d2dd358ba712cc8bba
+Zed extension: one-black-theme
+Licence: MIT (Copyright (c) 2024 Serhii Boreiko)

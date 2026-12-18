@@ -1,0 +1,5 @@
+Repository: https://github.com/Eivs/zed-snazzy
+File: themes/snazzy.json
+Commit: 026ff638da9ab01665e44e8492fbb05a23e88fdd
+Zed extension: snazzy
+Licence: MIT (Copyright (c) 2024 Catppuccin)

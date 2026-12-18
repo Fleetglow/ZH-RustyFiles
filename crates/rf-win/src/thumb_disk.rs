@@ -5,10 +5,10 @@
 //! 13 KB read back costs 0.18 ms (measured with `thumb_probe`, 256 px, JPEG q85; storing it 0.7 ms).
 //!
 //! WHAT IS KEPT: the finished picture of a thumbnail request (after it was made to fit), a JPEG (q85) when it has no
-//! transparency and a QOI file when it has, and a file's own icon (a shortcut's, a program's: see rf-win's `make_or_read`, which
-//! makes such an icon again once it was served from here). Plain file-type icons are not kept (they cost nothing to make), nor a folder's
-//! preview (it changes when something inside the folder changes, which the folder's own time does not say), nor a picture
-//! that was made in under `MIN_COST`.
+//! transparency and a QOI file when it has, a file's own icon (a shortcut's, a program's: see rf-win's `make_or_read`, which
+//! makes such an icon again once it was served from here), and a folder's own picture under its own kind (issue 1342: the shell
+//! caches pictures of files only). Plain file-type icons are not kept (they cost nothing to make), nor a picture that was made
+//! in under `MIN_COST`.
 //!
 //! WHY IT IS NEVER STALE: the name of a file is a hash of the file's full path (lower case), its size, its last-write time, the
 //! size asked for, the fit and the kind of request; the same text is written into the cache file and compared when it is read,
@@ -44,6 +44,9 @@ pub const MIN_COST: Duration = Duration::from_millis(2);
 const JPEG_QUALITY: u8 = 85;
 /// A hit renews the file's time only when it is older than this, so that reading does not mean writing.
 const TOUCH_AFTER: Duration = Duration::from_secs(3600);
+/// A folder with more entries than this is not read through for its key (see `folder_facts`): its picture is made the old way
+/// instead of the folder being walked on every request.
+pub const MAX_FOLDER_ENTRIES: usize = 4096;
 /// A temporary file older than this is a crashed writer's.
 const TMP_STALE: Duration = Duration::from_secs(3600);
 const MAGIC: &[u8; 4] = b"RFTC";
@@ -63,7 +66,8 @@ pub struct Key {
 }
 
 impl Key {
-    /// From the file's facts. `kind` tells the shell's kinds of request apart (one falls back to an icon, one does not).
+    /// From what the picture is made from: a file's size and time, or for a folder the facts of what is in it (`folder_facts`).
+    /// `kind` tells the shell's kinds of request apart (one falls back to an icon, one does not).
     pub fn new(path: &Path, size: u64, mtime_ns: u64, px: u32, fit: u32, kind: u8) -> Self {
         let p = path.to_string_lossy().to_lowercase();
         Self { text: format!("{p}\n{size}\n{mtime_ns}\n{px}\n{fit}\n{kind}") }
@@ -404,19 +408,59 @@ pub fn clear_async(dir: Option<PathBuf>) {
         .ok();
 }
 
-/// A request's place in the cache, or `None` when it is not for the cache (off, an icon, too big, a folder, a file that
-/// cannot be asked about). `kind` is 1 for a thumbnail that falls back to an icon and 2 for one that does not.
+/// A request's place in the cache, or `None` when it is not for the cache (off, an icon, too big, something that is neither a
+/// file nor a folder, a path that cannot be asked about, a folder whose entries cannot all be read, a folder with more than
+/// `MAX_FOLDER_ENTRIES` entries). `kind` is 1 for a thumbnail that falls back to an icon, 2 for one that does not and 3 for a
+/// folder's own picture: the shell caches pictures of files only, so a folder of albums was drawn again on every visit,
+/// 43 ms a tile (issue 1342).
 pub fn key_for(path: &Path, px: u32, fit: u32, kind: u8) -> Option<(Arc<Store>, Key)> {
     if px > MAX_PX || fit > MAX_PX {
         return None;
     }
     let store = store()?;
     let m = fs::metadata(path).ok()?;
-    if !m.is_file() {
+    if !m.is_file() && !m.is_dir() {
         return None;
+    }
+    if m.is_dir() {
+        // A folder's picture is the folder drawn with its first pictures in it, so it follows what is in the folder and not the
+        // folder itself. A directory keeps its own mtime and its length (0) when a file inside it is rewritten in place, so a
+        // cover saved over the old one would keep the old picture for good (issue 1342). What the entries hold and their newest
+        // time are what is taken instead.
+        let (bytes, newest) = folder_facts(path)?;
+        return Some((store, Key::new(path, bytes, newest, px, fit, kind)));
     }
     let mtime = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     Some((store, Key::new(path, m.len(), mtime.as_nanos().min(u64::MAX as u128) as u64, px, fit, kind)))
+}
+
+/// What a folder's own picture is drawn from: the bytes its entries hold, and the newest time among them and the folder.
+///
+/// The folder's own time is in it because a file added, removed or renamed moves that and the folder's own length never does.
+/// Reading the entries is capped at `MAX_FOLDER_ENTRIES` (and at the scan's start): `key_for` runs for every request, so a
+/// folder of tens of thousands would otherwise be walked for every tile. A folder past the cap keeps no picture (`None`)
+/// rather than a partial key, which would be a different key for the same folder as its enumeration order moved. `None` too
+/// when the folder or one of its entries cannot be read.
+fn folder_facts(dir: &Path) -> Option<(u64, u64)> {
+    let mut bytes = 0u64;
+    let mut newest = fs::metadata(dir).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos().min(u64::MAX as u128) as u64;
+    let mut entries = 0usize;
+    for e in fs::read_dir(dir).ok()? {
+        let Ok(e) = e else { return None };
+        entries += 1;
+        if entries > MAX_FOLDER_ENTRIES {
+            return None;
+        }
+        if let Ok(m) = e.metadata() {
+            bytes += m.len();
+            if let Ok(t) = m.modified()
+                && let Ok(t) = t.duration_since(UNIX_EPOCH)
+            {
+                newest = newest.max(t.as_nanos().min(u64::MAX as u128) as u64);
+            }
+        }
+    }
+    Some((bytes, newest))
 }
 
 /// `get` that cannot take its caller down.
@@ -427,6 +471,40 @@ pub fn get_safe(store: &Store, key: &Key) -> Option<Bgra> {
 /// `put` that cannot take its caller down.
 pub fn put_safe(store: &Store, key: &Key, b: &Bgra) {
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| store.put(key, b)));
+}
+
+/// How many pictures may wait for `put_later`'s thread. When it is that far behind, a worker writes its picture itself.
+const WRITE_QUEUE: usize = 64;
+
+/// `put_safe` on a thread of its own: a write takes 5 to 20 ms, and the worker goes on to the next picture at once.
+pub fn put_later(store: Arc<Store>, key: Key, b: Arc<Bgra>) {
+    type Job = (Arc<Store>, Key, Arc<Bgra>);
+    static QUEUE: OnceLock<Option<crossbeam_channel::Sender<Job>>> = OnceLock::new();
+    let queue = QUEUE.get_or_init(|| {
+        let (tx, rx) = crossbeam_channel::bounded::<Job>(WRITE_QUEUE);
+        std::thread::Builder::new()
+            .name("rf-thumb-write".into())
+            .spawn(move || {
+                // (lowest CPU and I/O priority, as the thumbnail workers)
+                unsafe {
+                    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+                }
+                for (store, key, b) in rx {
+                    put_safe(&store, &key, &b);
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    });
+    let (store, key, b) = match queue {
+        Some(tx) => match tx.try_send((store, key, b)) {
+            Ok(()) => return,
+            Err(full_or_gone) => full_or_gone.into_inner(),
+        },
+        None => (store, key, b),
+    };
+    put_safe(&store, &key, &b);
 }
 
 #[cfg(test)]
@@ -584,6 +662,19 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_put_later_is_written_by_its_own_thread() {
+        let dir = temp("later");
+        let s = Arc::new(Store::new(dir.clone(), 1 << 30));
+        put_later(s.clone(), key(7), Arc::new(picture(48, 32, false)));
+        let started = std::time::Instant::now();
+        while s.get(&key(7)).is_none() {
+            assert!(started.elapsed() < Duration::from_secs(10), "never written");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_key_for_a_real_file_follows_its_size_and_time() {
         let dir = temp("realfile");
         configure(Some(dir.join("cache")), true, 64);
@@ -593,10 +684,74 @@ mod tests {
         fs::write(&f, b"three").unwrap();
         let (_, k2) = key_for(&f, 256, 0, 1).unwrap();
         assert_ne!(k1.name(), k2.name(), "a changed file is never shown stale");
-        assert!(key_for(&dir, 256, 0, 1).is_none(), "a folder's preview is not kept");
+        // a folder's own picture is kept as well, under its own kind (issue 1342)
+        let (_, d1) = key_for(&dir, 256, 0, 3).expect("a folder's picture");
+        assert_ne!(d1.name(), k1.name(), "a folder and a file are different tiles");
         assert!(key_for(&f, 1024, 0, 1).is_none(), "a big picture is not kept");
         configure(Some(dir.join("cache")), false, 64);
         assert!(key_for(&f, 256, 0, 1).is_none(), "switched off");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Issue 1342: a folder's picture is the folder drawn with what is in it, so its key follows its contents. A directory
+    /// keeps its own mtime when a file inside it is rewritten in place, which is what a cover saved over the old one is: the
+    /// folder kept that old picture for good until the key was taken from the entries.
+    #[test]
+    fn a_folder_whose_pictures_changed_gets_a_new_key() {
+        let dir = temp("folderchanged");
+        configure(Some(dir.join("cache")), true, 64);
+        let album = dir.join("album");
+        fs::create_dir_all(&album).unwrap();
+        let cover = album.join("cover.jpg");
+        fs::write(&cover, b"old cover").unwrap();
+        // The settings are global to the process and another test in this file switches the cache off when it is done, so they
+        // are set again for every reading instead of being trusted from the first line.
+        let reading = |album: &Path| {
+            configure(Some(dir.join("cache")), true, 64);
+            key_for(album, 256, 0, 3).expect("a folder's picture")
+        };
+        let (_, before) = reading(&album);
+
+        // the new cover written into the file that was there: same name, the folder's own time does not move
+        let folder_time = fs::metadata(&album).unwrap().modified().unwrap();
+        fs::write(&cover, b"new cover, other bytes and a different length").unwrap();
+        assert_eq!(fs::metadata(&album).unwrap().modified().unwrap(), folder_time, "a save-over leaves the folder's own time alone");
+        let (_, after) = reading(&album);
+        assert_ne!(before.name(), after.name(), "a folder whose cover was saved over is never shown stale");
+
+        // a file added or removed, and a folder nobody touched, which is read back as the same tile
+        let (_, before) = reading(&album);
+        fs::write(album.join("second.jpg"), b"two").unwrap();
+        let (_, after) = reading(&album);
+        assert_ne!(before.name(), after.name(), "a file added");
+        let (_, before) = reading(&album);
+        fs::remove_file(album.join("second.jpg")).unwrap();
+        let (_, after) = reading(&album);
+        assert_ne!(before.name(), after.name(), "a file removed");
+        let (_, kept) = reading(&album);
+        let (_, again) = reading(&album);
+        assert_eq!(kept.name(), again.name(), "a folder nobody touched is the same tile");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    /// `folder_facts` is read on every `key_for` call, so a folder of tens of thousands must not be walked for each tile:
+    /// past `MAX_FOLDER_ENTRIES` it keeps no picture at all (its picture is made the old way), rather than a key from a
+    /// partial read, which need not be the same key twice.
+    #[test]
+    fn a_folder_with_more_entries_than_the_cap_keeps_no_picture() {
+        let dir = temp("folderbig");
+        configure(Some(dir.join("cache")), true, 64);
+        let album = dir.join("album");
+        fs::create_dir_all(&album).unwrap();
+        for i in 0..=MAX_FOLDER_ENTRIES {
+            fs::write(album.join(format!("f{i}.bin")), b"x").unwrap();
+        }
+        configure(Some(dir.join("cache")), true, 64);
+        assert!(key_for(&album, 256, 0, 3).is_none(), "a folder past the cap is not read through");
+        // one entry short of the cap it is kept, and removing the excess brings it back
+        fs::remove_file(album.join(format!("f{MAX_FOLDER_ENTRIES}.bin"))).unwrap();
+        configure(Some(dir.join("cache")), true, 64);
+        assert!(key_for(&album, 256, 0, 3).is_some(), "a folder at the cap is kept");
         let _ = fs::remove_dir_all(dir);
     }
 }

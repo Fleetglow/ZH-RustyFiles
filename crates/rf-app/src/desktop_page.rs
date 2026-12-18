@@ -154,7 +154,7 @@ pub(crate) fn entries() -> Vec<Entry> {
             General,
             L::Layers,
             t!("Canlı duvar kâğıdı uygulamaları"),
-            t!("Masaüstünün arka planını saydam bırakır ve kabuk modunda duvar kâğıdı katmanı sağlar; Wallpaper Engine, Lively ve Rainmeter gibi uygulamalar simgelerinizin arkasında çalışabilir. Explorer etkinken çift simge görmemek için Explorer'da masaüstü simgelerini gizleyin."),
+            t!("Masaüstünün arka planını saydam bırakır ve kabuk modunda duvar kâğıdı katmanı sağlar; Wallpaper Engine, Lively ve Rainmeter gibi uygulamalar simgelerinizin arkasında çalışabilir."),
             None,
             Control::Switch(|s| s.desktop_live_wallpaper, |s, v| s.desktop_live_wallpaper = v),
         ),

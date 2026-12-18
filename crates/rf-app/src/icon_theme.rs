@@ -382,7 +382,7 @@ fn find_icon(root: &Path, t: &Theme, names: &[&str], px: u32, visited: &mut Vec<
 }
 
 /// GPUI's image cache stores bytes as BGRA (see `gpui-pre/src/assets.rs` and `platform.rs`).
-fn to_bgra(buf: &mut [u8]) {
+pub(crate) fn to_bgra(buf: &mut [u8]) {
     for pixel in buf.chunks_exact_mut(4) {
         pixel.swap(0, 2);
     }
@@ -399,7 +399,7 @@ fn read_asset(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
-fn raster_svg_bytes(svg: &[u8], px: u32) -> Option<Arc<RenderImage>> {
+pub(crate) fn raster_svg_bytes(svg: &[u8], px: u32) -> Option<Arc<RenderImage>> {
     use resvg::{tiny_skia, usvg};
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     let mut opt = usvg::Options::default();

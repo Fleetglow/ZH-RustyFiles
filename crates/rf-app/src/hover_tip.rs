@@ -163,18 +163,30 @@ impl<K: Clone + PartialEq> HoverTipMachine<K> {
     }
 }
 
+/// A text's width in narrow characters: a Chinese, Japanese or Korean character (and a full-width form) is about two. Counted
+/// as one each, a Chinese card was measured half as wide as it is and lost its right padding (issue 1466).
+fn text_units(s: &str) -> usize {
+    s.chars()
+        .map(|c| {
+            let u = c as u32;
+            let wide = matches!(u, 0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xA000..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x20000..=0x3FFFD);
+            if wide { 2 } else { 1 }
+        })
+        .sum()
+}
+
 /// Logical size `(width, height)` for `item_tip_card` plus card padding and border.
 pub fn estimate_card_size(title: &str, rows: &[(&'static str, String)], has_git: bool) -> (f32, f32) {
-    let longest_row = rows.iter().map(|(l, v)| l.chars().count() + v.chars().count() + 4).max().unwrap_or(0);
-    let chars = title.chars().count().max(longest_row);
+    let longest_row = rows.iter().map(|(l, v)| text_units(l) + text_units(v) + 4).max().unwrap_or(0);
+    let chars = text_units(title).max(longest_row);
     let w = (chars as f32 * 7.2 + 44.0).clamp(220.0, 360.0);
-    let title_lines = ((title.chars().count() as f32 * 7.8) / (w - 36.0)).ceil().clamp(1.0, 3.0);
+    let title_lines = ((text_units(title) as f32 * 7.8) / (w - 36.0)).ceil().clamp(1.0, 3.0);
     let row_count = rows.len() + usize::from(has_git);
     // A long value (a folder's path) wraps in its column and the card must be as tall as that: the window was made one line a
     // row high and the path's second line was cut off (Discord, 2026-12-09, a Russian card). The value column is the card's width
     // less its padding, the label column (TIP_LABEL_W) and the gap; text_xs runs about 6.8 px a character, wider for Cyrillic.
     let value_w = (w - 24.0 - 96.0 - 12.0).max(60.0);
-    let wrapped: f32 = rows.iter().map(|(_, v)| ((v.chars().count() as f32 * 6.8) / value_w).ceil().max(1.0) - 1.0).sum();
+    let wrapped: f32 = rows.iter().map(|(_, v)| ((text_units(v) as f32 * 6.8) / value_w).ceil().max(1.0) - 1.0).sum();
     let h = 20.0 + title_lines * 20.0 + if row_count > 0 { 17.0 + row_count as f32 * 20.0 + wrapped * 16.0 } else { 0.0 };
     (w, h.max(44.0))
 }
@@ -205,6 +217,8 @@ pub type ItemTipKey = (isize, String);
 
 #[derive(Clone)]
 pub struct ItemTipData {
+    /// The list to tell when the card opens for a folder whose size should be measured then (`FolderView::hover_card_opened`).
+    pub measure: Option<gpui::WeakEntity<crate::folder_view::FolderView>>,
     pub entry: Entry,
     pub path: Option<PathBuf>,
     pub folder_size: Option<String>,
@@ -254,6 +268,10 @@ fn host_g(cx: &mut App) -> &mut HoverTipHost {
 }
 
 pub fn hover(anchor: Option<(ItemTipKey, ItemTipData)>, cx: &mut App) {
+    // (Linux: the card is a window of its own, which a Wayland compositor places where it wants: tiled beside the app, issue 2)
+    if cfg!(target_os = "linux") {
+        return;
+    }
     let input = match anchor {
         Some((key, data)) => {
             host_g(cx).anchor = Some((key.clone(), data));
@@ -288,6 +306,30 @@ pub fn update_media(path: &PathBuf, media: Vec<(&'static str, String)>, cx: &mut
         return;
     };
     data.media = media;
+    let Some(key) = h.machine.shown().cloned() else { return };
+    host_g(cx).shown_data = Some(data);
+    cx.defer(move |cx| show_now(key, true, cx));
+}
+
+/// A folder's size changed while its card is up or about to be (Settings › "Calculate a folder's size on hover"): the running total
+/// goes into the card as it grows, as in the Size column. Nothing happens when the text is the one the card has.
+pub fn update_folder_size(path: &PathBuf, size: Option<String>, cx: &mut App) {
+    if !cx.has_global::<HoverTipHost>() {
+        return;
+    }
+    if let Some((_, ref mut d)) = cx.global_mut::<HoverTipHost>().anchor
+        && d.path.as_ref() == Some(path)
+    {
+        d.folder_size = size.clone();
+    }
+    let Some(h) = cx.try_global::<HoverTipHost>() else { return };
+    if !h.shown {
+        return;
+    }
+    let Some(mut data) = h.shown_data.clone().filter(|d| d.path.as_ref() == Some(path) && d.folder_size != size) else {
+        return;
+    };
+    data.folder_size = size;
     let Some(key) = h.machine.shown().cloned() else { return };
     host_g(cx).shown_data = Some(data);
     cx.defer(move |cx| show_now(key, true, cx));
@@ -393,7 +435,7 @@ fn ensure_window(data: &ItemTipData, cx: &mut App) -> Option<(WindowHandle<Hover
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let handle = cx.open_window(opts, move |_, cx| cx.new(|_| HoverTipView::new())).ok()?;
+    let handle = cx.open_window_sync(opts, move |_, cx| cx.new(|_| HoverTipView::new())).ok()?;
     let hwnd = handle
         .update(cx, |_, window, _| crate::look::window::hwnd_of(window))
         .ok()
@@ -454,6 +496,9 @@ fn show_now(key: ItemTipKey, is_swap: bool, cx: &mut App) {
     };
     let owner_hwnd = data.owner_hwnd;
     let dark = data.dark;
+    if !is_swap && let (Some(list), Some(path)) = (data.measure.clone(), data.path.clone()) {
+        let _ = list.update(cx, |v, cx| v.hover_card_opened(&path, cx));
+    }
     let _ = handle.update(cx, |v, _, cx| v.set_data(data, size_logical.0, generation, cx));
     cx.spawn(async move |cx| {
         // Wait for a frame every time so the new item is laid out before the window is moved and resized.
@@ -509,9 +554,15 @@ fn hide_begin(cx: &mut App) -> Option<(WindowHandle<HoverTipView>, isize)> {
     let (handle, hwnd) = (made.handle, made.hwnd);
     let h = cx.global_mut::<HoverTipHost>();
     h.shown = false;
-    h.shown_data = None;
+    let gone = h.shown_data.take();
     h.generation += 1;
     h.looker = None;
+    // the card is gone: a walk it started stops (`FolderView::hover_card_closed`)
+    if let Some(d) = gone
+        && let (Some(list), Some(path)) = (d.measure, d.path)
+    {
+        let _ = list.update(cx, |v, cx| v.hover_card_closed(&path, cx));
+    }
     Some((handle, hwnd))
 }
 
@@ -629,6 +680,16 @@ impl Render for HoverTipView {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_chinese_card_is_measured_wide_enough() {
+        // issue 1466: Chinese characters are about twice as wide as Latin ones
+        assert_eq!(super::text_units("ab"), 2);
+        assert_eq!(super::text_units("文件"), 4);
+        let (latin, _) = super::estimate_card_size("abcdefghijklmnopqrst", &[], false);
+        let (chinese, _) = super::estimate_card_size("文件夹文件夹文件夹文件夹文件夹文件夹文件夹", &[], false);
+        assert!(chinese > latin);
+    }
+
     use super::{DWELL_MS as D, HoverTipMachine, Rect, TipInput, TipOutput, estimate_card_size, place_tip};
 
     #[test]

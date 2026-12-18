@@ -4,19 +4,20 @@
 //! or an expander with child settings.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use gpui_kit::assets::IconName as L;
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use gpui_windows::hybrid;
+use gpui_platform_windows::hybrid;
 
 use crate::fluent_menu::{self, Item, Menu, MenuIcon};
 use crate::select_box::{Choice, select_box};
 use crate::i18n::Lang;
 use crate::settings::{
-    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, IconThemePref, IdePref, PlaceholderIconsPref, ProgramCommands, RendererPref,
-    Settings, StartupPref, ThemePref,
+    self, AnimPref, BackdropPref, ClickPref, DatePref, DefaultView, DeletePref, DialogPlacement, FolderAnimPref, IconThemePref, IdePref, PlaceholderIconsPref,
+    ProgramCommands, RendererPref, Settings, StartupPref, ThemePref,
 };
 use crate::settings_nav::{self as nav, Cat, Place, Sub};
 use crate::t;
@@ -57,7 +58,7 @@ const PAGES: [(Page, L, &str); 17] = [
     (Page::Look, L::Eye, "DirectLook"),
     (Page::Search, L::Search, "HyperSearch"),
     (Page::Ferry, L::Send, "Ferry"),
-    (Page::Addons, L::Package, "Eklentiler"),
+    (Page::Addons, L::Package, "Eklenti mağazası"),
     (Page::Advanced, L::Wrench, "Gelişmiş"),
     (Page::Speed, L::Gauge, "Hız testi"),
     (Page::Organizer, L::WandSparkles, "Dosya düzenleyici"),
@@ -77,7 +78,7 @@ fn page_title(page: Page, name: &str) -> String {
 }
 
 /// The quiet pill next to an experimental page's name in the page list (the same for every such page).
-fn experimental_pill(p: &Palette) -> Div {
+pub(crate) fn experimental_pill(p: &Palette) -> Div {
     div().flex_shrink_0().whitespace_nowrap().px(px(6.)).py(px(1.)).rounded_full().border_1().border_color(p.border).text_size(px(10.)).text_color(p.text_secondary).child(t!("Deneysel"))
 }
 
@@ -120,6 +121,13 @@ fn ui(cx: &mut App) -> &mut Ui {
     cx.global_mut::<Ui>()
 }
 
+/// How wide the settings of the page shown are (the pane without the list of pages), logical px; 0 before the first paint. The store
+/// page chooses how many cards go in a row by it.
+pub(crate) fn content_width(cx: &mut App) -> f32 {
+    let w = ui(cx).pane_w;
+    if w <= 0.0 { 0.0 } else { w - if nav_is_strip(w) { NAV_STRIP_W } else { NAV_W } - 44.0 }
+}
+
 /// A setting found while every page is built for the search: its texts and where it is.
 #[derive(Debug, Clone, PartialEq)]
 struct Found {
@@ -152,6 +160,11 @@ thread_local! {
     /// The descriptions opened in full by a click (their settings' titles). Cleared when another page is opened: a page shows its
     /// long descriptions shortened again.
     static DESC_OPEN: std::cell::RefCell<HashSet<String>> = std::cell::RefCell::new(HashSet::new());
+    /// Whether each long description fits whole in two lines at its last drawn width, per Settings view (two windows can show a
+    /// page at two widths) and per title.
+    static DESC_FITS: std::cell::RefCell<std::collections::HashMap<(Option<EntityId>, String), bool>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    /// The view whose Settings page is being built (set by every [`render`]), for the keys of `DESC_FITS`.
+    static DESC_OWNER: std::cell::Cell<Option<EntityId>> = const { std::cell::Cell::new(None) };
 }
 
 /// A description this long or shorter is shown whole; a longer one is cut between `DESC_CUT_FROM` and here (the user, 2026-12-07:
@@ -180,7 +193,7 @@ pub(crate) fn desc_cut(text: &str) -> Option<usize> {
     Some(chars.get(n).map_or(text.len(), |c| c.0))
 }
 
-/// The shown part of a cut description: `…` after it when the cut is inside a sentence; none after a full stop (the arrow beside it
+/// The shown part of a cut description: `…` after it when the cut is inside a sentence; none after a full stop (the "More" after it
 /// says there is more).
 fn desc_short(text: &str, at: usize) -> String {
     let part = text[..at].trim_end();
@@ -193,8 +206,6 @@ fn never_cut(title: &str) -> bool {
     [t!("Yönetici izni gereken özellikler"), t!("Windows kabuğu olarak rustyfiles (deneysel)")].contains(&title)
 }
 
-/// A setting's description: whole when short, else cut (`desc_cut`) with an arrow; a click on it opens or closes the rest. A setting
-/// a search result was picked for shows its description whole.
 /// `text` written so that Markdown shows it as it is: every punctuation mark Markdown could read is escaped, and a line break stays
 /// one. Pure.
 fn md_literal(text: &str) -> String {
@@ -219,18 +230,55 @@ fn selectable(id: String, text: &str) -> AnyElement {
     gpui_kit::component::text::TextView::markdown(SharedString::from(id), md_literal(text)).selectable(true).into_any_element()
 }
 
+/// A setting's description: whole when short or when it fits in two lines, else cut (`desc_cut`) with "More" after it, which opens
+/// or closes the rest. A setting a search result was picked for shows its description whole.
 fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
     let text = div().text_xs().text_color(p.text_secondary);
     let Some(at) = desc_cut(&desc).filter(|_| !never_cut(title)) else {
         return text.child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
     };
-    let open = DESC_OPEN.with(|o| o.borrow().contains(title)) || FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title));
-    let shown: SharedString = if open { desc.clone() } else { desc_short(&desc, at).into() };
+    // Whether it fits is known only after layout: measured there, for the next frame.
+    let fits_key = (DESC_OWNER.with(|o| o.get()), title.to_string());
+    let measure_key = fits_key.clone();
+    let measured = desc.clone();
+    let probe = canvas(
+        move |bounds, window, _| {
+            let style = window.text_style();
+            let size = style.font_size.to_pixels(window.rem_size());
+            let lines = window
+                .text_system()
+                .shape_text(measured.clone(), size, &[style.to_run(measured.len())], Some(bounds.size.width), None)
+                .map_or(usize::MAX, |lines| lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum());
+            let fits = lines <= 2;
+            // A refresh asked for while the window draws is dropped, so it gets a frame of its own.
+            if DESC_FITS.with(|f| f.borrow_mut().insert(measure_key.clone(), fits)) != Some(fits) {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    let found = FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title));
+    if found || DESC_FITS.with(|f| f.borrow().get(&fits_key).copied()).unwrap_or(false) {
+        return text.relative().child(probe).child(selectable(format!("desc-text-{title}"), &desc)).into_any_element();
+    }
+    let open = DESC_OPEN.with(|o| o.borrow().contains(title));
+    let shown = if open {
+        format!("{} [{}](less)", md_literal(&desc), md_literal(t!("Daha az")))
+    } else {
+        format!("{} [{}](more)", md_literal(&desc_short(&desc, at)), md_literal(t!("Devamı")))
+    };
     let key = title.to_string();
-    h_flex()
+    let link_key = key.clone();
+    let words = gpui_kit::component::text::TextView::markdown(SharedString::from(format!("desc-text-{title}")), shown)
+        .selectable(true)
+        .on_link_click(move |_, _, window, _| {
+            desc_toggle(&link_key);
+            window.refresh();
+        });
+    div()
         .id(SharedString::from(format!("desc-{title}")))
-        .items_end()
-        .gap_1()
         .cursor_pointer()
         .on_click(move |ev, window, cx| {
             // The press started a text selection, which the window's selection layer ends on this same mouse-up; stopping the event
@@ -246,17 +294,21 @@ fn desc_view(p: &Palette, title: &str, desc: SharedString) -> AnyElement {
                     return;
                 }
             }
-            DESC_OPEN.with(|o| {
-                let mut o = o.borrow_mut();
-                if !o.remove(&key) {
-                    o.insert(key.clone());
-                }
-            });
+            desc_toggle(&key);
             window.refresh();
         })
-        .child(text.flex_1().min_w_0().child(selectable(format!("desc-text-{title}"), &shown)))
-        .child(Icon::new(if open { L::ChevronUp } else { L::ChevronDown }).size(px(12.)).flex_shrink_0().text_color(p.text_secondary))
+        .child(text.relative().child(probe).child(words))
         .into_any_element()
+}
+
+/// Opens a shortened description whole, or shortens it again.
+fn desc_toggle(title: &str) {
+    DESC_OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        if !o.remove(title) {
+            o.insert(title.to_string());
+        }
+    });
 }
 
 /// How long the picked setting's row stays marked.
@@ -264,7 +316,7 @@ const FIND_MARK_FOR: std::time::Duration = std::time::Duration::from_millis(1600
 
 /// A setting's row as drawn: when a search result was picked for it, with a soft accent wash, and the page scrolled (at its first paint)
 /// so that the row stands near the top.
-fn found_mark(title: &str, p: &Palette, row: Div) -> Div {
+pub(crate) fn found_mark<E: Styled + ParentElement>(title: &str, p: &Palette, row: E) -> E {
     if collecting() || !FIND.with(|f| f.borrow().as_ref().is_some_and(|t| t.title == title)) {
         return row;
     }
@@ -286,7 +338,7 @@ fn found_mark(title: &str, p: &Palette, row: Div) -> Div {
     )
 }
 
-fn collecting() -> bool {
+pub(crate) fn collecting() -> bool {
     COLLECT.with(|c| c.borrow().is_some())
 }
 
@@ -300,7 +352,43 @@ fn note_setting(title: &str, desc: Option<&str>) {
     });
 }
 
-/// The settings whose title or description has every word of `query` (case-insensitive).
+/// The words people use for a setting when they ask for it (on Discord and GitHub, December 2026) that its own title and description
+/// do not hold: the search finds the setting by them too, in English and in Turkish. Keyed by the setting's title (its Turkish
+/// source text, as drawn); a test checks that every title still exists.
+const SEARCH_WORDS: &[(&str, &str)] = &[
+    ("Arka plan malzemesi", "glass transparent see-through blur acrylic mica solid screenshot screen sharing cam şeffaf saydam bulanık ekran görüntüsü paylaşım"),
+    ("Açılır menü malzemesi", "glass transparent blur right-click context menu cam şeffaf saydam sağ tık"),
+    ("Düz arka plan", "glass transparent see-through blur opaque taskbar screenshot screen sharing cam şeffaf saydam bulanık görev çubuğu ekran görüntüsü"),
+    ("Simge büyütme", "zoom magnify hover grow bigger animation icons taskbar yakınlaştır büyüt büyüme hover animasyon simge görev çubuğu"),
+    ("Pencere büyütüldüğünde dock'u incelt", "zoom grow hover bigger smaller shrink taskbar animation maximized büyüme küçülme görev çubuğu animasyon"),
+    ("Windows görev çubuğu tamamen gizli kalsın", "taskbar slides pops up auto-hide autohide windows taskbar shows görev çubuğu otomatik gizle çıkıyor beliriyor"),
+    ("Dock'u otomatik gizle", "taskbar auto-hide autohide hide görev çubuğu otomatik gizle sakla"),
+    ("Dock boyutu", "size bigger smaller icons tray scale boyut büyük küçük simge tepsi"),
+    ("Sıkışık tepsi", "tray icons spacing system tray notification area tepsi simge aralık bildirim alanı"),
+    ("Windows Görev Yöneticisi yerine HyperTask'ı aç", "task manager taskmgr ctrl shift esc görev yöneticisi"),
+    ("Klasör boyutlarını hesapla", "folder size sizes size column klasör boyutu boyut sütunu"),
+    ("Küçük resimleri göster", "thumbnails previews pictures images önizleme resim görsel"),
+    ("Boşluk QuickLook'u açsın", "space spacebar preview quick look boşluk tuşu önizleme"),
+    ("Sağ tık menüsünde her zaman tüm komutlar", "right-click context menu missing commands shift create shortcut sağ tık eksik komut kısayol oluştur"),
+    ("Animasyonlar", "animation motion effects reduce animasyon hareket efekt"),
+    ("Hızlı dosya işlemleri", "copy move speed slow stuck engine kopyala taşı hız yavaş takılıyor motor"),
+    ("Başka yerden açılan klasörler", "new tab new window separate windows open folder tabs explorer win+e double click desktop yeni sekme yeni pencere ayrı pencere klasör aç sekmeler masaüstü"),
+    ("Varsayılan dosya yöneticisi olarak ayarla", "default file explorer win+e replace explorer open folders varsayılan dosya gezgini explorer yerine"),
+    ("Explorer'da açılan klasör pencereleri", "file explorer windows replace explorer catch dosya gezgini explorer yerine"),
+    ("Windows kabuğu olarak rustyfiles (deneysel)", "shell explorer.exe replace explorer desktop taskbar start menu kabuk masaüstü görev çubuğu başlat"),
+    ("Pencere kapatılınca arka planda çalışmaya devam et", "background tray fast start win+e speed arka plan tepsi hızlı açılış"),
+    ("Windows başladığında rustyfiles'ı aç", "startup autostart boot sign in başlangıç otomatik başlat açılış"),
+    ("Yeniden başlat ve kapat sormadan çalışsın", "shutdown power confirm confirmation restart yeniden başlat kapat onay"),
+];
+
+/// [`SEARCH_WORDS`] of a setting by its title as drawn, in whatever language is active ("" when it has none).
+fn search_words(title: &str) -> &'static str {
+    SEARCH_WORDS.iter().find(|(t, _)| *t == title || crate::i18n::t(t) == title).map_or("", |(_, w)| w)
+}
+
+/// The settings whose title, description or [`SEARCH_WORDS`] have every word of `query` (case-insensitive). The name and blurb of
+/// the sub-page a setting lives on count too (issue 3448): "HyperMouse" and "hyper mouse" find that page's settings although
+/// neither setting spells the page's name, and "Scrolling and mouse" finds the one setting on that page.
 fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
     let words: Vec<String> = query.split_whitespace().map(rf_core::entry::fold_case).collect();
     let mut seen = HashSet::new();
@@ -308,8 +396,10 @@ fn matching(all: Vec<Found>, query: &str) -> Vec<Found> {
         .filter(|f| {
             // (the English name too, in any other language: issue 381, a setting known from an English issue or changelog)
             let desc = f.desc.as_deref().unwrap_or("");
-            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc)];
-            let text = rf_core::entry::fold_case(&format!("{} {} {}", f.title, desc, english.iter().flatten().copied().collect::<Vec<_>>().join(" ")));
+            let info = nav::info(f.sub);
+            let page = [info.name, info.shown_name(), crate::i18n::t(info.shown_name()), info.blurb, crate::i18n::t(info.blurb)];
+            let english = [crate::i18n::english_of(&f.title), crate::i18n::english_of(desc), crate::i18n::english_of(info.name), crate::i18n::english_of(info.shown_name()), crate::i18n::english_of(info.blurb)];
+            let text = rf_core::entry::fold_case(&format!("{} {} {} {} {}", f.title, desc, page.join(" "), english.iter().flatten().copied().collect::<Vec<_>>().join(" "), search_words(&f.title)));
             !words.is_empty() && words.iter().all(|w| text.contains(w.as_str()))
         })
         // (a setting drawn twice on a page is one result)
@@ -366,7 +456,7 @@ pub(crate) fn note_as(sub: Sub) {
 /// The old pages that give rows to sub-pages, and to which (in the order a sub-page shows rows from several pages). A page not in
 /// the list gives all its rows to its own sub-page (`nav::from_old`).
 const SOURCES: &[(Page, &[Sub])] = &[
-    (Page::General, &[Sub::GeneralLanguage, Sub::GeneralStartup, Sub::Tabs, Sub::ContextMenu, Sub::TwinPane, Sub::Scrolling, Sub::Shortcuts, Sub::GeneralSeasonal]),
+    (Page::General, &[Sub::GeneralLanguage, Sub::GeneralStartup, Sub::Tabs, Sub::ContextMenu, Sub::TwinPane, Sub::Scrolling, Sub::HyperMouse, Sub::Shortcuts, Sub::GeneralSeasonal]),
     (Page::Files, &[Sub::FilesView, Sub::FilesBehaviour, Sub::FilesDelete, Sub::FilesArchives, Sub::FilesCopy, Sub::FileSearch, Sub::GeneralLanguage, Sub::FilesSizes, Sub::AppearanceSidebar, Sub::Aliases]),
     (Page::Appearance, &[Sub::AppearanceTheme, Sub::AppearanceWindow, Sub::Tabs, Sub::AppearanceBars, Sub::AppearanceSidebar, Sub::FilesView, Sub::FilesPreview, Sub::AppearanceHome]),
     (Page::Advanced, &[Sub::FilesArchives, Sub::GeneralBackup, Sub::GeneralStartup, Sub::GeneralOps, Sub::FilesCopy, Sub::FilesDelete, Sub::Performance, Sub::Integration, Sub::Admin, Sub::ContextMenu, Sub::Diagnostics, Sub::Developer]),
@@ -425,12 +515,13 @@ fn build_page(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyEle
         Page::Dock => {
             let size = crate::dock::size_slider::control(p, s, cx);
             let side = crate::dock::side_card::card(p, s, cx);
+            let opacity = crate::dock_page::opacity_slider(p, s, cx);
             // a part of the dock that could not start tells the page so (a look in the background; not while the search builds pages)
             if !collecting() {
                 crate::dock::parts_status::poll(cx);
             }
             // (the weather-from-position card is part of the page, directly under the weather city's row: `dock_page::page`)
-            crate::dock_page::page(p, s, Some(size), Some(side))
+            crate::dock_page::page(p, s, Some(size), Some(side), Some(opacity))
         }
         Page::Desktop => crate::desktop_page::page(p, s),
         Page::Layout => layout(p, s, cx),
@@ -529,18 +620,30 @@ fn result_for_now(query: &str, result_for: Option<&str>) -> Option<String> {
     if query.is_empty() { None } else { result_for.map(str::to_string) }
 }
 
+/// From a page opened from the search back to the results of the query that is still in the box (the results from their top, not
+/// where the page was scrolled to).
+fn show_results(cx: &mut App) {
+    ui(cx).result_for = None;
+    PAGE_SCROLL.with(|s| {
+        if let Some(scroll) = s.borrow().as_ref() {
+            scroll.set_offset(Point::default());
+        }
+    });
+}
+
+/// Whether what happened in the search box asks for the results again: Enter, or the box being clicked into (typing does it already:
+/// a changed query is no picked one).
+fn shows_results_again(ev: &gpui_kit::component::input::InputEvent) -> bool {
+    use gpui_kit::component::input::InputEvent;
+    matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Focus)
+}
+
 /// Back in Settings (the tab's Back, Alt+Left, the mouse's back button): from a page opened from the search back to its results;
 /// else one level up, from a sub-page to its category's cards. False when the tab's own Back is to go on.
 pub fn go_up(cx: &mut App) -> bool {
     let step = { let u = ui(cx); back_step(&u.query_now, u.result_for.as_deref(), u.at) };
     if step == BackStep::Results {
-        ui(cx).result_for = None;
-        // (the results from their top, not where the page was scrolled to)
-        PAGE_SCROLL.with(|s| {
-            if let Some(scroll) = s.borrow().as_ref() {
-                scroll.set_offset(Point::default());
-            }
-        });
+        show_results(cx);
         return true;
     }
     match step {
@@ -780,6 +883,11 @@ pub(crate) fn beside(control: AnyElement) -> Div {
 }
 
 pub(crate) fn card_body(p: &Palette, icon: L, title: SharedString, desc: Option<SharedString>, control: Option<AnyElement>) -> Div {
+    card_body_marked(p, icon, title, false, desc, control)
+}
+
+/// [`card_body`], with the "Experimental" pill after the title when `experimental` (an add-on that says so in `addons.json`).
+pub(crate) fn card_body_marked(p: &Palette, icon: L, title: SharedString, experimental: bool, desc: Option<SharedString>, control: Option<AnyElement>) -> Div {
     note_setting(&title, desc.as_deref());
     let marked = title.clone();
     let row = h_flex()
@@ -803,7 +911,13 @@ pub(crate) fn card_body(p: &Palette, icon: L, title: SharedString, desc: Option<
                         .flex_1()
                         .min_w_0()
                         .gap_0p5()
-                        .child(div().text_sm().child(title.clone()))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(div().text_sm().child(title.clone()))
+                                .when(experimental, |r| r.child(experimental_pill(p))),
+                        )
                         .children(desc.map(|d| desc_view(p, &title, d))),
                 ),
         )
@@ -1029,6 +1143,7 @@ fn toolbar_icon_of(key: &str) -> L {
         "paste" => L::ClipboardPaste,
         "rename" => L::TextCursorInput,
         "share" => L::Share2,
+        "ferry" => L::Send,
         "delete" => L::Trash,
         "props" => L::Wrench,
         "edit" => L::FilePen,
@@ -1087,6 +1202,12 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     let at = ui(cx).at;
     let page = at.sub.and_then(old_page_of);
     PAGE_SCROLL.with(|h| *h.borrow_mut() = Some(scroll.clone()));
+    // (the page is built while its tab's view is drawn: that view)
+    DESC_OWNER.with(|o| o.set(Some(window.current_view())));
+    if page == Some(Page::Addons) {
+        // (the store's theme search is an input, which needs the window)
+        crate::addons_page::ensure_search(window, cx);
+    }
     let s = cx.global::<Settings>().clone();
     let search = match ui(cx).search.clone() {
         Some(e) => e,
@@ -1094,6 +1215,15 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
             let e = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Ayarlarda ara")));
             // typing redraws the page (the box is not part of a view of its own)
             cx.observe(&e, |_, cx| cx.refresh_windows()).detach();
+            // Enter in the box, or a click into it, shows the results of what is in it again (issue 3166: after a result was picked
+            // the box kept its text and the page, and only deleting the text and typing it again brought the results back)
+            cx.subscribe(&e, |_, ev: &gpui_kit::component::input::InputEvent, cx| {
+                if shows_results_again(ev) {
+                    show_results(cx);
+                    cx.refresh_windows();
+                }
+            })
+            .detach();
             ui(cx).search = Some(e.clone());
             e
         }
@@ -1185,7 +1315,15 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     let (title, body): (String, Vec<AnyElement>) = if page_shown {
         match at.sub {
             // a category: the cards of its sub-pages
-            None => (cat_name.to_string(), nav::subs(at.cat).into_iter().enumerate().map(|(i, info)| sub_card(p, i, info)).collect()),
+            None => {
+                let mut cards: Vec<AnyElement> = nav::subs(at.cat).into_iter().enumerate().map(|(i, info)| sub_card(p, i, info)).collect();
+                // "How rustyfiles runs" stands above General's sub-pages: the choice people ask about most (`run_mode`)
+                if at.cat == nav::Cat::General {
+                    cards.insert(0, run_mode_card(p, &s));
+                    cards.insert(1, launch_window_card(p, &s));
+                }
+                (cat_name.to_string(), cards)
+            }
             Some(sub) => {
                 let info = nav::info(sub);
                 // the path on top, when the category has a list to go back to
@@ -1196,6 +1334,9 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 let title = if experimental_sub(sub) { format!("{name} ({})", t!("deneysel")) } else { name.to_string() };
                 let mut body = build_sub(sub, p, &s, cx);
                 body.extend(related_rows(p, sub));
+                // every sub-page carries its own reset (issue 2143); a page with nothing of its own (tags, organizer,
+                // speed) still gets it, and the confirmation says there is nothing to do
+                body.push(reset_card(p, sub));
                 (title, body)
             }
         }
@@ -1294,9 +1435,12 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                     ),
                 )
                 .child(
+                    // Always drawn while the page is longer than the window (issue 3175: "show a scroll bar at the right side"): the
+                    // lists show theirs only while scrolling, as Windows does, but a settings page that is only a wheel turn away
+                    // from more settings should show that there is more
                     gpui_kit::component::scroll::Scrollbar::vertical(scroll)
                         .id("settings-scrollbar")
-                        .mode(crate::folder_view::scrollbar_mode()),
+                        .mode(gpui_kit::component::scroll::ScrollbarMode::Always),
                 ),
         )
         .into_any_element()
@@ -1304,7 +1448,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
 
 /// Marks a setting's row for a moment and scrolls the page to it at its first paint (a search result or a related setting was
 /// picked: issue 126).
-fn mark_found(title: String, window: &mut Window, cx: &mut App) {
+pub(crate) fn mark_found(title: String, window: &mut Window, cx: &mut App) {
     FIND.with(|f| *f.borrow_mut() = Some(FindTarget { title, scrolled: false }));
     window
         .spawn(cx, async move |cx| {
@@ -1353,6 +1497,112 @@ fn related_rows(p: &Palette, sub: Sub) -> Vec<AnyElement> {
         );
     }
     out
+}
+
+/// "Reset this page to default" (issue 2143): one card at the end of a sub-page, and the "reset all" on the backup page.
+/// The confirmation names what resets and what stays; the reset itself goes through `settings::update`, so the file, the
+/// dock process, DirectLook and the icon caches follow the usual path and everything the option allows applies at once.
+fn reset_card(p: &Palette, sub: Sub) -> AnyElement {
+    card(
+        p,
+        L::RotateCcw,
+        t!("Bu sayfayı varsayılanlara döndür"),
+        Some(t!("Bu sayfadaki ayarlar ilk kurulduğundaki değerlerine döner; diğer sayfaların ayarları ve dil aynen kalır. Etiketleriniz, sık kullanılanlarınız ve açık sekmeleriniz de kalır.")),
+        button("reset-page", p, t!("Sıfırla…"), move |window, cx| confirm_reset(sub, window, cx)),
+    )
+}
+
+/// The reset-all card (issue 2143), on the backup page next to export and import.
+fn reset_all_card(p: &Palette) -> AnyElement {
+    card(
+        p,
+        L::RotateCcw,
+        t!("Tüm ayarları varsayılanlara döndür"),
+        Some(t!("Bütün ayarlar ilk kurulduğundaki değerlerine döner. Diliniz, etiketleriniz, sık kullanılanlarınız ve açık sekmeleriniz kalır; tekrar açılışta aynı sekmelerle açılır.")),
+        button("reset-all", p, t!("Tümünü sıfırla…"), move |window, cx| confirm_reset_all(window, cx)),
+    )
+}
+
+fn confirm_reset(sub: Sub, window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let s = cx.global::<Settings>().clone();
+    let changed = crate::settings_reset::changed_on(&s, sub);
+    let count = changed.len();
+    let name = crate::i18n::t(nav::info(sub).shown_name()).to_string();
+    let message = if count == 0 {
+        format!(
+            "{}\n\n{}",
+            t!("Bu sayfada varsayılanından farklı bir ayar yok; yapılacak bir şey yok."),
+            t!("Dönüş dilinize, etiketlerinize, sık kullanılanlarınıza ve sekmelerinize dokunmaz.")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            format!(
+                "{} {name} {}.",
+                t!("Şunlar varsayılanlarına dönecek:"),
+                count
+            ),
+            t!("Diğer sayfaların ayarları, diliniz, etiketleriniz, sık kullanılanlarınız ve sekmeleriniz aynen kalır. Birkaç ayar ancak yeniden başlatılınca etkili olur; rustyfiles bunu sorar.")
+        )
+    };
+    crate::prompt::show(
+        t!("Bu sayfayı sıfırla"),
+        Some(message),
+        None,
+        vec![
+            Button::new(t!("Sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
+                if count > 0 {
+                    if sub == Sub::AppearanceWindow && cx.global::<Settings>().app_icon.is_some() {
+                        crate::app_icon::import_settings(Some(None), None, cx, move |s| crate::settings_reset::reset_fields(s, sub));
+                    } else {
+                        crate::settings::update(cx, |s| crate::settings_reset::reset_fields(s, sub));
+                    }
+                }
+                window.refresh();
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+fn confirm_reset_all(window: &mut Window, cx: &mut App) {
+    use crate::prompt::{Button, Kind};
+    let s = cx.global::<Settings>().clone();
+    let count = crate::settings_reset::changed_all(&s).len();
+    let message = if count == 0 {
+        format!(
+            "{}\n\n{}",
+            t!("Varsayılanından farklı bir ayar yok; yapılacak bir şey yok."),
+            t!("Dönüş dilinize, etiketlerinize, sık kullanılanlarınıza ve sekmelerinize dokunmaz.")
+        )
+    } else {
+        format!(
+            "{}\n\n{}",
+            format!("{} {}.", t!("Bütün ayarlar varsayılanlarına dönecek:"), count),
+            t!("Diliniz, etiketleriniz, sık kullanılanlarınız ve sekmeleriniz kalır. Birkaç ayar ancak yeniden başlatılınca etkili olur; rustyfiles bunu sorar.")
+        )
+    };
+    crate::prompt::show(
+        t!("Tüm ayarları sıfırla"),
+        Some(message),
+        None,
+        vec![
+            Button::new(t!("Tümünü sıfırla"), if count == 0 { Kind::Normal } else { Kind::Danger }, move |_, window, cx| {
+                if count > 0 {
+                    crate::app_icon::import_settings(Some(None), None, cx, crate::settings_reset::reset_all_fields);
+                }
+                window.refresh();
+                Ok(())
+            }),
+            Button::cancel(),
+        ],
+        window,
+        cx,
+    );
 }
 
 /// "Dosyalar › Arşivler": where a sub-page is, for a search result.
@@ -1423,6 +1673,40 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
         file_limits.push(file_limit);
         file_limits.sort_unstable();
     }
+    // The USB stop hotkey's card pair, right after the quick search's: same recording pill, its own capture action.
+    let usb_capture = crate::usb_hotkey::CAPTURE_ACTION;
+    let usb_waiting = crate::keymap_editor::capturing(cx).as_deref() == Some(usb_capture);
+    let usb_shown: SharedString = if usb_waiting {
+        t!("Tuşlara basın…").into()
+    } else if s.usb_stop_hotkey_keys.trim().is_empty() {
+        t!("Kısayol seçin").into()
+    } else {
+        crate::keymap_editor::pretty(&s.usb_stop_hotkey_keys).into()
+    };
+    let usb_keys_desc = match crate::usb_hotkey::problem() {
+        Some(rf_win::hotkey::HotkeyError::Taken) if s.usb_stop_hotkey => t!("Bu kısayolu başka bir uygulama kullanıyor (ChatGPT, Gemini, PowerToys…): başka bir kısayol seçin"),
+        Some(rf_win::hotkey::HotkeyError::Invalid) if s.usb_stop_hotkey => t!("Bu kısayol kullanılamıyor: Ctrl, Alt, Shift ya da Win ile bir tuş seçin"),
+        _ => t!("Değiştirmek için tıklayıp yeni tuşlara basın"),
+    };
+    let usb_warn = s.usb_stop_hotkey && crate::usb_hotkey::problem().is_some();
+    let usb_pill = div()
+        .id("usb-keys")
+        .px_3()
+        .py_1()
+        .rounded(px(4.))
+        .border_1()
+        .border_color(if usb_warn { p.danger } else { p.border })
+        .text_sm()
+        .cursor_pointer()
+        .text_color(if usb_waiting { p.accent } else { p.text })
+        .hover(|d| d.bg(p.pressed))
+        .when(usb_waiting, |d| d.bg(p.selection))
+        .child(usb_shown)
+        .on_click(move |_, window, cx| {
+            crate::keymap_editor::start(usb_capture.to_string(), cx);
+            window.refresh();
+        })
+        .into_any_element();
     let pill = div()
         .id("qs-keys")
         .px_3()
@@ -1480,6 +1764,7 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
                     (crate::settings::WebSearch::Google, "Google".into()),
                     (crate::settings::WebSearch::Bing, "Bing".into()),
                     (crate::settings::WebSearch::DuckDuckGo, "DuckDuckGo".into()),
+                    (crate::settings::WebSearch::Brave, "Brave Search".into()),
                     (crate::settings::WebSearch::Yandex, "Yandex".into()),
                 ],
                 |s, v| s.web_search = v,
@@ -1499,7 +1784,211 @@ fn quick_search_cards(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement
             Some(t!("Kapalıyken HyperSearch bir şey yazılana kadar boş açılır")),
             sw("qs-recent", p, s.quick_search_recent, |s, v| s.quick_search_recent = v),
         ),
+        card(
+            p,
+            L::Usb,
+            t!("USB sürücüsünü zorla durdur / yeniden bağla"),
+            Some(t!("Kısayol ilk çıkarılabilir USB sürücüsünü zorla durdurur; durdurulmuş bir sürücü varsa onu yeniden bağlar. Zorla durdurma yönetici yardımcısını ister")),
+            sw("usb-stop-hotkey", p, s.usb_stop_hotkey, |s, v| s.usb_stop_hotkey = v),
+        ),
+        card(p, L::Keyboard, t!("Kısayol"), Some(usb_keys_desc), usb_pill),
     ]
+}
+
+/// The shell switch off: Explorer is the shell again from the next sign-in.
+fn shell_off(guard: &std::path::Path) {
+    if let Err(e) = rf_win::shell_switch::set(guard, false) {
+        log::warn!("shell switch off: {e}");
+    }
+    // the user's own bare-desktop colour back in the registry (see rf-win's `desktop_colour`)
+    if let Some(dir) = crate::settings::app_dir() {
+        std::thread::spawn(move || rf_win::desktop_colour::give_back(&dir));
+    }
+}
+
+/// Warning appended to the shell-mode confirmation when `ShellAppRuntime.exe` is missing (Windows 10).
+fn shell_prompt_body(has_runtime: bool) -> String {
+    let mut body = t!("Bir sonraki oturum açışında Explorer başlamaz; masaüstü, görev çubuğu ve Başlat rustyfiles'tan gelir. Deneysel: bazı Windows parçaları (bildirimler, bazı uygulamaların açılışı) eksik kalabilir. Geri dönmek için bu anahtarı kapatıp oturumu yeniden açın; oturum açarken Shift basılı tutmak da o seferlik Explorer'ı açar.").to_string();
+    if !has_runtime {
+        body.push_str("\n\n");
+        body.push_str(t!("Uyarı: Bu Windows sürümünde ShellAppRuntime.exe yok (ör. Windows 10). Explorer olmadan Windows Ayarları, Store / UWP uygulamaları ve bazı Aç / Kaydet pencereleri çalışmaz ya da donabilir; \"Explorer'ın yerine, Dock'la\" modunu kullanmanız önerilir."));
+    }
+    body
+}
+
+/// The shell switch on, asked once more first (it changes what Windows starts at the next sign-in); `then` runs after a "yes".
+fn ask_shell_on(guard: std::path::PathBuf, window: &mut Window, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+    let rx = crate::prompt::pick_rich(
+        t!("rustyfiles Windows kabuğu olsun mu?"),
+        shell_prompt_body(rf_win::shell_switch::has_shell_app_runtime()),
+        None,
+        vec![(t!("Evet, aç").into(), crate::prompt::Kind::Primary), (t!("İptal").into(), crate::prompt::Kind::Normal)],
+        window,
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if rx.await == Ok(0) {
+            if let Err(e) = rf_win::shell_switch::set(&guard, true) {
+                log::warn!("shell switch on: {e}");
+            }
+            cx.update(|cx| {
+                // the Dock is the shell then: its switch goes on with this one (issue 1085)
+                crate::dock_page::switch_on_for_shell(cx);
+                then(cx);
+                cx.refresh_windows()
+            });
+        }
+    })
+    .detach();
+}
+
+/// Where a folder opened from outside goes (`launch_in_new_window`), under "How rustyfiles runs" at the top of General. It was a switch
+/// in the Tabs part ("Open folders from other programs in a new window") that people asking on Discord and GitHub could not find.
+fn launch_window_card(p: &Palette, s: &Settings) -> AnyElement {
+    card(
+        p,
+        L::AppWindow,
+        t!("Başka yerden açılan klasörler"),
+        Some(t!("Win+E, masaüstü, Explorer'ın yerine açılan klasörler ve diğer programlar: açık pencerede yeni bir sekmede ya da kendi penceresinde açılır.")),
+        dropdown(
+            "launch-newwin",
+            p,
+            s.launch_in_new_window,
+            vec![(false, t!("Yeni sekmede").to_string()), (true, t!("Yeni pencerede").to_string())],
+            |s, v| s.launch_in_new_window = v,
+        ),
+    )
+}
+
+/// The name of a mode of [`run_mode_card`].
+fn run_mode_name(m: crate::run_mode::Mode) -> &'static str {
+    use crate::run_mode::Mode;
+    match m {
+        Mode::Beside => t!("Explorer'ın yanında"),
+        Mode::Instead => t!("Explorer'ın yerine"),
+        Mode::WithDock => t!("Explorer'ın yerine, Dock'la"),
+        Mode::Shell => t!("Windows kabuğu (deneysel)"),
+    }
+}
+
+/// "How rustyfiles runs" (`run_mode`): the four set-ups people use as one choice at the top of General. Picking one sets the
+/// switches below together; they stay for fine control, and the card says "Custom" when they make no mode.
+fn run_mode_card(p: &Palette, s: &Settings) -> AnyElement {
+    use crate::run_mode::{Facts, Mode};
+    let guard = std::env::current_exe().ok().and_then(|e| rf_win::shell_switch::guard_next_to(&e)).filter(|_| !rf_win::package::is_packaged());
+    let facts: Facts = crate::run_mode::facts(
+        s,
+        crate::DEFAULT_FM.load(std::sync::atomic::Ordering::Relaxed),
+        rf_win::dialogs::starts_with_windows(),
+        guard.as_ref().map(|g| rf_win::shell_switch::is_on(g)),
+    );
+    let now = crate::run_mode::mode_of(&facts);
+    let desc = match now {
+        Some(Mode::Beside) => t!("rustyfiles bir uygulama gibi açılır; klasörler, Win+E ve Windows'un görev çubuğu Explorer'da kalır."),
+        Some(Mode::Instead) => t!("Klasörler ve Win+E rustyfiles'ta açılır; Windows'un görev çubuğu ve masaüstü kalır. rustyfiles Windows'la başlar ve arka planda bekler."),
+        Some(Mode::WithDock) => t!("Klasörler ve Win+E rustyfiles'ta açılır; Windows'un görev çubuğu yerine rustyfiles'ın Dock'u, Başlat'ı ve masaüstü gelir. Explorer arkada çalışmaya devam eder."),
+        Some(Mode::Shell) => t!("Oturum açınca Explorer hiç başlamaz; masaüstü, Dock, Başlat ve klasörler rustyfiles'tan gelir."),
+        None => t!("Anahtarlarınız (Başlangıç ve Dock ve kabuk sayfalarında) bu modlardan birine uymuyor. Bir mod seçmek onları birlikte değiştirir."),
+    };
+    // one box per mode, side by side (wrapping on a narrow window); "Custom" is a box of its own, shown only while the switches make
+    // no mode: it says where the window stands and is not something to pick
+    let pp = *p;
+    let tile = move |id: &'static str, icon: L, name: &'static str, line: &'static str, selected: bool| {
+        div()
+            .id(id)
+            .px_3()
+            .py_2p5()
+            .rounded(theme::RADIUS)
+            .border_1()
+            .border_color(if selected { pp.accent } else { pp.border })
+            .when(selected, |d| d.bg(pp.accent.opacity(0.14)))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .items_start()
+                            .child(Icon::new(icon).size(px(15.)).mt(px(2.)).flex_shrink_0().text_color(if selected { pp.accent } else { pp.text }))
+                            .child(div().flex_1().min_w_0().text_sm().child(name)),
+                    )
+                    .child(div().text_xs().text_color(pp.text_secondary).child(line)),
+            )
+    };
+    let mut tiles: Vec<AnyElement> = Vec::new();
+    for m in Mode::ALL.into_iter().filter(|m| *m != Mode::Shell || guard.is_some()) {
+        let (id, icon, line) = match m {
+            Mode::Beside => ("run-mode-beside", L::AppWindow, t!("Yalnızca uygulama")),
+            Mode::Instead => ("run-mode-instead", L::FolderOpen, t!("Klasörler ve Win+E rustyfiles'ta")),
+            Mode::WithDock => ("run-mode-dock", L::PanelBottom, t!("Ayrıca Dock, Başlat ve masaüstü")),
+            Mode::Shell => ("run-mode-shell", L::Monitor, t!("Explorer hiç başlamaz")),
+        };
+        let selected = now == Some(m);
+        let guard = guard.clone();
+        tiles.push(
+            tile(id, icon, run_mode_name(m), line, selected)
+                .when(!selected, |d| d.cursor_pointer().hover(move |st| st.bg(pp.accent.opacity(0.06))))
+                .on_click(move |_, window, cx| {
+                    if !selected {
+                        choose_run_mode(m, facts, guard.clone(), window, cx);
+                    }
+                })
+                .into_any_element(),
+        );
+    }
+    if now.is_none() {
+        tiles.push(tile("run-mode-custom", L::SlidersHorizontal, t!("Özel"), t!("Anahtarlar bir moda uymuyor"), true).into_any_element());
+    }
+    shell(p)
+        .child(card_body(p, L::AppWindow, t!("rustyfiles nasıl çalışsın").into(), Some(desc.into()), None))
+        // (equal columns, so the boxes line up: two of them a row for the four modes, three when "Custom" is a fifth)
+        .child(div().grid().grid_cols(if tiles.len() > 4 { 3 } else { 2 }).gap_2().px_4().pb_4().children(tiles))
+        .into_any_element()
+}
+
+/// Sets what a mode of [`run_mode_card`] changes: the plain settings at once, what lives in Windows' registry off this thread, the
+/// shell switch through its own question.
+fn choose_run_mode(to: crate::run_mode::Mode, now: crate::run_mode::Facts, guard: Option<std::path::PathBuf>, window: &mut Window, cx: &mut App) {
+    let running_as_shell = rf_win::shellhost::mode::detect() == rf_win::shellhost::ShellMode::Shell;
+    let plan = crate::run_mode::plan(to, &now, running_as_shell);
+    let apply = move |cx: &mut App| {
+        settings::update(cx, |s| crate::run_mode::apply_settings(s, &plan));
+        let (fm, start) = (plan.default_fm, plan.start_with_windows);
+        if let (true, Ok(exe)) = (fm.is_some() || start.is_some(), std::env::current_exe().map(|e| rf_win::package::launch_path(&e))) {
+            std::thread::spawn(move || {
+                if let Some(on) = fm {
+                    let classes = rf_win::default_fm::CLASSES;
+                    let r = if on { rf_win::default_fm::enable(&exe.display().to_string(), classes) } else { rf_win::default_fm::disable(classes) };
+                    if let Err(e) = r {
+                        log::warn!("run mode, default file manager: {e:#}");
+                    }
+                    crate::DEFAULT_FM.store(rf_win::default_fm::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
+                }
+                if let Some(on) = start
+                    && let Err(e) = rf_win::dialogs::set_start_with_windows(&exe, on)
+                {
+                    log::warn!("run mode, start with Windows: {e}");
+                }
+            });
+        }
+        cx.refresh_windows();
+    };
+    match (plan.shell, guard) {
+        (Some(true), Some(g)) => ask_shell_on(g, window, cx, apply),
+        (Some(false), Some(g)) => {
+            shell_off(&g);
+            apply(cx);
+        }
+        _ => apply(cx),
+    }
+    if plan.dock_kept_for_now {
+        crate::prompt::notice(
+            t!("rustyfiles nasıl çalışsın"),
+            t!("Bir sonraki oturum açışında Explorer geri gelir. O zamana kadar Dock açık kalır, çünkü şu an Explorer çalışmıyor ve Dock olmadan görev çubuğu olmazdı; sonra Dock ve kabuk sayfasından kapatabilirsiniz.").to_string(),
+            window,
+            cx,
+        );
+    }
 }
 
 fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
@@ -1661,7 +2150,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             |s, v| s.last_tab_close = v,
         ),
     ));
-    v.push(card(p, L::SquarePlus, t!("Her zaman yeni açılan sekmeye geç"), None, sw("focus-tab", p, s.focus_new_tab, |s, v| s.focus_new_tab = v)));
+    v.push(card(p, L::SquarePlus, t!("Yeni sekmede açılan klasöre her zaman geç"), Some(t!("Bu ayar listeden veya kenar çubuğundan yeni sekmede açılan klasörler içindir. Ctrl+T veya artı düğmesi veya sekme menüsüyle açılan sekme her zaman öne gelir.")), sw("focus-tab", p, s.focus_new_tab, |s, v| s.focus_new_tab = v)));
+    v.push(card(
+        p,
+        L::ArrowRight,
+        t!("Yeni sekmeler geçerli sekmenin yanında açılsın"),
+        Some(t!("Yeni sekmede açılan klasör, Ctrl+T ve artı düğmesi: sekme en sona değil, öndeki sekmenin hemen ardına eklenir")),
+        sw("tabs-beside", p, s.new_tabs_beside, |s, v| s.new_tabs_beside = v),
+    ));
     part_at(v.len(), Sub::ContextMenu);
     v.push(card(
         p,
@@ -1684,6 +2180,13 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Sekmelerde kapatma düğmesi"),
         Some(t!("Kapalıyken yer sekmenin adına kalır; sekme orta tıkla ya da Ctrl+W ile kapanır")),
         sw("tab-close-btn", p, s.tab_close_buttons, |s, v| s.tab_close_buttons = v),
+    ));
+    v.push(card(
+        p,
+        L::X,
+        t!("Sekmeye çift tıklayınca kapat"),
+        Some(t!("Kapalıyken çift tık sekmeyi yalnızca öne getirir. Sabitlenmiş sekmeler kapanmaz.")),
+        sw("tab-dblclick-close", p, s.double_click_closes_tab, |s, v| s.double_click_closes_tab = v),
     ));
     v.push(card(
         p,
@@ -1721,13 +2224,6 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Ayarlar ve Geri Dönüşüm Kutusu yeni sekmede açılsın"),
         Some(t!("Açık klasör yerinde kalır. Giriş sayfasından ya da bu iki sayfadan birinden açılınca aynı sekmede açılırlar.")),
         sw("pages-new-tab", p, s.pages_in_new_tab, |s, v| s.pages_in_new_tab = v),
-    ));
-    v.push(card(
-        p,
-        L::AppWindow,
-        t!("Diğer programlardan açılan klasörler yeni pencerede açılsın"),
-        Some(t!("Win+E, masaüstü ya da başka bir program bir klasör açtığında açık pencerede yeni sekme yerine yeni bir pencere açılır.")),
-        sw("launch-newwin", p, s.launch_in_new_window, |s, v| s.launch_in_new_window = v),
     ));
     v.push(card(
         p,
@@ -1806,7 +2302,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         None,
         move || {
             type Set = fn(&mut Settings, bool);
-            let rows: [(&str, bool, Set); 19] = [
+            let rows: [(&str, bool, Set); 20] = [
                 (t!("Yeni sekmede aç"), m.open_in_new_tab, |s, v| s.menu.open_in_new_tab = v),
                 (t!("Yeni sekmede arka planda aç"), m.open_in_background_tab, |s, v| s.menu.open_in_background_tab = v),
                 (t!("Yeni pencerede aç"), m.open_in_new_window, |s, v| s.menu.open_in_new_window = v),
@@ -1822,6 +2318,7 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 (t!("Gönder"), m.send_to, |s, v| s.menu.send_to = v),
                 (t!("Yazdır"), m.print, |s, v| s.menu.print = v),
                 (t!("Klasöre taşı"), m.move_to, |s, v| s.menu.move_to = v),
+                (t!("Git alt menüsü (depo başlat, klonla)"), m.git_menu, |s, v| s.menu.git_menu = v),
                 (t!("Aç"), m.open, |s, v| s.menu.open = v),
                 (t!("Özellikler"), m.properties, |s, v| s.menu.properties = v),
                 (t!("Yenile"), m.refresh, |s, v| s.menu.refresh = v),
@@ -1852,6 +2349,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Kabuk uzantılarını alt menüye taşı"),
         Some(t!("Kapalıyken diğer uygulamaların öğeleri menünün sonunda listelenir.")),
         sw("shell-sub", p, s.menu.shell_submenu, |s, v| s.menu.shell_submenu = v),
+    ));
+    // the icon buttons' row as ordinary rows (2026-12-14)
+    v.push(card(
+        p,
+        L::Rows3,
+        t!("Simge düğmeleri yerine satırlar"),
+        Some(t!("Menünün üstündeki simge düğmeleri (kes, kopyala, yapıştır, yeniden adlandır, sil…) gösterilmez; bu komutlar menünün başında adları ve kısayollarıyla satır olarak listelenir.")),
+        sw("quick-rows", p, s.menu.quick_as_rows, |s, v| s.menu.quick_as_rows = v),
     ));
     // Windows' pictures in the menus without the rest of the Explorer look (issue 407); in that look they are there already
     if !s.windows_file_explorer_theme {
@@ -1921,6 +2426,16 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     part_at(v.len(), Sub::Scrolling);
     v.push(section(p, t!("Kaydırma")));
     v.push(card(p, L::ChevronsUpDown, t!("Akıcı kaydırma"), None, sw("smooth", p, s.smooth_scroll, |s, v| s.smooth_scroll = v)));
+    // HyperMouse: the pointer's motion blur and shake to find, both drawn by the `--cursor-blur` helper (cursor_blur)
+    part_at(v.len(), Sub::HyperMouse);
+    v.push(cursor_blur_card(p, s, cx));
+    v.push(card(
+        p,
+        L::ScanEye,
+        t!("Sallayınca imleci büyüt"),
+        Some(t!("Mac'teki gibi: fareyi hızlıca sağa sola sallayınca imleç büyür, kaybolduğunda kolayca bulunur; durunca eski boyutuna döner.")),
+        sw("cursor-shake", p, s.cursor_shake, |s, v| s.cursor_shake = v),
+    ));
     part_at(v.len(), Sub::Shortcuts);
     v.extend(crate::snip::settings_cards(p, s));
     // the season's decorations (seasonal.rs): the switch is always here; what it says follows the season an update turned on
@@ -1935,6 +2450,14 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Şu an süslerin dönemi değil; bir sonraki dönem bir güncellemeyle gelir.")
         }),
         sw("seasonal-decor", p, s.seasonal_decor, |s, v| s.seasonal_decor = v),
+    ));
+    // the Dock on its own (issues 2525, 2667): the snow on the taskbar can go while the windows keep their frost
+    v.push(card(
+        p,
+        L::PanelBottom,
+        t!("No decorations on the Dock"),
+        Some(t!("The Dock and its Start menu stay without snow and frost, while the file manager's windows and HyperSearch keep the decorations.")),
+        sw("seasonal-decor-no-dock", p, s.seasonal_decor_no_dock, |s, v| s.seasonal_decor_no_dock = v),
     ));
     v
 }
@@ -2036,6 +2559,8 @@ fn more_hidden_row(p: &Palette, bar_hidden: &[String]) -> AnyElement {
     ];
     let mut row = h_flex().flex_wrap().gap_2().items_center().justify_end();
     for (i, (key, label)) in MORE.into_iter().enumerate() {
+        // the chips are drawn by hand, so the card builders never note them: note each command for the search (issue 3448)
+        note_setting(crate::i18n::t(label), None);
         let name = format!("{}{key}", crate::ctx_menu::MORE_HIDE_PREFIX);
         let off = bar_hidden.iter().any(|h| *h == name);
         row = row.child(
@@ -2661,6 +3186,10 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .into_any_element();
         rows.push(sub(p, which.title(), Some(which.desc()), control));
     }
+    rows.push(sub(
+        p, t!("Ekranı kaplayan pencerelerde kenar kırılmasını kapat"), None,
+        sw("hg-flat-maximized", p, s.hg_flat_maximized, |s, v| s.hg_flat_maximized = v),
+    ));
     // not a look but a cost: the glass of a window that is not in front stops following the screen (off by default)
     rows.push(sub(
         p,
@@ -2670,6 +3199,130 @@ fn hyperglass_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     ));
     shell(p)
         .child(card_body(p, L::Sparkles, t!("HyperGlass ayarları").into(), Some(t!("Cam görünümünü ayarlayın. Değişiklikler açık tüm pencerelerde hemen görünür.").into()), Some(reset)))
+        .child(div().h(px(1.)).bg(p.divider))
+        .child(v_flex().py_1().children(rows))
+        .into_any_element()
+}
+
+/// The pointer motion blur's sliders: which setting, its slider id (0..=4 are HyperGlass, 5 and 6 the Dock's), its range.
+#[derive(Clone, Copy)]
+enum BlurKnob {
+    Opacity,
+    Length,
+    Speed,
+}
+
+impl BlurKnob {
+    const ALL: [BlurKnob; 3] = [BlurKnob::Opacity, BlurKnob::Length, BlurKnob::Speed];
+
+    fn id(self) -> usize {
+        7 + self as usize
+    }
+
+    /// The lowest and highest value; the slider's positions are the steps of 1 between them.
+    fn range(self) -> (u8, u8) {
+        match self {
+            BlurKnob::Opacity => (5, 100),
+            BlurKnob::Length => (rf_win::cursor_blur::MIN_LENGTH, rf_win::cursor_blur::MAX_LENGTH),
+            BlurKnob::Speed => (5, 100),
+        }
+    }
+
+    fn get(self, s: &Settings) -> u8 {
+        let (lo, hi) = self.range();
+        match self {
+            BlurKnob::Opacity => s.cursor_blur_opacity,
+            BlurKnob::Length => s.cursor_blur_length,
+            BlurKnob::Speed => s.cursor_blur_speed,
+        }
+        .clamp(lo, hi)
+    }
+
+    fn set(self, s: &mut Settings, v: u8) {
+        match self {
+            BlurKnob::Opacity => s.cursor_blur_opacity = v,
+            BlurKnob::Length => s.cursor_blur_length = v,
+            BlurKnob::Speed => s.cursor_blur_speed = v,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            BlurKnob::Opacity => t!("Opaklık"),
+            BlurKnob::Length => t!("İz uzunluğu"),
+            BlurKnob::Speed => t!("Başlangıç hızı"),
+        }
+    }
+
+    fn desc(self) -> &'static str {
+        match self {
+            BlurKnob::Opacity => t!("İmlece en yakın kopyanın ne kadar belirgin olacağı."),
+            BlurKnob::Length => t!("İzin imlecin yolunu kaç milisaniye geriden izleyeceği. Uzun iz daha çok bulanık görünür."),
+            BlurKnob::Speed => t!("İzin hangi hızdan sonra başlayacağı, saniyede santimetre. Yavaş harekette iz olmaz."),
+        }
+    }
+
+    fn shown(self, v: u8) -> String {
+        match self {
+            BlurKnob::Opacity => crate::i18n::pct(f32::from(v)),
+            BlurKnob::Length => format!("{v} ms"),
+            BlurKnob::Speed => v.to_string(),
+        }
+    }
+}
+
+/// "Pointer motion blur": the switch, and while it is on its three sliders (see cursor_blur). With the Dock off this process owns the
+/// helper and steps apply at once (the helper gets them on its input and uses them from the next frame). With the Dock on its process
+/// owns the helper and hears of a step when the file is written, 400 ms after the slider rests or when it is let go (`update_live`,
+/// then `dock::control::Keys` makes the dock read the file again).
+fn cursor_blur_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
+    let title = t!("İmleç hareket bulanıklığı");
+    let desc = t!("Fare hızlı hareket ederken imlecin arkasında, kendi resminin soluklaşan kopyalarından bir iz. Bütün ekranlarda ve her programda. Tam ekran oyunlarda ve sunumlarda çizilmez.");
+    let toggle = sw("cursor-blur", p, s.cursor_blur, |s, v| s.cursor_blur = v);
+    if !s.cursor_blur {
+        // the sliders and the hide row below only draw while the switch is on: note them for the search all the same, so
+        // "trail length" finds its row before the feature is ever turned on (issue 3448)
+        if collecting() {
+            for knob in BlurKnob::ALL {
+                note_setting(knob.title(), Some(knob.desc()));
+            }
+            note_setting(t!("Hızlıyken gerçek imleci gizle"), Some(t!("Fare çok hızlı giderken imleç gizlenir, yalnızca bulanıklık görünür; yavaşlayınca ya da durunca hemen geri gelir.")));
+        }
+        return card(p, L::MousePointer, title, Some(desc), toggle);
+    }
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for knob in BlurKnob::ALL {
+        let (lo, hi) = knob.range();
+        let value = knob.get(s);
+        let spec = SliderSpec {
+            id: knob.id(),
+            max: hi - lo,
+            big: 10,
+            get: std::rc::Rc::new(move |cx| knob.get(cx.global::<Settings>()) - lo),
+            apply: std::rc::Rc::new(move |pos, cx| {
+                let v = (lo + pos).min(hi);
+                if knob.get(cx.global::<Settings>()) != v {
+                    settings::update_live(cx, move |s| knob.set(s, v));
+                }
+            }),
+            release: Some(std::rc::Rc::new(|cx| settings::update(cx, |_| {}))),
+        };
+        let control = h_flex()
+            .gap_3()
+            .items_center()
+            .child(slider_for(spec, p, value - lo, hg_focus(cx, knob.id()), slider_dragged(cx, knob.id())))
+            .child(div().w(px(40.)).flex_shrink_0().text_right().text_sm().text_color(p.text_secondary).child(knob.shown(value)))
+            .into_any_element();
+        rows.push(sub(p, knob.title(), Some(knob.desc()), control));
+    }
+    rows.push(sub(
+        p,
+        t!("Hızlıyken gerçek imleci gizle"),
+        Some(t!("Fare çok hızlı giderken imleç gizlenir, yalnızca bulanıklık görünür; yavaşlayınca ya da durunca hemen geri gelir.")),
+        sw("cursor-blur-hide", p, s.cursor_blur_hide, |s, v| s.cursor_blur_hide = v),
+    ));
+    shell(p)
+        .child(card_body(p, L::MousePointer, title.into(), Some(desc.into()), Some(toggle)))
         .child(div().h(px(1.)).bg(p.divider))
         .child(v_flex().py_1().children(rows))
         .into_any_element()
@@ -2772,6 +3425,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             Some(t!("Her klasör sekmesinde, o klasörde bir terminal açan düğme.")),
             sw("tab-terminal", p, s.tab_terminal_button, |s, v| s.tab_terminal_button = v),
         )),
+        (ag(AppearanceGroup::Tabs), card(
+            p,
+            L::PanelLeft,
+            t!("Dikey sekmeler"),
+            Some(t!("Sekmeler, tarayıcılardaki dikey sekmeler gibi pencerenin solunda bir sütunda durur; üstte bir şeritte değil.")),
+            sw("vertical-tabs", p, s.vertical_tabs, |s, v| s.vertical_tabs = v),
+        )),
         (ag(AppearanceGroup::Window), card(
             p,
             L::Activity,
@@ -2787,6 +3447,26 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     (AnimPref::Off, t!("Kapalı").into()),
                 ],
                 |s, v| s.animations = v,
+            ),
+        )),
+        (ag(AppearanceGroup::Window), card(
+            p,
+            L::Layers,
+            t!("Klasör geçiş animasyonları"),
+            Some(t!("Klasörler ve sekmeler arasında geçerken WinUI benzeri kısa kayma ve belirme animasyonu. Hiçbir işi geciktirmez.")),
+            dropdown(
+                "folder-animations",
+                p,
+                s.folder_animations,
+                vec![
+                    (FolderAnimPref::Off, t!("Kapalı").into()),
+                    (FolderAnimPref::Auto, t!("Otomatik (WinUI)").into()),
+                    (FolderAnimPref::BottomToTop, t!("Alttan üste").into()),
+                    (FolderAnimPref::TopToBottom, t!("Üstten alta").into()),
+                    (FolderAnimPref::RightToLeft, t!("Sağdan sola").into()),
+                    (FolderAnimPref::LeftToRight, t!("Soldan sağa").into()),
+                ],
+                |s, v| s.folder_animations = v,
             ),
         )),
         (ag(AppearanceGroup::Window), card(
@@ -2922,6 +3602,19 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         (ag(AppearanceGroup::Files), card(
             p,
+            L::Columns3,
+            t!("Isı haritası stili"),
+            Some(t!("Tüm satır: öğenin kutusu renklenir. Yaş sütunu: Ayrıntılar görünümünde yaş, renkli bir kutuyla ayrı bir sütunda gösterilir ve satırlar sade kalır; diğer görünümlerde satır renklenmeye devam eder.")),
+            dropdown(
+                "heatmap-style",
+                p,
+                s.heatmap_style,
+                vec![(crate::settings::HeatStyle::Row, t!("Tüm satır").into()), (crate::settings::HeatStyle::Column, t!("Yaş sütunu").into())],
+                |s, v| s.heatmap_style = v,
+            ),
+        )),
+        (ag(AppearanceGroup::Files), card(
+            p,
             L::LayoutGrid,
             t!("Izgarada ad satırları"),
             Some(t!("Uzun adlar simgenin altında en çok bu kadar satıra yayılır")),
@@ -2980,7 +3673,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                         Ok(())
                     });
                     let help = t!("Her satıra bir uzantı yazın. Baştaki noktayı yazmayın (ör. psd). Liste boşsa etiket gösterilmez.");
-                    crate::prompt::show_multiline(thumb_extension_title, help.to_string(), initial, vec![save, crate::prompt::Button::cancel()], window, cx);
+                    crate::prompt::show_multiline(thumb_extension_title, Some(help.to_string()), Some((initial, String::new())), vec![save, crate::prompt::Button::cancel()], window, cx);
                 })))
                 .child(sw("show-thumb-extension-badges", p, s.show_thumb_extension_badges, |s, v| s.show_thumb_extension_badges = v))
                 .into_any_element(),
@@ -3004,6 +3697,15 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             sw("scrollbar", p, s.show_scrollbar, |s, v| s.show_scrollbar = v),
         )),
     ];
+    if s.vertical_tabs {
+        v.push((ag(AppearanceGroup::Tabs), card(
+            p,
+            L::PanelLeftClose,
+            t!("Daraltılmış sekme sütunu"),
+            Some(t!("Soldaki sekme sütunu ince bir simge şeridi olur; üstündeki düğmeyle yeniden açılır.")),
+            sw("vertical-tabs-collapsed", p, s.vertical_tabs_collapsed, |s, v| s.vertical_tabs_collapsed = v),
+        )));
+    }
     if s.show_scrollbar {
         // (right under the scrollbar's own card)
         v.push((ag(AppearanceGroup::Window), card(
@@ -3198,24 +3900,57 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     )));
     v.push((ag(AppearanceGroup::Preview), card(
         p,
+        L::Play,
+        t!("Auto-play videos in preview"),
+        Some(t!("Automatically start playing video files when selected in the preview pane")),
+        sw("preview-autoplay-video", p, s.preview_autoplay_video, |s, v| s.preview_autoplay_video = v),
+    )));
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::PanelRight,
+        t!("Narrow window preview"),
+        Some(t!("Preview pane behavior on narrow or vertical monitors: Close, Float over list, or Normal (always open)")),
+        dropdown(
+            "preview-narrow-mode",
+            p,
+            s.preview_narrow_mode,
+            vec![
+                (crate::settings::NarrowPreviewMode::Hide, t!("Kapat").into()),
+                (crate::settings::NarrowPreviewMode::Float, t!("Float").into()),
+                (crate::settings::NarrowPreviewMode::Normal, t!("Normal (always open)").into()),
+            ],
+            |s, v| s.preview_narrow_mode = v,
+        ),
+    )));
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
         L::FolderSearch,
         t!("Klasör boyutu yalnızca istenince"),
         Some(t!("Önizleme seçilen klasörün boyutunu kendiliğinden hesaplamaz; altındaki Boyutu hesapla düğmesine basılınca hesaplar")),
         sw("preview-folder-size", p, s.preview_folder_size_on_request, |s, v| s.preview_folder_size_on_request = v),
     )));
-    // the sidebar's rows with Windows' own pictures, as the Explorer look has them (issue 1211); that look has them anyway
+    v.push((ag(AppearanceGroup::Preview), card(
+        p,
+        L::FileDiff,
+        t!("Önizlemede iki dosyayı karşılaştır"),
+        Some(t!("İki dosya seçiliyken (ya da bölünmüş sekmenin her panelinde birer dosya) önizleme farklarını göstermeyi önerir")),
+        sw("preview-compare", p, s.preview_compare, |s, v| s.preview_compare = v),
+    )));
+    // the sidebar's rows and the tabs with Windows' own pictures, as the Explorer look has them (issue 1211); that look has them anyway
     if !s.windows_file_explorer_theme {
         v.push((ag(AppearanceGroup::Sidebar), card(
             p,
             L::Image,
-            t!("Kenar çubuğunda Windows simgeleri"),
-            Some(t!("Kenar çubuğunun satırlarında Windows Dosya Gezgini'nin simgeleri")),
+            t!("Kenar çubuğunda ve sekmelerde Windows simgeleri"),
+            Some(t!("Kenar çubuğunun satırlarında ve sekmelerde Windows Dosya Gezgini'nin simgeleri")),
             sw("sidebar-win-icons", p, s.sidebar_windows_icons, |s, v| s.sidebar_windows_icons = v),
         )));
     }
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
     let user_folders = s.sidebar_user_folders;
+    let recent = s.sidebar_recent;
+    let groups_on = s.sidebar_groups_on;
     let space = s.sidebar_drive_space;
     let bars = s.sidebar_drive_bars;
     let free = s.sidebar_drive_free;
@@ -3235,6 +3970,30 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             vec![
                 sub(&pp, t!("Kullanıcı klasörleri"), Some(t!("Masaüstü, İndirilenler, Belgeler, Resimler, Müzik ve Videolar sabitlenenlerden ayrı, kendi bölümlerinde")), switch("sb-user-folders", &pp, user_folders, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_user_folders = !user_folders)
+                })),
+                sub(
+                    &pp,
+                    t!("Son klasörler"),
+                    Some(t!("En son gidilen klasörler, sabitlenenlerin altında kendi bölümlerinde")),
+                    dropdown(
+                        "sb-recent",
+                        &pp,
+                        recent,
+                        vec![(0, t!("Kapalı").to_string()), (5, "5".to_string()), (10, "10".to_string())],
+                        |s, v| s.sidebar_recent = v,
+                    ),
+                ),
+                sub(
+                    &pp,
+                    t!("Klasör geçmişi"),
+                    Some(t!("Gidilen klasörler; kenar çubuğu, Ctrl+P, Ctrl+G ve komut paleti bunları gösterir")),
+                    button("sb-recent-clear", &pp, t!("Temizle"), |_, cx| {
+                        crate::folder_history::forget(None);
+                        cx.refresh_windows();
+                    }),
+                ),
+                sub(&pp, t!("Klasör grupları"), Some(t!("Sabitlenenlerin altında kendi adlarınızla klasör grupları ve bir Yeni grup düğmesi")), switch("sb-groups", &pp, groups_on, move |_, cx| {
+                    settings::update(cx, |s| s.sidebar_groups_on = !groups_on)
                 })),
                 sub(&pp, t!("Sürücüler"), None, switch("sb-drives", &pp, shown("drives"), {
                     let on = shown("drives");
@@ -3318,7 +4077,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         move || {
             use crate::toolbar_layout::{Look, SEP};
             // (key, id, label, off unless asked for)
-            const BUTTONS: [(&str, &str, &str, bool); 31] = [
+            const BUTTONS: [(&str, &str, &str, bool); 32] = [
                 ("new", "tb-new", "Yeni", false),
                 ("newfolder", "tb-newfolder", "Yeni klasör", true),
                 ("cut", "tb-cut", "Kes", false),
@@ -3326,6 +4085,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 ("paste", "tb-paste", "Yapıştır", false),
                 ("rename", "tb-rename", "Yeniden adlandır", false),
                 ("share", "tb-share", "Paylaş", false),
+                ("ferry", "tb-ferry", "Ferry ile gönder", true),
                 ("delete", "tb-delete", "Sil", false),
                 ("props", "tb-props", "Özellikler", false),
                 ("edit", "tb-edit", "Metin düzenleyicide düzenle", true),
@@ -3544,9 +4304,43 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             cx,
         )));
     }
+    // the accent colour over parts of the window's top, each on its own switch (2026-12-14)
+    let accent_parts = [s.accent_active_tab, s.accent_address_bar, s.accent_commandbar];
+    v.push((ag(AppearanceGroup::Theme), expander(
+        "accent-parts",
+        p,
+        L::Palette,
+        t!("Vurgu rengi pencerenin üstünde"),
+        Some(t!("Seçili sekme, adres çubuğu ve komut çubuğu vurgu renginin hafif bir tonunu alır, her biri kendi anahtarıyla.")),
+        None,
+        move || {
+            const PARTS: [(&str, &str); 3] = [
+                ("accent-active-tab", "Seçili sekme"),
+                ("accent-address-bar", "Adres çubuğu"),
+                ("accent-commandbar", "Komut çubuğu"),
+            ];
+            PARTS
+                .iter()
+                .enumerate()
+                .map(|(i, &(id, label))| {
+                    let on = accent_parts[i];
+                    sub(&pp, crate::i18n::t(label), None, switch(id, &pp, on, move |_, cx| settings::update(cx, |s| {
+                        let field = match i {
+                            0 => &mut s.accent_active_tab,
+                            1 => &mut s.accent_address_bar,
+                            _ => &mut s.accent_commandbar,
+                        };
+                        *field = !on;
+                    })))
+                })
+                .collect()
+        },
+        cx,
+    )));
     let home_hidden = s.home_hidden.clone();
     let recent_arrivals = s.recent_arrivals;
     let split_drives = s.home_split_drives;
+    let drives_list = s.home_drives_list;
     v.push((ag(AppearanceGroup::Home), expander(
         "home-sections",
         p,
@@ -3579,6 +4373,8 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             ));
             // the drives in groups, as This PC has them, each group on its own switch
             rows.push(sub(&pp, crate::i18n::t("Sürücüleri gruplara ayır"), Some(crate::i18n::t("Yerel diskler, çıkarılabilir sürücüler (USB, disk) ve ağ sürücüleri ayrı başlıklar altında gösterilir, Bu bilgisayar'daki gibi.")), switch("hm-split-drives", &pp, split_drives, move |_, cx| settings::update(cx, |s| s.home_split_drives = !split_drives))));
+            // the drives as This PC's Details view lists them, a row each (2026-12-14)
+            rows.push(sub(&pp, crate::i18n::t("Sürücüleri liste olarak göster"), Some(crate::i18n::t("Sürücüler kart yerine satır satır gösterilir: ad, doluluk çubuğu, toplam boyut, boş alan ve dosya sistemi, Bu bilgisayar'ın Ayrıntılar görünümündeki gibi.")), switch("hm-drives-list", &pp, drives_list, move |_, cx| settings::update(cx, |s| s.home_drives_list = !drives_list))));
             if split_drives {
                 for (key, id, label) in [("drives_local", "hm-drives-local", "Yerel diskler"), ("drives_removable", "hm-drives-removable", "Çıkarılabilir sürücüler"), ("drives_network", "hm-drives-network", "Ağ sürücüleri")] {
                     let on = !home_hidden.iter().any(|h| h == key);
@@ -3697,6 +4493,20 @@ fn layout(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Ctrl+tekerlek düzeni değiştirsin"),
             Some(t!("Açıkken Ctrl+tekerlek düzenler arasında gezer (Ayrıntılar, Liste, Kartlar, Izgara, Sütunlar), Ctrl+Shift+tekerlek o düzenin boyutunu değiştirir. Kapalıyken Explorer'daki gibi yakınlaştırır.")),
             sw("ctrl-wheel-layouts", p, s.ctrl_wheel_layouts, |s, v| s.ctrl_wheel_layouts = v),
+        ),
+        card(
+            p,
+            L::MousePointer,
+            t!("Ctrl+tekerlek yalnızca kaydırsın"),
+            Some(t!("Açıkken Ctrl basılıyken de tekerlek ve dokunmatik yüzey listeyi kaydırır; Ctrl+tıklamayla seçerken görünüm değişmez.")),
+            sw("ctrl-wheel-scrolls", p, s.ctrl_wheel_scrolls, |s, v| s.ctrl_wheel_scrolls = v),
+        ),
+        card(
+            p,
+            L::MousePointer,
+            t!("Dokunmatik yüzeyle sıkıştırınca boyut değişsin"),
+            Some(t!("Açıkken iki parmakla sıkıştırmak veya açmak öğe boyutunu değiştirir (Ctrl+tekerlek gibi). Kapalıyken hareket yoksayılır.")),
+            sw("pinch-zoom", p, s.pinch_zoom, |s, v| s.pinch_zoom = v),
         ),
         card(
             p,
@@ -3926,6 +4736,19 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         ),
     ));
     v.push(card(p, L::SquarePlus, t!("Klasörleri yeni sekmede aç"), None, sw("dir-newtab", p, s.open_folders_in_new_tab, |s, v| s.open_folders_in_new_tab = v)));
+    v.push(card(
+        p,
+        L::ClipboardPaste,
+        t!("Yapıştırılan resmin biçimi"),
+        Some(t!("Panodaki resim dosya olarak yapıştırıldığında kaydedileceği biçim. PNG kayıpsız; JPG ve WebP daha küçük dosya verir.")),
+        dropdown(
+            "paste-image-format",
+            p,
+            s.paste_image_format,
+            vec![(crate::settings::PasteImageFormat::Png, "PNG".into()), (crate::settings::PasteImageFormat::Jpeg, "JPG".into()), (crate::settings::PasteImageFormat::Webp, "WebP".into())],
+            |s, v| s.paste_image_format = v,
+        ),
+    ));
     part_at(v.len(), Sub::FilesDelete);
     v.push(card(
         p,
@@ -3975,6 +4798,16 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("İşaretçi bir öğenin üzerinde durunca boyutu, tarihleri ve resmin boyutlarını gösteren kutu")),
         sw("hover-details", p, s.item_hover_details, |s, v| s.item_hover_details = v),
     ));
+    // (only with the box it measures for)
+    if s.item_hover_details {
+        v.push(card(
+            p,
+            L::MousePointer,
+            t!("Üzerine gelince klasör boyutlarını hesapla"),
+            Some(t!("Boyutu henüz bilinmiyorsa klasörün boyutunu üzerine gelince ayrıntı kutusunda otomatik olarak hesaplar")),
+            sw("calc-size-hover", p, s.folder_size_on_hover, |s, v| s.folder_size_on_hover = v),
+        ));
+    }
     // what typing in a folder's list does: select (Explorer), filter (issue 106), or the search box (Discord, 2026-11-30)
     let typing = |s: &Settings| if s.type_to_search { 2 } else if s.type_to_filter && s.filter_arrow_navigation { 3 } else if s.type_to_filter { 1 } else { 0 };
     let typing_label = |n: u8| match n {
@@ -4020,6 +4853,13 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Ayrıntılar ve Sütunlar görünümünde. Kapalıyken öğe, satırının neresinden tutulursa tutulsun sürüklenir.")),
         sw("row-box", p, s.row_selection_box, |s, v| s.row_selection_box = v),
     ));
+    v.push(card(
+        p,
+        L::ListChecks,
+        t!("Ayrıntılar görünümünde yalnızca ad ve simgeyle seç"),
+        Some(t!("Satırın geri kalanı boş alan gibi davranır. Seçim kutusu yalnızca ada veya simgeye değdiğinde öğeyi seçer.")),
+        sw("details-name-only", p, s.details_name_only, |s, v| s.details_name_only = v),
+    ));
     v.push(card(p, L::FolderUp, t!("Yukarı çıkınca önceki klasörü seç"), None, sw("prev-sel", p, s.select_previous_on_up, |s, v| s.select_previous_on_up = v)));
     v.push(card(
         p,
@@ -4050,7 +4890,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             L::AppWindow,
             t!("Arşivler nerede açılsın"),
             None,
-            dropdown("archives-open-in", p, s.archives_open_in, vec![(A::Here, t!("Aynı sekmede").to_string()), (A::NewTab, t!("Yeni sekmede").to_string()), (A::NewWindow, t!("Yeni pencerede").to_string())], |s, v| {
+            dropdown("archives-open-in", p, s.archives_open_in, vec![(A::Here, t!("Aynı sekmede").to_string()), (A::NewTab, t!("Yeni sekmede").to_string()), (A::NewWindow, t!("Yeni pencerede").to_string()), (A::OtherPane, t!("Diğer panelde aç").to_string())], |s, v| {
                 s.archives_open_in = v
             }),
         ));
@@ -4093,7 +4933,7 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             p,
             L::Move,
             t!("Sürüklerken üzerinde bekletilen klasör açılsın"),
-            Some(t!("Dosyaları bir klasörün (listede, kenar çubuğunda ya da ağaçta) üzerinde bir an tutunca o klasör açılır; bırakma daha derine yapılabilir")),
+            Some(t!("Dosyaları bir klasörün (listede, kenar çubuğunda, ağaçta ya da adres çubuğunda) üzerinde bir an tutunca o klasör açılır; bırakma daha derine yapılabilir")),
             sw("spring-folders", p, s.spring_folders, |s, v| s.spring_folders = v),
         ));
         use crate::settings::QuickExtract as X;
@@ -4119,6 +4959,25 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Bir arşiv yeni bir klasöre çıkarılınca o klasör yeni sekmede açılır")),
         sw("open-extracted", p, s.open_after_extract, |s, v| s.open_after_extract = v),
     ));
+    use crate::settings::ExtractTaken as T;
+    v.push(card(
+        p,
+        L::CopyPlus,
+        t!("Çıkarılan dosyanın adı zaten varsa"),
+        Some(t!("Sor, kopyalamadaki gibi sorar; diğerleri sormadan bütün dosyalar için geçerlidir")),
+        dropdown(
+            "extract-taken",
+            p,
+            s.extract_taken,
+            vec![
+                (T::Ask, t!("Sor").to_string()),
+                (T::Replace, t!("Değiştir").to_string()),
+                (T::Skip, t!("Atla").to_string()),
+                (T::KeepBoth, t!("İkisini de tut").to_string()),
+            ],
+            |s, v| s.extract_taken = v,
+        ),
+    ));
     part_at(v.len(), Sub::FileSearch);
     v.push(card(
         p,
@@ -4127,6 +4986,30 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         Some(t!("Dizinlenmiş klasörlerde dosya içerikleri de aranır ve kind:picture, size:>10MB gibi filtreler çalışır")),
         sw("search-index", p, s.search_index, |s, v| s.search_index = v),
     ));
+    // while a drive's first build runs, keep the status line moving: the entries counted so far
+    // change every second or two, and a share can take minutes (issue 736's progress display)
+    if cx.global::<Settings>().name_index && !collecting() && rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building) {
+        static POLLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !POLLING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    let building = cx.update(|cx| {
+                        let building = rf_win::indexer::status().iter().any(|(_, st, ..)| *st == rf_win::indexer::State::Building);
+                        if building {
+                            cx.refresh_windows();
+                        }
+                        building
+                    });
+                    if !building {
+                        break;
+                    }
+                }
+                POLLING.store(false, std::sync::atomic::Ordering::Relaxed);
+            })
+            .detach();
+        }
+    }
     v.push(card(
         p,
         L::Zap,
@@ -4277,16 +5160,16 @@ fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     v
 }
 
-fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+/// The shortcut editor's grid: every command with its keys.
+/// `capturing`: the command waiting for new keys. `user_keys`: the user's own keys of a command, in GPUI syntax.
+fn shortcut_grid(p: &Palette, entries: Vec<(&'static str, &'static str, String)>, capturing: Option<&str>, user_keys: &dyn Fn(&str) -> Option<String>) -> Div {
+    let conflicts = crate::keymap_editor::conflicts(&entries, user_keys);
     let mut grid = div().px_4().py_3().flex().flex_wrap().gap_x_6().gap_y_0p5();
-    let capturing = crate::keymap_editor::capturing(cx);
-    let entries = crate::command_palette::shortcut_entries();
-    let conflicts = crate::keymap_editor::conflicts(&entries, &|a| crate::keymap_editor::custom_keys(a, cx));
     for (i, (label, keys, action)) in entries.into_iter().enumerate() {
-        let custom = crate::keymap_editor::custom_keys(&action, cx);
+        let custom = user_keys(&action);
         // another command has the same keys: both are marked, hovering says which
         let clash = conflicts.get(&action).map(|other| format!("{} {}", t!("Aynı kısayol:"), crate::i18n::t(other)));
-        let waiting = capturing.as_deref() == Some(action.as_str());
+        let waiting = capturing == Some(action.as_str());
         let shown: SharedString = if waiting {
             t!("Tuşlara basın…").into()
         } else if let Some(k) = &custom {
@@ -4296,10 +5179,14 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         } else {
             keys.into()
         };
+        // the search finds the command by its name and by its keys (issue 2186: these rows are not made by the card
+        // builders, so nothing else put them in the index)
+        let named = crate::i18n::t(label);
+        let named_keys = custom.as_deref().map(crate::keymap_editor::pretty).unwrap_or_else(|| keys.to_string());
+        note_setting(named, (!named_keys.is_empty()).then_some(named_keys.as_str()));
         let act = action.clone();
         let reset_act = action.clone();
-        grid = grid.child(
-            h_flex()
+        let row = h_flex()
                 .id(("kb", i))
                 .w(px(380.))
                 .h(px(32.))
@@ -4315,7 +5202,7 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     crate::keymap_editor::start(act.clone(), cx);
                     window.refresh();
                 })
-                .child(crate::i18n::t(label))
+                .child(named)
                 .child(
                     h_flex()
                         .id(("kb-keys", i))
@@ -4359,9 +5246,16 @@ fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                                     }),
                             )
                         }),
-                ),
-        );
+                );
+        grid = grid.child(found_mark(named, p, row));
     }
+    grid
+}
+
+fn actions(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
+    let capturing = crate::keymap_editor::capturing(cx);
+    let entries = crate::command_palette::shortcut_entries();
+    let grid = shortcut_grid(p, entries, capturing.as_deref(), &|a| crate::keymap_editor::custom_keys(a, cx));
     vec![
         card(
             p,
@@ -4664,13 +5558,20 @@ fn text_editor_card(p: &Palette, s: &Settings, code_editors: &[rf_win::editors::
 }
 
 /// "Open in Terminal" starts this program (issue 224): the usual ones as buttons, any other one through "Browse". Windows Terminal's
-/// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, and "Default profile".
+/// button opens a menu of its profiles, each with its own picture as Windows Terminal's new-tab menu shows it, "Default profile", and
+/// "Custom…" for arguments written by hand.
 fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
     const KNOWN: &[(&str, &str)] = &[("pwsh.exe", "PowerShell 7"), ("powershell.exe", "Windows PowerShell"), ("cmd.exe", "cmd")];
     let wt = rf_win::shell::is_windows_terminal(&s.terminal_path);
+    let inalterm = rf_win::shell::is_inalterm(&s.terminal_path);
+    let has_inalterm = crate::addons::installed(crate::ctx_menu::INALTERM).is_some();
     let profiles = wt_profiles(cx);
     let label = if s.terminal_path.is_empty() {
         t!("Otomatik: Windows Terminal, yoksa PowerShell").to_string()
+    } else if inalterm {
+        "inalterm".to_string()
+    } else if wt && !s.terminal_arguments.is_empty() {
+        format!("Windows Terminal · {}", s.terminal_arguments)
     } else if wt {
         let profile = &s.terminal_profile;
         let name = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(profile)).map(|p| p.name.clone());
@@ -4686,13 +5587,10 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
         let exe = exe.to_string();
         button(("terminal-pick", i), p, *name, move |_, cx| {
             let exe = exe.clone();
-            settings::update(cx, move |s| {
-                s.terminal_path = exe;
-                s.terminal_profile.clear();
-            })
+            settings::update(cx, move |s| s.choose_terminal(exe))
         })
     });
-    let chosen = wt.then(|| s.terminal_profile.clone());
+    let chosen = wt.then(|| WtChoice::of(s));
     card(
         p,
         L::SquareTerminal,
@@ -4702,14 +5600,16 @@ fn terminal_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
             .gap_2()
             .flex_wrap()
             .justify_end()
-            .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_deref(), cx)))
+            .child(menu_button("terminal-wt", p, "Windows Terminal", move |cx| wt_profile_menu(chosen.as_ref(), cx)))
+            .when(has_inalterm, |el| {
+                el.child(button("terminal-inalterm", p, "inalterm", |_, cx| {
+                    settings::update(cx, |s| s.choose_terminal(crate::ctx_menu::INALTERM.to_string()))
+                }))
+            })
             .children(choices)
             .child(button("terminal-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("Terminal seç"), PickTarget::Terminal)))
             .child(button("terminal-reset", p, t!("Otomatik"), |_, cx| {
-                settings::update(cx, |s| {
-                    s.terminal_path.clear();
-                    s.terminal_profile.clear();
-                })
+                settings::update(cx, |s| s.choose_terminal(String::new()))
             }))
             .into_any_element(),
     )
@@ -4749,20 +5649,78 @@ fn wt_profiles(cx: &mut App) -> std::rc::Rc<Vec<rf_win::wt_profiles::Profile>> {
     cx.default_global::<WtProfiles>().list.clone()
 }
 
-/// The menu of Windows Terminal's button: its default profile, then every profile with its picture. `chosen`: the profile chosen
-/// now (`Some("")` for the default one), when Windows Terminal is the terminal; it is checked as menus check their chosen row (the
-/// tick in the picture's place, or before it in the liquid look).
-fn wt_profile_menu(chosen: Option<&str>, cx: &mut App) -> Vec<Item> {
+/// What Windows Terminal is started with: a profile (empty for the default one), or arguments written by hand.
+#[derive(Debug, PartialEq)]
+enum WtChoice {
+    Profile(String),
+    Custom(String),
+}
+
+impl WtChoice {
+    fn of(s: &Settings) -> Self {
+        if s.terminal_arguments.is_empty() { Self::Profile(s.terminal_profile.clone()) } else { Self::Custom(s.terminal_arguments.clone()) }
+    }
+
+    /// What "Custom…" starts from: the arguments as written, or the ones that do what the profile chosen does. The profile by its name
+    /// where the name finds it, as a GUID says nothing to who reads it.
+    fn text(&self, profiles: &[rf_win::wt_profiles::Profile]) -> String {
+        match self {
+            Self::Custom(text) => text.clone(),
+            Self::Profile(id) => {
+                let named = profiles.iter().find(|p| p.id.eq_ignore_ascii_case(id)).filter(|p| p.unique_name).map(|p| p.name.as_str());
+                rf_win::shell::wt_arguments_for(named.unwrap_or(id))
+            }
+        }
+    }
+}
+
+/// The grey example in the empty box of "Custom…" (a profile that needs nothing installed).
+const WT_ARGUMENTS_EXAMPLE: &str = r#"-d {folder} ; split-pane -p "Command Prompt" -d {folder}"#;
+
+/// What "Custom…" saves for the text typed; empty is the default profile.
+fn wt_arguments_answer(text: &str) -> Result<String, String> {
+    let text = text.trim();
+    if rf_win::shell::wt_folder_misplaced(&settings::argument_list(text)) {
+        return Err(t!("{folder} yalnızca çalıştırılacak programdan önce, -d ya da --startingDirectory değeri olarak kullanılabilir. O program klasör için . kullanabilir.").to_string());
+    }
+    Ok(text.to_string())
+}
+
+fn wt_arguments_dialog(initial: String, window: &mut Window, cx: &mut App) {
+    crate::prompt::show(
+        t!("Windows Terminal bağımsız değişkenleri"),
+        Some(t!("{folder}, açılacak klasördür. Sekmeleri ve bölmeleri \";\" ile ayırın. Boş bırakırsanız varsayılan profil kullanılır.").to_string()),
+        Some((initial, WT_ARGUMENTS_EXAMPLE.to_string())),
+        vec![
+            crate::prompt::Button::new(t!("Kaydet"), crate::prompt::Kind::Primary, |text, _, cx| {
+                let args = wt_arguments_answer(&text.unwrap_or_default())?;
+                settings::update(cx, move |s| {
+                    s.choose_terminal("wt.exe".to_string());
+                    s.terminal_arguments = args;
+                });
+                Ok(())
+            }),
+            crate::prompt::Button::cancel(),
+        ],
+        window,
+        cx,
+    );
+}
+
+/// The menu of Windows Terminal's button: its default profile, then every profile with its picture, then "Custom…". `chosen`: what is
+/// chosen now, when Windows Terminal is the terminal; it is checked as menus check their chosen row (the tick in the picture's place,
+/// or before it in the liquid look).
+fn wt_profile_menu(chosen: Option<&WtChoice>, cx: &mut App) -> Vec<Item> {
     let pick = |id: String| {
         move |_: &mut Window, cx: &mut App| {
             let id = id.clone();
             settings::update(cx, move |s| {
-                s.terminal_path = "wt.exe".to_string();
+                s.choose_terminal("wt.exe".to_string());
                 s.terminal_profile = id;
             })
         }
     };
-    let mut items = vec![Item::action(t!("Varsayılan profil"), MenuIcon::Lucide(L::SquareTerminal), pick(String::new())).checked(chosen == Some(""))];
+    let mut items = vec![Item::action(t!("Varsayılan profil"), MenuIcon::Lucide(L::SquareTerminal), pick(String::new())).checked(matches!(chosen, Some(WtChoice::Profile(id)) if id.is_empty()))];
     let profiles = wt_profiles(cx);
     if !profiles.is_empty() {
         items.push(Item::Separator);
@@ -4775,9 +5733,15 @@ fn wt_profile_menu(chosen: Option<&str>, cx: &mut App) -> Vec<Item> {
             }
             None => MenuIcon::Lucide(L::SquareTerminal),
         };
-        let on = chosen.is_some_and(|c| c.eq_ignore_ascii_case(&profile.id));
+        let on = matches!(chosen, Some(WtChoice::Profile(id)) if id.eq_ignore_ascii_case(&profile.id));
         items.push(Item::action(profile.name.clone(), icon, pick(profile.id.clone())).checked(on));
     }
+    items.push(Item::Separator);
+    let initial = chosen.unwrap_or(&WtChoice::Profile(String::new())).text(&profiles);
+    items.push(
+        Item::action(t!("Özel…"), MenuIcon::Lucide(L::SlidersHorizontal), move |window, cx| wt_arguments_dialog(initial.clone(), window, cx))
+            .checked(matches!(chosen, Some(WtChoice::Custom(_)))),
+    );
     items
 }
 
@@ -4865,12 +5829,51 @@ fn look(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::ScanEye,
         t!("Boşluk QuickLook'u açsın"),
-        Some(if crate::quicklook::installed() {
+        Some(if !s.quicklook_path.is_empty() || crate::quicklook::installed() {
             t!("Dosyalar QuickLook'a gönderilir ve açık önizleme seçimi izler. DirectLook'u yukarıdan kapatabilirsiniz.")
         } else {
             t!("QuickLook kurulu değil: Microsoft Store'dan ya da GitHub'dan (QL-Win/QuickLook) kurulabilir.")
         }),
-        switch("space-ql", p, ql, move |_, cx| settings::update(cx, |s| s.space_quicklook = !ql)),
+        switch("space-ql", p, ql, move |_, cx| {
+            settings::update(cx, |s| {
+                s.space_quicklook = !ql;
+                if s.space_quicklook {
+                    s.space_seer = false;
+                }
+            })
+        }),
+    ));
+    let seer = s.space_seer;
+    v.push(card(
+        p,
+        L::ScanEye,
+        t!("Space opens Seer"),
+        Some(t!("Seer is a separate app available from 1218.io or the Microsoft Store. An open preview follows the selection.")),
+        switch("space-seer", p, seer, move |_, cx| {
+            settings::update(cx, |s| {
+                s.space_seer = !seer;
+                if s.space_seer {
+                    s.space_quicklook = false;
+                }
+            })
+        }),
+    ));
+    v.push(card(
+        p,
+        L::ScanEye,
+        t!("QuickLook program yolu"),
+        Some(if s.quicklook_path.is_empty() {
+            t!("Otomatik algılanır. Taşınabilir sürümü kullanmak için QuickLook.exe dosyasını seçin.")
+        } else {
+            &s.quicklook_path
+        }),
+        h_flex()
+            .gap_2()
+            .child(button("ql-browse", p, t!("Gözat"), |window, cx| pick_into(window, cx, t!("QuickLook program yolu"), PickTarget::QuickLook)))
+            .when(!s.quicklook_path.is_empty(), |row| {
+                row.child(button("ql-auto", p, t!("Otomatik"), |_, cx| settings::update(cx, |s| s.quicklook_path.clear())))
+            })
+            .into_any_element(),
     ));
     if !enabled {
         return v;
@@ -5075,6 +6078,42 @@ fn normalize_exts(text: &str) -> String {
 }
 
 #[cfg(test)]
+mod wt_choice_tests {
+    use super::{Settings, WT_ARGUMENTS_EXAMPLE, WtChoice, wt_arguments_answer};
+    use rf_win::wt_profiles::Profile;
+
+    #[test]
+    fn custom_starts_from_what_is_chosen() {
+        let profile = |name: &str, id: &str, unique_name| Profile { name: name.into(), id: id.into(), unique_name, icon: None };
+        let list = [profile("Git Bash", "{aa}", true), profile("Same", "{bb}", false)];
+        let text = |id: &str| WtChoice::Profile(id.into()).text(&list);
+        assert_eq!(text(""), "-d {folder}");
+        assert_eq!(text("{AA}"), r#"-p "Git Bash" -d {folder}"#);
+        assert_eq!(text("{bb}"), "-p {bb} -d {folder}", "a name two profiles have does not name one");
+        assert_eq!(text("{gone}"), "-p {gone} -d {folder}");
+        assert_eq!(WtChoice::Custom("-M".into()).text(&list), "-M");
+    }
+
+    #[test]
+    fn choosing_a_terminal_discards_the_arguments_and_the_profile() {
+        let mut s = Settings::default();
+        s.terminal_arguments = "-M".into();
+        assert_eq!(WtChoice::of(&s), WtChoice::Custom("-M".into()));
+        s.terminal_profile = "{aa}".into();
+        s.choose_terminal("wt.exe".into());
+        assert_eq!(WtChoice::of(&s), WtChoice::Profile(String::new()));
+    }
+
+    #[test]
+    fn what_custom_saves() {
+        assert_eq!(wt_arguments_answer("   "), Ok(String::new()));
+        assert_eq!(wt_arguments_answer(" -d {folder} "), Ok("-d {folder}".to_string()));
+        assert!(wt_arguments_answer(WT_ARGUMENTS_EXAMPLE).is_ok(), "the example can be saved as it is");
+        assert!(wt_arguments_answer("tool --open {folder}").is_err());
+    }
+}
+
+#[cfg(test)]
 mod ext_tests {
     /// A description is shown as written: a path's backslashes, a list-like start and an asterisk are not read as Markdown.
     #[test]
@@ -5111,6 +6150,8 @@ mod ext_tests {
 
 fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let start_on = rf_win::dialogs::starts_with_windows();
+    // (the fork samples the two loads only while asked, and the ask lasts 30 s: every look at this page renews it)
+    hybrid::watch_load(true);
     let load = hybrid::load_snapshot();
     let pct = |v: Option<f32>| v.map(crate::i18n::pct).unwrap_or_else(|| "—".into());
     let live = format!(
@@ -5159,8 +6200,12 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
         }),
     ]);
+    out.push(reset_all_card(p));
     part_at(out.len(), Sub::GeneralStartup);
     out.extend(vec![
+        // (also at the top of General's own page, above its sub-pages; here the search finds it)
+        run_mode_card(p, s),
+        launch_window_card(p, s),
         card(
             p,
             L::Power,
@@ -5181,6 +6226,14 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             t!("Pencere kapatılınca arka planda çalışmaya devam et"),
             Some(t!("Bildirim alanında bir simge kalır; yeni pencere anında açılır")),
             sw("background", p, s.run_in_background, |s, v| s.run_in_background = v),
+        ),
+        // Separate switch so background mode can keep running without showing a tray icon (issue 2504).
+        card(
+            p,
+            L::EyeOff,
+            t!("Hide system tray icon"),
+            Some(t!("Keep running in the background without showing an icon in the notification area")),
+            sw("hide-tray-icon", p, s.hide_tray_icon, |s, v| s.hide_tray_icon = v),
         ),
     ]);
     part_at(out.len(), Sub::GeneralOps);
@@ -5390,38 +6443,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             switch("shell-switch", p, on, move |window, cx| {
                 let guard = guard.clone();
                 if on {
-                    if let Err(e) = rf_win::shell_switch::set(&guard, false) {
-                        log::warn!("shell switch off: {e}");
-                    }
-                    // the user's own bare-desktop colour back in the registry (see rf-win's `desktop_colour`)
-                    if let Some(dir) = crate::settings::app_dir() {
-                        std::thread::spawn(move || rf_win::desktop_colour::give_back(&dir));
-                    }
+                    shell_off(&guard);
                     window.refresh();
                     return;
                 }
-                // turning it on is asked once more: it changes what Windows starts at the next sign-in
-                let rx = crate::prompt::pick_rich(
-                    t!("rustyfiles Windows kabuğu olsun mu?"),
-                    t!("Bir sonraki oturum açışında Explorer başlamaz; masaüstü, görev çubuğu ve Başlat rustyfiles'tan gelir. Deneysel: bazı Windows parçaları (bildirimler, bazı uygulamaların açılışı) eksik kalabilir. Geri dönmek için bu anahtarı kapatıp oturumu yeniden açın; oturum açarken Shift basılı tutmak da o seferlik Explorer'ı açar.").to_string(),
-                    None,
-                    vec![(t!("Evet, aç").into(), crate::prompt::Kind::Primary), (t!("İptal").into(), crate::prompt::Kind::Normal)],
-                    window,
-                    cx,
-                );
-                cx.spawn(async move |cx| {
-                    if rx.await == Ok(0) {
-                        if let Err(e) = rf_win::shell_switch::set(&guard, true) {
-                            log::warn!("shell switch on: {e}");
-                        }
-                        cx.update(|cx| {
-                            // the Dock is the shell then: its switch goes on with this one (issue 1085)
-                            crate::dock_page::switch_on_for_shell(cx);
-                            cx.refresh_windows()
-                        });
-                    }
-                })
-                .detach();
+                ask_shell_on(guard, window, cx, |_| {});
             }),
         ));
     }
@@ -5468,7 +6494,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             }
             std::thread::spawn(move || {
                 let classes = rf_win::dialog_reg::CLASSES;
-                let r = if dialogs_on { rf_win::dialog_reg::disable(classes) } else { crate::dialog_registration(crate::DialogReg::Enable).map(|_| ()) };
+                let r = crate::set_file_dialogs(!dialogs_on);
                 if let Err(e) = r {
                     log::warn!("file dialogs: {e:#}");
                 }
@@ -5491,6 +6517,23 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         t!("Aç / Kaydet penceresinde kenar çubuğu açık"),
         Some(t!("Kapalıyken kenar çubuğu bir simge şerididir, üstüne gelince açılır. Pencerede kenarını sürükleyerek de değişir.")),
         sw("picker-sidebar", p, !s.picker_sidebar_rail, |s, v| s.picker_sidebar_rail = !v),
+    ));
+    // issue 1022: the dialog used to open on the primary monitor even when the app was on a secondary one
+    out.push(card(
+        p,
+        L::Monitor,
+        t!("Aç / Kaydet penceresinin konumu"),
+        Some(t!("Diğer programların Aç / Kaydet penceresi programın olduğu ekranda açılır; konumu buradan seçilir.")),
+        dropdown(
+            "dialog-placement",
+            p,
+            s.dialog_placement,
+            vec![
+                (DialogPlacement::Center, t!("Ekranın ortası").into()),
+                (DialogPlacement::TopLeft, t!("Sol üst köşe").into()),
+            ],
+            |s, v| s.dialog_placement = v,
+        ),
     ));
     // the folders some apps' Open / Save windows always start in (set with the pin button of the dialog)
     for (i, (app, dir)) in s.dialog_folders.iter().enumerate() {
@@ -5782,7 +6825,7 @@ fn download_update_now(cx: &mut App) {
 
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
 const SITE_URL: &str = "https://rustyfiles.com";
-const DISCORD_URL: &str = "https://discord.gg/K2banZ36zJ";
+const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
@@ -5940,6 +6983,19 @@ enum PickTarget {
     Terminal,
     TextEditor,
     Git,
+    QuickLook,
+}
+
+/// Shows a notice on the window the user clicked in. The file dialog belongs to the shell thread and its hidden owner so by the
+/// time it closes no window of ours may count as active: asking only the active window lost the import question without a word
+/// (issue 2635). The clicked window is tried first and the others after it.
+fn notice_on(origin: AnyWindowHandle, title: &str, message: String, cx: &mut App) {
+    for w in [Some(origin), cx.active_window(), cx.windows().first().copied()].into_iter().flatten() {
+        if w.update(cx, |_, window, cx| crate::prompt::notice(title.to_string(), message.clone(), window, cx)).is_ok() {
+            return;
+        }
+    }
+    log::warn!("a notice could not be shown: {title}: {message}");
 }
 
 /// Runs a Windows file dialog on the shell thread and applies the result.
@@ -5964,6 +7020,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         PickTarget::Terminal => 4,
         PickTarget::TextEditor => 5,
         PickTarget::Git => 6,
+        PickTarget::QuickLook => 7,
     };
     rf_win::sta::run(move |owner| {
         use rf_win::dialogs::{Pick, pick};
@@ -5973,6 +7030,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         let r = match kind {
             0 => pick(owner, &title, Pick::File { filters: &f(&images) }),
             1 | 4 | 5 | 6 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
+            7 => pick(owner, &title, Pick::File { filters: &[("QuickLook", "QuickLook.exe")] }),
             2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rustyfiles-ayarlar.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&toml) }),
         };
@@ -5983,11 +7041,15 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
         let _ = cx.update(|cx| match kind {
             0 => settings::update(cx, |s| s.background_image = Some(path)),
             1 => settings::update(cx, |s| s.ide_path = path.display().to_string()),
-            4 => settings::update(cx, |s| {
-                s.terminal_path = path.display().to_string();
-                s.terminal_profile.clear();
-            }),
+            4 => settings::update(cx, |s| s.choose_terminal(path.display().to_string())),
             5 => settings::update(cx, |s| s.text_editor_path = path.display().to_string()),
+            7 => {
+                if crate::quicklook::valid_override(&path) {
+                    settings::update(cx, |s| s.quicklook_path = path.display().to_string());
+                } else {
+                    notice_on(origin, t!("QuickLook program yolu"), t!("QuickLook.exe dosyasını seçin.").into(), cx);
+                }
+            }
             6 => {
                 let program = path.display().to_string();
                 rf_win::git_program::forget(&program);
@@ -6005,27 +7067,50 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                 });
             }
             _ => {
-                let read = std::fs::read_to_string(&path)
-                    .ok()
-                    .and_then(|t| crate::settings_transfer::import_text(t.trim_start_matches('\u{feff}'), &crate::settings_transfer::profile()).ok());
-                if let Some((text, dialogs)) = read {
-                    // Programs the file would have rustyfiles start, and the Open / Save dialog registration, are asked about first:
-                    // a settings file may come from someone else (a private security report).
-                    let classes = rf_win::dialog_reg::CLASSES;
-                    let current = toml::Table::try_from(cx.global::<Settings>()).unwrap_or_default();
-                    let imported: toml::Table = toml::from_str(&text).unwrap_or_default();
-                    let programs = crate::settings_transfer::changed_programs(&imported, &current);
-                    let dialogs_on = dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
-                    if programs.is_empty() && !dialogs_on {
-                        crate::settings_transfer::apply_import(text, dialogs, true, Some(origin), cx);
+                // Every exit here says what happened (issue 2635): a file that cannot be read or parsed used to end the import
+                // with no prompt and no message and that looked exactly like a click that did nothing.
+                let read = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(e) => {
+                        log::warn!("import settings: {} could not be read: {e}", path.display());
+                        notice_on(origin, t!("Ayarları içe aktar"), format!("{}: {e}", t!("Ayar dosyası okunamadı")), cx);
                         return;
                     }
-                    let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
-                    if dialogs_on {
-                        what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
+                };
+                let (text, dialogs) = match crate::settings_transfer::import_text(read.trim_start_matches('\u{feff}'), &crate::settings_transfer::profile()) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        log::warn!("import settings: {} is not a settings file: {e}", path.display());
+                        notice_on(origin, t!("Ayarları içe aktar"), format!("{}: {e}", t!("Ayar dosyası geçerli bir ayar dosyası değil")), cx);
+                        return;
                     }
-                    let message = format!("{}\n\n• {}", t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:"), what.join("\n• "));
-                    let ask = |_, window: &mut Window, cx: &mut App| {
+                };
+                // Programs the file would have rustyfiles start, and the Open / Save dialog registration, are asked about first:
+                // a settings file may come from someone else (a private security report).
+                let classes = rf_win::dialog_reg::CLASSES;
+                let current = toml::Table::try_from(cx.global::<Settings>()).unwrap_or_default();
+                let imported: toml::Table = toml::from_str(&text).unwrap_or_default();
+                let programs = crate::settings_transfer::changed_programs(&imported, &current);
+                let dialogs_on = dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
+                if programs.is_empty() && !dialogs_on {
+                    if !crate::settings_transfer::apply_import(text, dialogs, true, Some(origin), cx) {
+                        notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
+                    }
+                    return;
+                }
+                let mut what: Vec<String> = programs.iter().map(|k| program_key_name(k).to_string()).collect();
+                // (Ferry's three switches are one line)
+                what.dedup();
+                if dialogs_on {
+                    what.push(t!("rustyfiles'ın Aç / Kaydet pencereleri").to_string());
+                }
+                let message = format!("{}\n\n• {}", t!("Bu dosya rustyfiles'ın çalıştıracağı programları da değiştiriyor. Yalnızca dosyaya güveniyorsan al:"), what.join("\n• "));
+                // The question goes to the window the click came from first (issue 2635): after the file dialog closes there
+                // may be no active window, and the import then ended here without asking or saying anything.
+                let mut asked = None;
+                for w in [Some(origin), cx.active_window(), cx.windows().first().copied()].into_iter().flatten() {
+                    let message = message.clone();
+                    match w.update(cx, |_, window, cx| {
                         window.activate_window();
                         crate::prompt::pick_rich(
                             t!("Ayarları içe aktar"),
@@ -6039,23 +7124,31 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
                             window,
                             cx,
                         )
-                    };
-                    let asked = origin.update(cx, ask).ok().map(|rx| (origin, rx)).or_else(|| {
-                        let window = cx.active_window()?;
-                        window.update(cx, ask).ok().map(|rx| (window, rx))
-                    });
-                    if let Some((window, rx)) = asked {
-                        cx.spawn(async move |cx| {
-                            let take = match rx.await {
-                                Ok(0) => true,
-                                Ok(1) => false,
-                                _ => return,
-                            };
-                            cx.update(|cx| crate::settings_transfer::apply_import(text, dialogs, take, Some(window), cx));
-                        })
-                        .detach();
+                    }) {
+                        Ok(rx) => {
+                            asked = Some((w, rx));
+                            break;
+                        }
+                        Err(e) => log::warn!("import settings: the question could not be shown on a window: {e}"),
                     }
                 }
+                let Some((window, rx)) = asked else {
+                    log::warn!("import settings: no window could show the question so nothing was imported");
+                    return;
+                };
+                cx.spawn(async move |cx| {
+                    let take = match rx.await {
+                        Ok(0) => true,
+                        Ok(1) => false,
+                        _ => return,
+                    };
+                    cx.update(|cx| {
+                        if !crate::settings_transfer::apply_import(text, dialogs, take, Some(window), cx) {
+                            notice_on(origin, t!("Ayarları içe aktar"), t!("Ayarlar alınamadı. Ayrıntı günlükte.").into(), cx);
+                        }
+                    });
+                })
+                .detach();
             }
         });
     })
@@ -6068,10 +7161,15 @@ fn program_key_name(key: &str) -> &'static str {
         "git_path" => t!("Git programı"),
         "ide_path" => t!("Kod düzenleyici"),
         "terminal_path" => t!("Terminal"),
+        "terminal_arguments" => t!("Windows Terminal bağımsız değişkenleri"),
+        "quicklook_path" => t!("QuickLook program yolu"),
         "text_editor_path" => t!("Metin düzenleyici"),
         "open_rules" => t!("Dosya türlerinin açıldığı programlar"),
         "toolbar_commands" => t!("Özel komutlar"),
         "app_icon" => t!("Uygulama simgesi"),
+        "background_image" => t!("Arka plan resmi"),
+        "dock_start_icon" => t!("Başlat düğmesi simgesi"),
+        "ferry_enabled" | "ferry_visibility" | "ferry_auto_accept_trusted" => t!("Ferry"),
         _ => t!("Tema klasörü"),
     }
 }
@@ -6213,12 +7311,17 @@ fn index_drives_card(p: &Palette, s: &Settings, cx: &mut App) -> AnyElement {
 /// "Local drives' file names are kept in an index … · C:\ 2.1 million entries, 84 MB · E:\ indexing…"
 fn name_index_status() -> String {
     let mut s = t!("Yerel sürücülerdeki dosya adları bir dizinde tutulur: alt klasörlerde arama milisaniyeler sürer. Dizin arka planda hazırlanır ve güncel tutulur.").to_string();
+    let entries: std::collections::HashMap<PathBuf, usize> = rf_win::indexer::entries_so_far().into_iter().collect();
     let parts: Vec<String> = rf_win::indexer::status()
         .into_iter()
         .map(|(root, state, live, mem)| {
             let r = root.to_string_lossy().trim_end_matches('\\').to_string();
             match state {
-                rf_win::indexer::State::Building => format!("{r} {}", t!("hazırlanıyor…")),
+                // how far the running build has got (issue 736: a drive that is building says so)
+                rf_win::indexer::State::Building => {
+                    let n = entries.get(&root).copied().unwrap_or(0);
+                    format!("{r} {} ({} {})", t!("hazırlanıyor…"), crate::bench_view::count(n as u64), t!("öğe"))
+                }
                 rf_win::indexer::State::Failed => format!("{r} {}", t!("dizinlenemedi")),
                 rf_win::indexer::State::Ready => {
                     t!("{root} {n} öğe, {mb} MB").replace("{root}", &r).replace("{n}", &crate::bench_view::count(live as u64)).replace("{mb}", &(mem >> 20).to_string())
@@ -6336,6 +7439,39 @@ mod search_tests {
         assert!(titles("   ").is_empty());
     }
 
+    /// The words people ask with find the setting they mean, and every setting the list names still exists under that title.
+    #[test]
+    fn settings_are_found_by_the_words_people_ask_with() {
+        for (title, _) in super::SEARCH_WORDS {
+            assert!(crate::i18n_en::EN.iter().any(|(tr, _)| tr == title), "no setting is called {title:?} any more");
+        }
+        let f = |title: &str| Found { title: title.into(), desc: None, sub: Sub::AppearanceTheme, expander: None };
+        let all = vec![f("Düz arka plan"), f("Simge büyütme"), f("Klasör boyutlarını hesapla"), f("Önizleme paneli")];
+        let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
+        assert_eq!(titles("transparent"), vec!["Düz arka plan"]);
+        assert_eq!(titles("zoom"), vec!["Simge büyütme"]);
+        assert_eq!(titles("folder size"), vec!["Klasör boyutlarını hesapla"]);
+        assert_eq!(titles("şeffaf"), vec!["Düz arka plan"]);
+    }
+
+    /// Issue 3448: a setting is found by the name of the sub-page it lives on, although its own title and description never
+    /// spell that name ("HyperMouse" found nothing), and by the page's blurb words too.
+    #[test]
+    fn settings_are_found_by_the_name_of_their_page() {
+        let f = |title: &str, sub: Sub| Found { title: title.into(), desc: None, sub, expander: None };
+        let all = vec![f("İmleç hareket bulanıklığı", Sub::HyperMouse), f("Sallayınca imleci büyüt", Sub::HyperMouse), f("Akıcı kaydırma", Sub::Scrolling), f("Kısayollar", Sub::Shortcuts)];
+        let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
+        assert_eq!(titles("HyperMouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+        assert_eq!(titles("hyper mouse"), vec!["İmleç hareket bulanıklığı", "Sallayınca imleci büyüt"]);
+        // the blurb of the page counts: its words find the page's settings
+        assert!(titles("sallayınca büyüyen").contains(&"İmleç hareket bulanıklığı".to_string()));
+        // "Scrolling and mouse" is the page's English name: the one setting on it is found by it and by "fare" in Turkish
+        assert_eq!(titles("kaydırma ve fare"), vec!["Akıcı kaydırma"]);
+        assert!(titles("mouse").contains(&"Akıcı kaydırma".to_string()));
+        // a page name does not pull in settings from other pages
+        assert!(!titles("HyperMouse").contains(&"Kısayollar".to_string()));
+    }
+
     /// Pull request 1103: "Klasöre taşı" is a new row of the item menu, so its switch is off by default, and the search finds it by
     /// its name (the row is the menu's own label, translated already), and by its English name in another language (issue 381).
     #[test]
@@ -6373,7 +7509,7 @@ mod search_tests {
     fn noted_on_the_dock_page(s: &Settings, p: &Palette) -> Vec<Found> {
         COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
         COLLECT_AT.with(|a| a.set((Sub::DockGeneral, None)));
-        let _ = crate::dock_page::page(p, s, None, None);
+        let _ = crate::dock_page::page(p, s, None, None, None);
         COLLECT.with(|c| c.borrow_mut().take()).unwrap_or_default()
     }
 
@@ -6389,6 +7525,21 @@ mod search_tests {
             assert!(city + 2 < titles.len(), "the page goes on after the card: {titles:?}");
             assert_eq!(titles.iter().filter(|t| *t == "Konumumu kullan").count(), 1);
         });
+    }
+
+    /// Issue 2186: the shortcut editor's rows are made by hand, not by the card builders, so the search index never held
+    /// them. Every command is found by its name and by its keys, and opens the keyboard page.
+    #[test]
+    fn the_shortcut_editor_commands_are_found_by_their_name_and_keys() {
+        crate::i18n::set(crate::i18n::Lang::Tr);
+        COLLECT.with(|c| *c.borrow_mut() = Some(Vec::new()));
+        COLLECT_AT.with(|a| a.set((Sub::Shortcuts, None)));
+        let _ = super::shortcut_grid(&Palette::light(), crate::command_palette::shortcut_entries(), None, &|_: &str| None);
+        let all = COLLECT.with(|c| c.borrow_mut().take()).unwrap_or_default();
+        let titles = |q: &str| matching(all.clone(), q).into_iter().map(|f| f.title).collect::<Vec<_>>();
+        assert!(titles("kopyala").iter().any(|t| t == "Kopyala"), "a command by its name: {:?}", titles("kopyala"));
+        assert!(titles("ctrl+c").iter().any(|t| t == "Kopyala"), "a command by its keys: {:?}", titles("ctrl+c"));
+        assert!(all.iter().all(|f| f.sub == Sub::Shortcuts), "every row is on the keyboard page");
     }
 
     #[test]
@@ -6784,6 +7935,17 @@ mod placement_tests {
         assert_eq!(super::result_for_now("kopya", Some("kopya")).as_deref(), Some("kopya"));
     }
 
+    /// Issue 3166: Enter in the search box, or a click into it, brings the results back after a result was picked; typing and leaving
+    /// the box do not.
+    #[test]
+    fn enter_and_a_click_in_the_search_box_show_the_results_again() {
+        use gpui_kit::component::input::InputEvent;
+        assert!(super::shows_results_again(&InputEvent::PressEnter { secondary: false, shift: false }));
+        assert!(super::shows_results_again(&InputEvent::Focus));
+        assert!(!super::shows_results_again(&InputEvent::Change));
+        assert!(!super::shows_results_again(&InputEvent::Blur));
+    }
+
     /// The subs named in a function's marks (`part_at`, `note_as`), from its source.
     fn marked_subs(src: &str, func: &str) -> Vec<String> {
         let start = src.find(&format!("fn {func}(")).unwrap_or_else(|| panic!("fn {func}"));
@@ -6888,5 +8050,13 @@ mod placement_tests {
         assert_eq!(on("look", "Her zaman üstte"), None, "a window setting stays on DirectLook › Pencere");
         assert_eq!(on("look", "Videoları döngüde oynat").as_deref(), Some("LookContent"));
         assert_eq!(on("look", "Önizlenecek uzantılar").as_deref(), Some("LookTypes"));
+    }
+
+    #[test]
+    fn shell_prompt_warns_when_shell_app_runtime_is_missing() {
+        let with_rt = super::shell_prompt_body(true);
+        let without_rt = super::shell_prompt_body(false);
+        assert!(!with_rt.contains("ShellAppRuntime.exe"));
+        assert!(without_rt.contains("ShellAppRuntime.exe"));
     }
 }

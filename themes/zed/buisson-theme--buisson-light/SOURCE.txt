@@ -1,0 +1,5 @@
+Repository: https://github.com/Adriusops/buisson-zed
+File: themes/buisson.json
+Commit: dd3a9874a187530063f465282d2e0d88c19f197f
+Zed extension: buisson-theme
+Licence: MIT (Copyright (c) 2026 Buisson contributors)

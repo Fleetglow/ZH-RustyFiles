@@ -1,0 +1,5 @@
+Repository: https://github.com/Giossue/slate-ui-theme
+File: themes/slate-ui-theme.json
+Commit: cb0a317c4146d1639e1abeb899edaaf3055c53e0
+Zed extension: slate-ui-theme
+Licence: MIT (Copyright (c) 2026 Giossue)

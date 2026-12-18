@@ -1,0 +1,5 @@
+Repository: https://github.com/tonsky/zed-theme-alabaster
+File: themes/alabaster.json
+Commit: 89584a60c3df9be7f091f88f238abe8cd6ef35d3
+Zed extension: alabaster-official
+Licence: MIT (Copyright (c) 2026 Nikita Prokopov)

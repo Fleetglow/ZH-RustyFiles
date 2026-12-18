@@ -1,0 +1,5 @@
+Repository: https://github.com/irmhonde/shades-of-purple-theme
+File: themes/shades-of-purple-theme.json
+Commit: fddd7568ccfdf7c22b3e88702be36fd3404999a7
+Zed extension: shades-of-purple-theme
+Licence: MIT (Copyright (c) 2015 Ahmad Awais)

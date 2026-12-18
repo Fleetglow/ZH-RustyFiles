@@ -1,0 +1,5 @@
+Repository: https://github.com/Paulo-Camacho/zed-8008
+File: themes/8008.json
+Commit: da99cdf94843501bd62462ea8643c9c475ca892f
+Zed extension: 8008-theme
+Licence: MIT (Copyright (c) 2026 Paulo)

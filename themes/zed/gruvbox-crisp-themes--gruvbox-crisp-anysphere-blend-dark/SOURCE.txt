@@ -1,0 +1,5 @@
+Repository: https://github.com/VatsalSy/zed-gruvbox_custom_themes
+File: themes/gruvbox-crisp-high-contrast.json
+Commit: 23ac3bfe2f66a73c18c77cfde7e0b8971f1caac6
+Zed extension: gruvbox-crisp-themes
+Licence: MIT (Copyright (c) 2024 Vatsal Sanjay)

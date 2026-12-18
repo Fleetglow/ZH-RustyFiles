@@ -25,6 +25,17 @@ use crate::theme::{self, Palette};
 pub const SEARCH_FROM: usize = 10;
 const SEARCH_H: f32 = 40.;
 const LIST_MAX: f32 = 320.;
+
+/// The tick of the list's chosen option: 16 px at the usual text size, growing and shrinking with the text (Settings › Appearance ›
+/// "Text size").
+fn icon_px() -> f32 {
+    (16. * crate::settings::text_scale()).round()
+}
+
+/// The search box's band, which grows with its text (Settings › Appearance › "Text size").
+fn search_h() -> f32 {
+    (SEARCH_H * crate::settings::text_scale()).round()
+}
 const EDGE: f32 = 8.;
 const PAGE: usize = 8;
 
@@ -204,9 +215,11 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     let longest = choices.iter().map(|c| c.label.chars().count()).max().unwrap_or(0) as f32;
     let column = liquid::has_tick_column(liquid, choices.iter().any(|c| c.selected));
     let fw = f32::from(field.size.width);
-    let w = (longest * 7.4 + 64. + if column { liquid::TICK_COL } else { 0. }).clamp(fw.max(180.), fw.max(440.));
+    // (the text, and so the letters' width, follows Settings › Appearance › "Text size")
+    let scale = crate::settings::text_scale();
+    let w = ((longest * 7.4 + 64.) * scale + if column { liquid::TICK_COL } else { 0. }).clamp(fw.max(180.), fw.max(440. * scale));
     let list_h = (choices.len() as f32 * m.row_h).min(LIST_MAX);
-    let h = list_h + 2. * m.pad_y + if search { SEARCH_H } else { 0. };
+    let h = list_h + 2. * m.pad_y + if search { search_h() } else { 0. };
 
     let win = window.bounds();
     let area = window.display(cx).map(|d| d.bounds()).unwrap_or(win);
@@ -239,7 +252,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
         ..Default::default()
     };
     let opaque = matches!(background, WindowBackgroundAppearance::Opaque);
-    let opened = cx.open_window(opts, move |w, cx| {
+    let opened = cx.open_window_sync(opts, move |w, cx| {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         if let Ok(h) = w.window_handle() {
             if let RawWindowHandle::Win32(h) = h.as_raw() {
@@ -252,7 +265,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
     match opened {
         Ok(h) => {
             // the app window keeps its active look while the popup has the keyboard
-            gpui_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+            gpui_platform_windows::KEEP_ACTIVE_LOOK.store(true, std::sync::atomic::Ordering::Relaxed);
             cx.default_global::<Host>().open = Some(h.into());
         }
         Err(e) => log::warn!("select popup: {e:#}"),
@@ -262,7 +275,7 @@ fn open(key: SharedString, field: Bounds<Pixels>, choices: Vec<Choice>, window: 
 /// Closes the open popup (if any), after the current update.
 fn close_open(cx: &mut App) {
     let Some(w) = cx.default_global::<Host>().open.take() else { return };
-    gpui_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    gpui_platform_windows::KEEP_ACTIVE_LOOK.store(false, std::sync::atomic::Ordering::Relaxed);
     cx.defer(move |cx| {
         let _ = w.update(cx, |_, window, _| window.remove_window());
     });
@@ -298,22 +311,23 @@ impl SelectView {
         let shown: Vec<usize> = (0..choices.len()).collect();
         let hl = initial_hl(&shown, &choices);
         let focus = cx.focus_handle();
-        let mut subs = vec![cx.observe_window_activation(window, |this: &mut Self, window, cx| {
-            if !window.is_window_active() {
-                let wid = window.window_handle().window_id();
-                if crate::fluent_menu::is_open_for(wid, cx) {
-                    let weak = cx.entity().downgrade();
-                    crate::fluent_menu::on_dismiss_for(
-                        wid,
-                        move |cx| {
-                            let _ = weak.update(cx, |this, cx| this.dismiss(cx));
-                        },
-                        cx,
-                    );
-                    return;
-                }
-                this.dismiss(cx);
+        // Settings › Appearance › "Text size": a window of its own does not get the main window's base size, which its texts are given in
+        window.set_rem_size(px(crate::settings::text_rem()));
+        // (not while a screenshot is being taken: see `fluent_menu::observe_lost`)
+        let mut subs = vec![crate::fluent_menu::observe_lost(window, cx, |this: &mut Self, window, cx| {
+            let wid = window.window_handle().window_id();
+            if crate::fluent_menu::is_open_for(wid, cx) {
+                let weak = cx.entity().downgrade();
+                crate::fluent_menu::on_dismiss_for(
+                    wid,
+                    move |cx| {
+                        let _ = weak.update(cx, |this, cx| this.dismiss(cx));
+                    },
+                    cx,
+                );
+                return;
             }
+            this.dismiss(cx);
         })];
         let search = search.then(|| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Ara")));
@@ -513,7 +527,7 @@ impl Render for SelectView {
                 .child(c.label.clone());
             list = list.child(if liquid {
                 // the tick at the leading edge, the others make room for it; no fill of its own: the capsule behind is the highlight
-                row.px(px(12.))
+                row.px_3()
                     .children(liquid::tick_cell(liquid::tick_slot(column, c.selected), if disabled { p.text_tertiary } else { p.text }))
                     .child(label)
             } else {
@@ -524,13 +538,13 @@ impl Render for SelectView {
                     .child(label)
                     .child(
                         div()
-                            .w(px(16.))
+                            .w(px(icon_px()))
                             .flex_shrink_0()
-                            .when(c.selected, |d| d.child(Icon::new(L::Check).size(px(16.)).text_color(if disabled { p.text_tertiary } else { p.accent }))),
+                            .when(c.selected, |d| d.child(Icon::new(L::Check).size(px(icon_px())).text_color(if disabled { p.text_tertiary } else { p.accent }))),
                     )
             });
         }
-        // the panel: over glass a wash (or the plain fill until the glass runs); the Acrylic list has no fill of its own
+        // the panel: over glass a wash (or the plain fill until the glass runs); over the Acrylic the menus' dense fill (`popup_fill`)
         let fill = if self.opaque {
             Some(p.card_bg)
         } else {
@@ -549,9 +563,9 @@ impl Render for SelectView {
             .children(self.search.as_ref().map(|input| {
                 div()
                     .flex_shrink_0()
-                    .h(px(SEARCH_H - m.pad_y))
+                    .h(px(search_h() - m.pad_y))
                     .mb(px(m.pad_y))
-                    .child(crate::text_menu::input(input).prefix(Icon::new(L::Search).size(px(14.)).text_color(p.text_secondary)))
+                    .child(crate::text_menu::input(input).prefix(Icon::new(L::Search).size(px((14. * crate::settings::text_scale()).round())).text_color(p.text_secondary)))
             }))
             .child(list)
     }

@@ -1,0 +1,5 @@
+Repository: https://github.com/jadmadi/zed-mimoCode-theme
+File: themes/mimocode.json
+Commit: 410ec03ddac8e21b0b08679ef384e57df9b29659
+Zed extension: mimo-code-theme
+Licence: MIT (Copyright (c) 2026 Jad Madi)

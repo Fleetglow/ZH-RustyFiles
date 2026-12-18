@@ -25,6 +25,7 @@ pub mod activate;
 pub mod chord;
 pub mod hook;
 pub mod layout;
+pub mod mru;
 pub mod rules;
 pub mod select;
 pub mod session;
@@ -135,7 +136,8 @@ pub struct Listing {
 /// and a shell-cloaked window exists): call it from the thread that opens the switcher, never in a loop.
 pub fn list(route: ComRoute, opts: Options) -> Listing {
     let t0 = Instant::now();
-    let facts = source::gather();
+    // (by last use, not by z-order alone: issue 2152)
+    let facts = mru::order(source::gather());
     let t_facts = t0.elapsed();
 
     let t1 = Instant::now();

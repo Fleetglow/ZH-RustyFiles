@@ -1,0 +1,5 @@
+Repository: https://github.com/kurokirasama/zed_blackrain_theme
+File: themes/blackrain.json
+Commit: f9768749175418a907ab0a58ff9b3fa6559cdc21
+Zed extension: blackrain-theme
+Licence: MIT (Copyright (c) 2025 kurokirasama)

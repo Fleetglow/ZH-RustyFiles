@@ -1,0 +1,5 @@
+Repository: https://github.com/KawaneNamito/zed-monokuro-theme
+File: themes/monokuro.json
+Commit: 440a45ffbac7d33658430d225d82d5f91c6e667f
+Zed extension: monokuro-theme
+Licence: MIT (Copyright (c) 2026 Namito Kawane)

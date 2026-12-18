@@ -37,8 +37,13 @@ pub fn window_app_id() -> &'static str {
 /// can send what it writes under %LOCALAPPDATA% to the package's private folder while what it deletes there is really deleted: the
 /// update from 1.1.5 to 1.1.6 removed the installed `current` and put the new one where only that package sees it, and rustyfiles was
 /// gone after the next restart.
-pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool) -> bool {
+pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending: Option<&str>, dismissed: Option<&str>) -> bool {
     if packaged {
+        return false;
+    }
+    // Later on the update card means this version waits for the Restart button (issue 2076): the card only hid itself, and
+    // the next start applied the update anyway. A newer waiting version was never put off, so it is not held back.
+    if pending.is_some() && pending == dismissed {
         return false;
     }
     match first_arg {
@@ -51,13 +56,19 @@ pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool) -> bool 
 /// First thing in `main`: Velopack's install / update / uninstall hooks run here and exit.
 pub fn startup() {
     let first = std::env::args().nth(1);
+    // one value only: the settings are loaded properly later, with their side effects (a full parse here also delayed every forwarded launch)
+    let dismissed = crate::settings::Settings::dismissed_update_only();
+    let pending = dismissed.as_ref().and_then(|_| manager()).and_then(|um| um.get_update_pending_restart()).map(|asset| asset.Version);
     VelopackApp::build()
-        .set_auto_apply_on_startup(applies_update_at_start(first.as_deref(), rf_win::package::is_packaged()))
+        .set_auto_apply_on_startup(applies_update_at_start(first.as_deref(), rf_win::package::is_packaged(), pending.as_deref(), dismissed.as_deref()))
         .on_after_install_fast_callback(|_| {
             after_install_or_update();
             dialogs_on_by_default();
         })
-        .on_after_update_fast_callback(|_| after_install_or_update())
+        .on_after_update_fast_callback(|_| {
+            after_install_or_update();
+            remember_dialogs_turned_off();
+        })
         .on_before_uninstall_fast_callback(|_| before_uninstall())
         .run();
 }
@@ -89,9 +100,27 @@ fn after_install_or_update() {
 
 /// A fresh install turns on rustyfiles' Open/Save dialogs (per user, no admin rights; Settings →
 /// Advanced turns them off). Updates don't, so someone who turned them off keeps them off.
+///
+/// Running Setup again over an installed copy is an update done by hand, and it comes here as an install (issue 3007: the switch
+/// came back on with every such update). What keeps it off is the mark of a switch turned off by hand (`crate::set_file_dialogs`),
+/// not the presence of old settings: an uninstall takes the registration away and leaves no mark, so installing again turns the
+/// dialogs on as a first install does, and so does an install after the portable copy.
 fn dialogs_on_by_default() {
-    if !rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES) {
+    if turns_dialogs_on(rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES), crate::file_dialogs_turned_off_by_hand()) {
         let _ = crate::dialog_registration(crate::DialogReg::Enable);
+    }
+}
+
+/// Whether an install turns the Open/Save dialogs on: when they are off and it was not the user who turned them off.
+fn turns_dialogs_on(already_on: bool, turned_off_by_hand: bool) -> bool {
+    !already_on && !turned_off_by_hand
+}
+
+/// An update of an installed copy that finds the dialogs off: the install had turned them on, so the user turned them off, in a
+/// version that left no mark of that yet. The mark is written now, for the next Setup run by hand (issue 3007).
+fn remember_dialogs_turned_off() {
+    if !rf_win::dialog_reg::is_enabled(rf_win::dialog_reg::CLASSES) {
+        crate::mark_file_dialogs_off(true);
     }
 }
 
@@ -119,6 +148,12 @@ fn before_uninstall() {
     std::thread::sleep(Duration::from_millis(500));
     // and so does a running dock (a process of its own that outlives rustyfiles' window)
     crate::dock::control::stop_for_update();
+    // The add-ons live beside rustyfiles' folder, so the uninstall would leave them (see `addons::root`): HyperDownload's browser
+    // and "Open with" entries go first, while its program is there, then the folder (what a running add-on holds stays).
+    crate::hyperdownload::unregister_host();
+    if let Some(root) = crate::addons::root().filter(|r| !r.starts_with(crate::settings::local_data_dir().unwrap_or_default())) {
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -351,12 +386,19 @@ fn manager() -> Option<UpdateManager> {
     UpdateManager::new(GithubSource::new(FORK_REPO, None, allows_betas()), None, None).ok()
 }
 
-/// This build's public version.
-/// "0.1.0 · b241ace · 08.11.2026 02:40": the version, the commit and when it was built.
+/// "0.1.0 · b241ace · 2026.11.08 02:40": the version, the commit and when it was built. The year stands first so the day and the
+/// month cannot be swapped when the stamp is read (issue 1943).
 pub fn version_full() -> String {
     let built = env!("RUSTYFILES_BUILT").parse::<i64>().ok().and_then(|s| chrono::DateTime::from_timestamp(s, 0));
-    let when = built.map(|t| t.with_timezone(&chrono::Local).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default();
+    let when = built.map(|t| build_stamp(&t.with_timezone(&chrono::Local))).unwrap_or_default();
     format!("{} · {} · {when}", version(), env!("RUSTYFILES_COMMIT"))
+}
+
+fn build_stamp<Tz: chrono::TimeZone>(when: &chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    when.format("%Y.%m.%d %H:%M").to_string()
 }
 
 pub fn version() -> String {
@@ -780,7 +822,21 @@ fn first_start_defaults(cx: &mut gpui_kit::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{DAY_MS, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, within};
+    use super::{DAY_MS, build_stamp, donate_answered, donate_due, is_beta, star_due, takes_betas, takes_over_at_first_start, turns_dialogs_on, within};
+
+    #[test]
+    fn an_install_turns_the_open_save_dialogs_on_unless_the_user_turned_them_off() {
+        assert!(turns_dialogs_on(false, false), "a first install, and an install after an uninstall or after the portable copy");
+        assert!(!turns_dialogs_on(false, true), "Setup run again by someone who turned them off (issue 3007)");
+        assert!(!turns_dialogs_on(true, false));
+        assert!(!turns_dialogs_on(true, true));
+    }
+
+    #[test]
+    fn the_build_stamp_reads_year_first() {
+        let when = chrono::DateTime::from_timestamp(1_793_000_000, 0).unwrap();
+        assert_eq!(build_stamp(&when), "2026.10.26 07:33");
+    }
 
     /// A new install takes over folders, unless it is a portable copy or another file manager opens them already.
     #[test]
@@ -922,11 +978,15 @@ mod start_apply_tests {
     #[test]
     fn only_a_start_the_user_means_applies_a_waiting_update() {
         for open in [None, Some(r"C:\Users\x\Documents"), Some("D:\\"), Some("report.pdf"), Some("--settings=dock"), Some("--settings=speed")] {
-            assert!(applies_update_at_start(open, false), "{open:?}");
-            assert!(!applies_update_at_start(open, true), "{open:?} inside a package: the new version would land in its private folder");
+            assert!(applies_update_at_start(open, false, Some("1.2.2"), None), "{open:?}");
+            assert!(!applies_update_at_start(open, true, Some("1.2.2"), None), "{open:?} inside a package: the new version would land in its private folder");
+            // Later on the card put this version off (issue 2076): it waits for the Restart button
+            assert!(!applies_update_at_start(open, false, Some("1.2.2"), Some("1.2.2")), "{open:?} put off with Later");
+            // a newer version than the one put off was never dismissed
+            assert!(applies_update_at_start(open, false, Some("1.2.3"), Some("1.2.2")), "{open:?} newer than the dismissed one");
         }
         for side in ["--pick", "--dock", "--shell", "--quick-search", "--no-window", "--update-splash", "--bar-preview", "--shell-probe", "--veloapp-updated", "--veloapp-obsolete", "--open-with-folder"] {
-            assert!(!applies_update_at_start(Some(side), false), "{side}");
+            assert!(!applies_update_at_start(Some(side), false, Some("1.2.2"), None), "{side}");
         }
     }
 }

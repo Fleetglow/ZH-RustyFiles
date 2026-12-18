@@ -116,6 +116,18 @@ pub fn battery_levels() -> Vec<(String, u8)> {
 /// real PC: 13 on a Qualcomm FastConnect 7800, a Bluetooth 5.4 adapter).
 const LMP_VERSION: DEVPROPKEY = DEVPROPKEY { fmtid: GUID::from_u128(0xa92f26ca_eda7_4b1d_9db2_27b68aa5a2eb), pid: 4 };
 
+/// The machine has a Bluetooth adapter: a present node stands in the Bluetooth device class. The radio listing can miss
+/// for a moment on a machine whose adapter is there and working (issue 2745) so the tile goes by this and not by the
+/// listing alone.
+pub fn adapter_present() -> bool {
+    unsafe {
+        let Ok(set) = SetupDiGetClassDevsW(Some(&GUID_DEVCLASS_BLUETOOTH), PCWSTR::null(), None, DIGCF_PRESENT) else { return false };
+        let set = DevInfo(set);
+        let mut dev = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+        SetupDiEnumDeviceInfo(set.0, 0, &mut dev).is_ok()
+    }
+}
+
 /// The LMP version of the Bluetooth adapter that is there: the first node of the Bluetooth class that carries one.
 pub fn adapter_lmp_version() -> Option<u8> {
     unsafe {

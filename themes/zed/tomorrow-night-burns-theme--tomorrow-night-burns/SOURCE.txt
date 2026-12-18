@@ -1,0 +1,5 @@
+Repository: https://github.com/alii/zed-tomorrow-night-burns
+File: themes/tomorrow-night-burns.json
+Commit: 74d12487195b07a6a8787c10e564ede52c79e2c9
+Zed extension: tomorrow-night-burns-theme
+Licence: MIT (Copyright (c) 2025 Alistair Smith)

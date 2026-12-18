@@ -1,0 +1,5 @@
+Repository: https://github.com/ChocolateNao/andromeda-zed
+File: themes/andromeda-italic.json
+Commit: 23f67684252059f46b508ae71964ad6085df552a
+Zed extension: andromeda
+Licence: MIT (Copyright (c) 2025 Andrey L.)

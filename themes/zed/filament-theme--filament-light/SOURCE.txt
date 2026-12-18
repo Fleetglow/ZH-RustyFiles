@@ -1,0 +1,5 @@
+Repository: https://github.com/mehcode/filament
+File: themes/filament.json
+Commit: cf2409c51e4f0a5a9084282d1a9d3dee22742efe
+Zed extension: filament-theme
+Licence: MIT (Copyright (c) 2026 Ryan Leckey)

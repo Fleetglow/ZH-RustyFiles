@@ -1,0 +1,5 @@
+Repository: https://github.com/biaqat/tomorrow-min-theme-zed
+File: themes/tomorrow-min.json
+Commit: 9e90a432111403e6c16ba7e95fb3b4590709e889
+Zed extension: tomorrow-min-theme
+Licence: MIT (Copyright (c) 2024 blaqat)

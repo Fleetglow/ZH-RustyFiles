@@ -1,0 +1,5 @@
+Repository: https://github.com/EtanHey/zed-iterm-default-theme
+File: themes/iterm2-default.json
+Commit: df5d5a24ba1499288430e2d8aa815071a5f51a9b
+Zed extension: iterm2-default-theme
+Licence: MIT (Copyright (c) 2026 Etan Heyman)

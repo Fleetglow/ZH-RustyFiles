@@ -1,0 +1,5 @@
+Repository: https://github.com/D4r3NPo/zed-godot-theme
+File: themes/godot-theme.json
+Commit: 419340fc031473a164bf8672fbad86982d7cc6e5
+Zed extension: godot-theme
+Licence: MIT (Copyright (c) 2026 D4r3N)

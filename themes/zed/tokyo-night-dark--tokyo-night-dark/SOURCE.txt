@@ -1,0 +1,5 @@
+Repository: https://github.com/pyncz/zed-tokyo-night-dark-theme
+File: themes/tokyo-night-dark.json
+Commit: 958111b0a25b6bee20e6ca2be4f0660e44cf4af2
+Zed extension: tokyo-night-dark
+Licence: MIT (Copyright (c) 2025 Pavel Yankovski)

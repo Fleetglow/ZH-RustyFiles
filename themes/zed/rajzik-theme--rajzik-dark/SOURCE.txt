@@ -1,0 +1,5 @@
+Repository: https://github.com/rajzik/vs-code-theme
+File: packages/zed-theme/themes/rajzik.json
+Commit: 723f0463fd20d1ff27dd759c0047fc06ccd04bd5
+Zed extension: rajzik-theme
+Licence: MIT (Copyright (c) 2026 Rajzik)

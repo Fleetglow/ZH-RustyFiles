@@ -1,0 +1,5 @@
+Repository: https://github.com/xeind/nightingale-zed
+File: themes/nightingale.json
+Commit: 9babdab20cad0ccbccedf01265985e729aeb24f4
+Zed extension: nightingale
+Licence: MIT (Copyright (c) 2025 xeind)

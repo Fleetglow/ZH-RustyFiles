@@ -1,0 +1,5 @@
+Repository: https://github.com/darzaccaro/naysayer-theme-zed
+File: themes/naysayer.json
+Commit: 5c12980cfe7e35b09bd708cc34e15c1d9f04f7c7
+Zed extension: naysayer-theme
+Licence: MIT (Copyright (c) 2011-2024 Dar Zaccaro)

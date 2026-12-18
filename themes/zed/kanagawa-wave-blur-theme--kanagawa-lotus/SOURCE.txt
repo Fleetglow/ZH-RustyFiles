@@ -1,0 +1,5 @@
+Repository: https://github.com/funsaized/kanagawa-zed-theme
+File: themes/kanagawa.json
+Commit: 7ddc54dcef87ec1801e87a391e73e6cf54249ac0
+Zed extension: kanagawa-wave-blur-theme
+Licence: MIT (Copyright (c) 2026 Sai Nimmagadda)

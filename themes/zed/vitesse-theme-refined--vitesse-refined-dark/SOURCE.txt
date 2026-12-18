@@ -1,0 +1,5 @@
+Repository: https://github.com/colinlienard/zed-vitesse-theme-refined
+File: themes/vitesse-theme-refined.json
+Commit: a2b193ec9e5d36a05de4385b127c94597b025b46
+Zed extension: vitesse-theme-refined
+Licence: MIT (Copyright (c) 2024 Colin Lienard)

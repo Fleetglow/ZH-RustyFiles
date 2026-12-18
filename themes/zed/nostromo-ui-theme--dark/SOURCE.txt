@@ -1,0 +1,5 @@
+Repository: https://github.com/tscritch/nostromo-ui-theme
+File: themes/nostromo-ui.json
+Commit: 598c60ba9891f2d56b1bc853d984e8b4d23f6aba
+Zed extension: nostromo-ui-theme
+Licence: MIT (Copyright (c) 2026 Tad Scritchfield)

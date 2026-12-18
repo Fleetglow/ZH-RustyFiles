@@ -1,0 +1,5 @@
+Repository: https://github.com/thommorais/zed-cisco-theme
+File: themes/cisco-theme.json
+Commit: 98397abd41b40a48ac84f24e5df829ce950903de
+Zed extension: cisco-theme
+Licence: MIT (Copyright (c) 2024 Phillip)

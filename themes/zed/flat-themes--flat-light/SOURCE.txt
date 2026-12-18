@@ -1,0 +1,5 @@
+Repository: https://github.com/Aatricks/zed-flat-theme
+File: themes/flat-theme.json
+Commit: 49f65134e06a1da79a98386dfa48b6b1dacf902d
+Zed extension: flat-themes
+Licence: MIT (Copyright (c) 2025 Aatricks)

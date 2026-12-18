@@ -1,0 +1,5 @@
+Repository: https://github.com/rakshit087/high-contrast-zed
+File: themes/high-contrast-zed.json
+Commit: bf09dd50fd20f3272c74352eced305ed3f9d3af5
+Zed extension: high-contrast-themes
+Licence: MIT (Copyright (c) 2021 Catppuccin)

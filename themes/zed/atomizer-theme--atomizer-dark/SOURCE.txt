@@ -1,0 +1,5 @@
+Repository: https://github.com/riipandi/zed-atomizer-theme
+File: themes/atomizer-dark.json
+Commit: 1a3e4e2e4ce232fee18cc5a8209f23327c82c0ec
+Zed extension: atomizer-theme
+Licence: MIT (Copyright (c) 2026 Aris Ripandi)

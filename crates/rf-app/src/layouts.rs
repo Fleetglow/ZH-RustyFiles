@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// path, sync) are written as `sort = "Name"` plus `sort_x = "tag"` etc., so that an OLDER build,
 /// which has no such variants, still parses the whole file and sorts that folder by name; a
 /// layout file written before `sort_x` existed has none and reads as before.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "FolderLayoutFile", into = "FolderLayoutFile")]
 pub struct FolderLayout {
     /// 0 details, 1 grid, 2 columns
@@ -32,6 +32,8 @@ pub struct FolderLayout {
     pub group: u8,
     /// The keys after `sort` when the list is sorted by several columns (Shift+click on headers).
     pub then: rf_core::SortThen,
+    pub sort_property: Option<String>,
+    pub group_property: Option<String>,
 }
 
 /// The shape in the file. `sort` is always a key every build knows; `sort_x` names a newer one.
@@ -54,6 +56,10 @@ struct FolderLayoutFile {
     /// the field and sorts by the first key alone; a file without it reads as no further keys.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     then: Vec<(rf_core::SortKey, rf_core::SortDir)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sort_property: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group_property: Option<String>,
 }
 
 impl From<FolderLayout> for FolderLayoutFile {
@@ -70,6 +76,8 @@ impl From<FolderLayout> for FolderLayoutFile {
             grid_size: l.grid_size,
             group: l.group,
             then: l.then.to_list(),
+            sort_property: l.sort_property,
+            group_property: l.group_property,
         }
     }
 }
@@ -87,6 +95,8 @@ impl From<FolderLayoutFile> for FolderLayout {
             row_size: f.row_size,
             grid_size: f.grid_size,
             group: f.group,
+            sort_property: f.sort_property,
+            group_property: f.group_property,
         }
     }
 }
@@ -172,7 +182,7 @@ fn store(cx: &mut App) -> &mut Layouts {
 }
 
 pub fn get(path: &Path, cx: &mut App) -> Option<FolderLayout> {
-    store(cx).map.get(&key(path)).copied()
+    store(cx).map.get(&key(path)).cloned()
 }
 
 pub fn set(path: &Path, layout: FolderLayout, cx: &mut App) {
@@ -188,6 +198,35 @@ pub fn set(path: &Path, layout: FolderLayout, cx: &mut App) {
         }
     }
     s.map.insert(key(path), layout);
+    write_soon(cx);
+}
+
+/// Puts the folder order of Settings into every remembered layout (issue 2949: the Folders
+/// first switch changed nothing in a folder that had been shown before, because its remembered
+/// layout still held the old order, and a restart read that back). A folder order chosen in a
+/// folder after the switch was flipped is kept as before: it stands until the switch moves again.
+pub fn set_order_everywhere(dirs_first: bool, files_first: bool, cx: &mut App) {
+    if apply_order(&mut store(cx).map, dirs_first, files_first) {
+        write_soon(cx);
+    }
+}
+
+/// The order into every layout of `map`: true when one of them changed.
+fn apply_order(map: &mut HashMap<String, FolderLayout>, dirs_first: bool, files_first: bool) -> bool {
+    let mut changed = false;
+    for l in map.values_mut() {
+        if (l.dirs_first, l.files_first) != (dirs_first, files_first) {
+            l.dirs_first = dirs_first;
+            l.files_first = files_first;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Writes the layouts in the background, a burst of changes once.
+fn write_soon(cx: &mut App) {
+    let s = store(cx);
     s.dirty_gen += 1;
     let gen_ = s.dirty_gen;
     // coalesce bursts (sort clicks) into one write
@@ -285,10 +324,19 @@ mod tests {
     use serde::Deserialize;
 
     // (not `use super::*`: that brings gpui's `test` attribute macro into scope and #[test] then loops)
-    use super::{FolderLayout, WriteJob, default_grid, default_row, write_job, write_jobs};
+    use super::{FolderLayout, WriteJob, apply_order, default_grid, default_row, write_job, write_jobs};
 
     fn layout(sort: SortKey) -> FolderLayout {
-        FolderLayout { view: 0, sort, desc: true, dirs_first: true, files_first: false, row_size: 1, grid_size: 2, group: 0, then: rf_core::SortThen::NONE }
+        FolderLayout { view: 0, sort, desc: true, dirs_first: true, files_first: false, row_size: 1, grid_size: 2, group: 0, then: rf_core::SortThen::NONE, sort_property: None, group_property: None }
+    }
+
+    #[test]
+    fn the_settings_order_reaches_every_remembered_layout() {
+        let mut map = HashMap::from([("c:\\a".to_string(), layout(SortKey::Name)), ("c:\\b".to_string(), FolderLayout { dirs_first: false, files_first: true, ..layout(SortKey::Size) })]);
+        assert!(apply_order(&mut map, false, false), "one layout held another order");
+        assert!(map.values().all(|l| !l.dirs_first && !l.files_first), "both layouts took the mixed order");
+        assert_eq!(map["c:\\b"].sort, SortKey::Size, "the rest of a layout is left as it was");
+        assert!(!apply_order(&mut map, false, false), "the same order again changes nothing");
     }
 
     #[test]
@@ -396,5 +444,20 @@ mod tests {
         let text = r#"{"view":0,"sort":"Modified","sort_x":"owner","desc":false,"dirs_first":true,"group":0}"#;
         let l: FolderLayout = serde_json::from_str(text).unwrap();
         assert_eq!(l.sort, SortKey::Modified);
+    }
+
+    #[test]
+    fn property_sort_and_group_survive_a_round_trip_and_old_readers() {
+        let mut l = layout(SortKey::Modified);
+        l.sort_property = Some("System.Photo.DateTaken".into());
+        l.group_property = Some("System.Music.AlbumTitle".into());
+        let text = serde_json::to_string(&l).unwrap();
+        assert_eq!(serde_json::from_str::<FolderLayout>(&text).unwrap(), l);
+        let old: OldLayout = serde_json::from_str(&text).unwrap();
+        assert_eq!(old.sort, OldKey::Modified);
+        let old_file = r#"{"view":0,"sort":"Size","desc":true,"dirs_first":true,"group":0}"#;
+        let old: FolderLayout = serde_json::from_str(old_file).unwrap();
+        assert_eq!(old.sort_property, None);
+        assert_eq!(old.group_property, None);
     }
 }

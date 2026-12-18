@@ -1,0 +1,5 @@
+Repository: https://github.com/SwiftlyDaniel/zed-vercel-theme
+File: themes/vercel-carbon.json
+Commit: cdcd60b944ae6df47add54afacc2a08e68571059
+Zed extension: vercel-carbon-theme
+Licence: MIT (Copyright (c) 2026 SwiftlyDaniel)

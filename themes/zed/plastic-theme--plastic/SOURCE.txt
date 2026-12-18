@@ -1,0 +1,5 @@
+Repository: https://github.com/ibnuh/zed-plastic-theme
+File: themes/plastic.json
+Commit: 98c34dc4b59c65d64a9410aa25e4f66be0918cf8
+Zed extension: plastic-theme
+Licence: MIT (Copyright (c) 2026 Ibnuh)

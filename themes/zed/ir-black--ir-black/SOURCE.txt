@@ -1,0 +1,5 @@
+Repository: https://github.com/sametaylak/ir-black-zed-theme
+File: themes/ir-black.json
+Commit: 999f590d8467dca03831ed6876da65bed45dab6a
+Zed extension: ir-black
+Licence: MIT (Copyright (c) 2025 Samet Aylak)

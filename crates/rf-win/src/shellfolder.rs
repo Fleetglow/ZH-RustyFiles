@@ -6,16 +6,18 @@
 //! Everything here blocks (device I/O, shell extensions): call from a worker thread. COM is
 //! initialized per call (see `shell::ensure_com`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use parking_lot::Mutex;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Storage::EnhancedStorage::{PKEY_DateCreated, PKEY_DateModified, PKEY_Size};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemServices::{SFGAO_FILESYSTEM, SFGAO_FLAGS, SFGAO_FOLDER, SFGAO_STREAM};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, IEnumShellItems, IShellItem, IShellItem2, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
-    SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHParseDisplayName,
+    BHID_EnumItems, IEnumShellItems, ILGetSize, IShellItem, IShellItem2, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC,
+    SHCreateItemFromIDList, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, SHParseDisplayName,
     ShellExecuteExW, SIGDN, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -78,13 +80,72 @@ fn filetime_ms(ft: FILETIME) -> i64 {
 /// is incorrect (0x80070057)". The storage's name is the one the shell handed out for it (`SIGDN_DESKTOPABSOLUTEPARSING`), but the
 /// portable-device folder does not parse it back. Its parent (the phone) parses, and the storage is among the parent's children
 /// under that very name, so it is found there. (Not seen here: no phone on this PC. The walk is the reading of the report.)
+///
+/// An item that was listed before is found by the ID list kept for it (see [`ID_LISTS`]) before any walk.
 pub(crate) fn bind(parsing: &str) -> anyhow::Result<IShellItem> {
     ensure_com();
     let target = parsing.trim();
     match by_name(target) {
         Ok(item) => Ok(item),
-        Err(e) => walk_to(target).ok_or_else(|| anyhow::Error::from(e)),
+        Err(e) => by_id_list(target).or_else(|| walk_to(target)).ok_or_else(|| anyhow::Error::from(e)),
     }
+}
+
+/// The ID lists of shell items with no file-system path, by parsing name, kept as the items are listed.
+///
+/// WHY (issue 2978: a phone's photos stayed icons in the Grid and Photos layouts): a phone's folders hand out parsing names they do
+/// not take back (see [`bind`]). A thumbnail asks for its item by that name, so on an iPhone every picture failed by name, and a
+/// walk from the phone for each one would list its folder again for every picture in it. An item's ID list is how the shell itself
+/// finds it again: plain bytes that any thread can turn back into the item.
+static ID_LISTS: Mutex<Option<IdLists>> = Mutex::new(None);
+
+/// How many bytes of ID lists are kept. An iPhone photo's is about 3 KB: some ten thousand items.
+const ID_LISTS_MAX_BYTES: usize = 32 << 20;
+
+/// ID lists by parsing name, the case of letters ignored, up to `max` bytes in all. Past that the lot is dropped and the next
+/// listings fill it again. Pure.
+struct IdLists {
+    map: HashMap<String, Vec<u8>>,
+    bytes: usize,
+    max: usize,
+}
+
+impl IdLists {
+    fn new(max: usize) -> Self {
+        Self { map: HashMap::new(), bytes: 0, max }
+    }
+
+    fn insert(&mut self, parsing: &str, id: Vec<u8>) {
+        if id.len() > self.max {
+            return;
+        }
+        if self.bytes + id.len() > self.max {
+            self.map.clear();
+            self.bytes = 0;
+        }
+        self.bytes += id.len();
+        if let Some(old) = self.map.insert(parsing.to_lowercase(), id) {
+            self.bytes -= old.len();
+        }
+    }
+
+    fn get(&self, parsing: &str) -> Option<&[u8]> {
+        self.map.get(&parsing.to_lowercase()).map(Vec::as_slice)
+    }
+}
+
+/// Keeps `item`'s ID list under `parsing` (see [`ID_LISTS`]).
+fn remember(item: &IShellItem, parsing: &str) {
+    let Ok(pidl) = (unsafe { SHGetIDListFromObject(item) }) else { return };
+    let id = unsafe { std::slice::from_raw_parts(pidl as *const u8, ILGetSize(Some(pidl)) as usize).to_vec() };
+    unsafe { CoTaskMemFree(Some(pidl as *const _)) };
+    ID_LISTS.lock().get_or_insert_with(|| IdLists::new(ID_LISTS_MAX_BYTES)).insert(parsing, id);
+}
+
+/// The item kept under `parsing`, made again from its ID list.
+fn by_id_list(parsing: &str) -> Option<IShellItem> {
+    let id = ID_LISTS.lock().as_ref()?.get(parsing)?.to_vec();
+    unsafe { SHCreateItemFromIDList(id.as_ptr() as *const ITEMIDLIST) }.ok()
 }
 
 fn by_name(parsing: &str) -> windows::core::Result<IShellItem> {
@@ -131,7 +192,10 @@ fn child_toward(item: &IShellItem, target: &str) -> Option<IShellItem> {
             return None;
         }
         for c in buf.into_iter().take(got as usize).flatten() {
-            if display(&c, SIGDN_DESKTOPABSOLUTEPARSING).is_some_and(|name| leads_to(&name, target)) {
+            let Some(name) = display(&c, SIGDN_DESKTOPABSOLUTEPARSING) else { continue };
+            // (every item of the folder, not only the one asked for: the next thumbnail in it is found without a walk, issue 2978)
+            remember(&c, &name);
+            if leads_to(&name, target) {
                 return Some(c);
             }
         }
@@ -153,6 +217,10 @@ fn child_of(item: &IShellItem) -> Option<ShellChild> {
     let a = attrs(item, SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM);
     let is_folder = a.contains(SFGAO_FOLDER) && !a.contains(SFGAO_STREAM);
     let fs_path = a.contains(SFGAO_FILESYSTEM).then(|| display(item, SIGDN_FILESYSPATH)).flatten().map(PathBuf::from);
+    // an item with no path on disk (a phone's) may not be found by its name again: its thumbnail finds it this way (issue 2978)
+    if fs_path.is_none() {
+        remember(item, &parsing);
+    }
     let (mut size, mut modified_ms, mut created_ms) = (None, None, None);
     if let Ok(i2) = item.cast::<IShellItem2>() {
         if !is_folder {
@@ -166,7 +234,13 @@ fn child_of(item: &IShellItem) -> Option<ShellChild> {
 }
 
 fn enumerate(item: &IShellItem, per_batch: usize, cancel: &dyn Fn() -> bool, on_batch: &mut dyn FnMut(Vec<ShellChild>)) -> anyhow::Result<usize> {
-    let en: IEnumShellItems = unsafe { item.BindToHandler(None, &BHID_EnumItems)? };
+    let en: IEnumShellItems = match unsafe { item.BindToHandler(None, &BHID_EnumItems) } {
+        Ok(en) => en,
+        // A folder from an older shell extension can have no item enumerator at all and answers "no such interface" (0x80004002):
+        // a Xunlei (Thunder) device folder did, issue 2210. Explorer lists those through the folder's own IShellFolder, and so do we.
+        Err(e) if needs_folder_enum(e.code()) => return enumerate_folder(item, per_batch, cancel, on_batch),
+        Err(e) => return Err(e.into()),
+    };
     let mut total = 0;
     let per_batch = per_batch.clamp(1, 32);
     loop {
@@ -188,6 +262,50 @@ fn enumerate(item: &IShellItem, per_batch: usize, cancel: &dyn Fn() -> bool, on_
         if (got as usize) < per_batch {
             break;
         }
+    }
+    Ok(total)
+}
+
+/// Whether a failed bind to the item enumerator means "this folder only has the older IShellFolder way". Pure.
+fn needs_folder_enum(code: windows::core::HRESULT) -> bool {
+    code == windows::Win32::Foundation::E_NOINTERFACE || code == windows::Win32::Foundation::E_NOTIMPL
+}
+
+/// The older way to list a shell folder: its IShellFolder's EnumObjects, every child turned into an item with
+/// `SHCreateItemWithParent` (so the rest of the listing is the same as for the item enumerator).
+fn enumerate_folder(item: &IShellItem, per_batch: usize, cancel: &dyn Fn() -> bool, on_batch: &mut dyn FnMut(Vec<ShellChild>)) -> anyhow::Result<usize> {
+    use windows::Win32::UI::Shell::{BHID_SFObject, IEnumIDList, IShellFolder, SHCONTF_FOLDERS, SHCONTF_INCLUDEHIDDEN, SHCONTF_NONFOLDERS, SHCreateItemWithParent};
+    let folder: IShellFolder = unsafe { item.BindToHandler(None, &BHID_SFObject)? };
+    let mut en: Option<IEnumIDList> = None;
+    let flags = (SHCONTF_FOLDERS.0 | SHCONTF_NONFOLDERS.0 | SHCONTF_INCLUDEHIDDEN.0) as u32;
+    // (S_FALSE with no enumerator: an empty folder)
+    unsafe { folder.EnumObjects(windows::Win32::Foundation::HWND::default(), flags, &mut en) }.ok()?;
+    let Some(en) = en else { return Ok(0) };
+    let per_batch = per_batch.clamp(1, 32);
+    let mut total = 0;
+    let mut batch = Vec::with_capacity(per_batch);
+    loop {
+        if cancel() {
+            break;
+        }
+        let mut pidl = [std::ptr::null_mut::<ITEMIDLIST>(); 1];
+        let mut got = 0u32;
+        if unsafe { en.Next(&mut pidl, Some(&mut got)) }.is_err() || got == 0 {
+            break;
+        }
+        let child: Option<IShellItem> = unsafe { SHCreateItemWithParent(None, &folder, pidl[0]) }.ok();
+        unsafe { CoTaskMemFree(Some(pidl[0] as *const _)) };
+        if let Some(c) = child.as_ref().and_then(child_of) {
+            batch.push(c);
+        }
+        if batch.len() >= per_batch {
+            total += batch.len();
+            on_batch(std::mem::take(&mut batch));
+        }
+    }
+    if !batch.is_empty() {
+        total += batch.len();
+        on_batch(batch);
     }
     Ok(total)
 }
@@ -489,6 +607,14 @@ mod walk_tests {
     use super::leads_to;
 
     #[test]
+    fn a_folder_without_an_item_enumerator_is_listed_the_older_way() {
+        use windows::Win32::Foundation::{E_ACCESSDENIED, E_NOINTERFACE, E_NOTIMPL};
+        assert!(super::needs_folder_enum(E_NOINTERFACE), "0x80004002, the Xunlei folder of issue 2210");
+        assert!(super::needs_folder_enum(E_NOTIMPL));
+        assert!(!super::needs_folder_enum(E_ACCESSDENIED), "a refusal stays a refusal");
+    }
+
+    #[test]
     fn a_child_leads_to_the_target_when_it_is_the_target_or_a_folder_above_it() {
         let phone = r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#vid_18d1&pid_4ee1#3a1#{6ac27878-a6fa-4155-ba85-f98f491d4f33}";
         let storage = format!(r"{phone}\SID-{{10001,,118648832000}}");
@@ -516,4 +642,43 @@ mod walk_tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(found.map(|s| s.to_lowercase()), Some(target.to_lowercase()));
     }
+
+    #[test]
+    fn an_id_list_is_found_by_its_parsing_name_in_any_case() {
+        let mut ids = super::IdLists::new(100);
+        ids.insert(r"::{20D04FE0}\\?\usb#vid_05ac\SID-{10001}\IMG_0007.JPG", vec![1, 2, 3]);
+        assert_eq!(ids.get(r"::{20d04fe0}\\?\USB#VID_05AC\sid-{10001}\img_0007.jpg"), Some(&[1u8, 2, 3][..]));
+        assert_eq!(ids.get(r"::{20D04FE0}\\?\usb#vid_05ac\SID-{10001}\IMG_0053.JPG"), None);
+    }
+
+    #[test]
+    fn the_id_lists_keep_their_byte_count_and_stay_under_their_limit() {
+        let mut ids = super::IdLists::new(10);
+        ids.insert("a", vec![0; 4]);
+        ids.insert("a", vec![0; 2]);
+        assert_eq!(ids.bytes, 2, "an item listed again replaces its old ID list");
+        ids.insert("b", vec![0; 6]);
+        assert_eq!(ids.bytes, 8);
+        ids.insert("c", vec![0; 4]);
+        assert_eq!((ids.bytes, ids.map.len()), (4, 1), "past the limit the lot is dropped, the new one kept");
+        assert!(ids.get("c").is_some() && ids.get("a").is_none());
+        ids.insert("d", vec![0; 11]);
+        assert!(ids.get("d").is_none() && ids.get("c").is_some(), "one bigger than the limit is not kept and drops nothing");
+    }
+
+    /// The real calls: an item's ID list, kept, gives the same item back (a file-system folder here: no phone on the test machine).
+    #[test]
+    fn a_kept_id_list_gives_the_item_back() {
+        let dir = std::env::temp_dir().join(format!("rf-idlist-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        super::ensure_com();
+        let name = dir.to_string_lossy().into_owned();
+        let item = super::by_name(&name).unwrap();
+        let parsing = super::display(&item, super::SIGDN_DESKTOPABSOLUTEPARSING).unwrap();
+        super::remember(&item, &parsing);
+        let again = super::by_id_list(&parsing).and_then(|i| super::display(&i, super::SIGDN_DESKTOPABSOLUTEPARSING));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(again, Some(parsing));
+    }
 }
+

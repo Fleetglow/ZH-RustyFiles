@@ -1,0 +1,5 @@
+Repository: https://github.com/kr-aman-sharma/idx-theme
+File: themes/idx-dark.json
+Commit: 4c8bbe0313dae567509ff1d568669497586d79ec
+Zed extension: idx-theme
+Licence: MIT (Copyright (c) 2026 Aman Kumar Sharma)

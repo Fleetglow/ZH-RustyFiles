@@ -1,0 +1,5 @@
+Repository: https://github.com/sunaipa5/magreen-zed
+File: themes/magreen.json
+Commit: eec541b8136ae6f664bd9cfc8c6d432cfbd67bd2
+Zed extension: magreen-theme
+Licence: MIT (Copyright (c) 2026 sunaipa)

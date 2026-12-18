@@ -1,0 +1,5 @@
+Repository: https://github.com/findrakecil/alabaster-dark-zed-theme
+File: themes/alabaster-dark.json
+Commit: 4d718150a8283d473c73f174ea3d6858ecb29669
+Zed extension: alabaster-dark
+Licence: MIT (Copyright (c) 2025 Liffindra Angga Zaaldian)

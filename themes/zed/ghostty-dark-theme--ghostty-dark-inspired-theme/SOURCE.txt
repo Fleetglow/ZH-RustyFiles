@@ -1,0 +1,5 @@
+Repository: https://github.com/davideluzi/ghostty-dark-theme
+File: themes/ghostty-dark.json
+Commit: 3861656168ab98977d9c9754813e0aeb25095617
+Zed extension: ghostty-dark-theme
+Licence: MIT (Copyright (c) 2026 Davide Luzi)

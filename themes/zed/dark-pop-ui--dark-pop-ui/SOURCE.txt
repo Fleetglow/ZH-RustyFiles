@@ -1,0 +1,5 @@
+Repository: https://github.com/kunal-arora/zed-theme-dark-pop-ui
+File: themes/dark-pop-ui.json
+Commit: 66837c6173d5986c64e4fc412f5aa09440837381
+Zed extension: dark-pop-ui
+Licence: MIT (Copyright (c) 2025 Kunal Arora.)

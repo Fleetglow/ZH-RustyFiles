@@ -350,7 +350,11 @@ impl Viewer for MarkdownViewer {
                 .px_8()
                 .py_6()
                 // (right-to-left paragraphs, headings and lists are drawn by `rtl_markdown`: the toolkit lays them out left to right)
-                .child(TextView::new(t).selectable(true).markdown_extensions(super::rtl_markdown::extensions()))
+                .child(TextView::new(t).selectable(true).markdown_extensions(super::rtl_markdown::extensions()).on_link_click(|url, ev, window, cx| {
+                    if super::rtl_markdown::click_opens(ev) {
+                        super::rtl_markdown::open_link(url, window, cx)
+                    }
+                }))
                 .into_any_element(),
             (None, e) => div().size_full().p_4().text_color(p.danger).child(e.clone().unwrap_or_default()).into_any_element(),
         }

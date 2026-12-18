@@ -1,0 +1,5 @@
+Repository: https://github.com/knownIndie/voidline-zed-theme
+File: themes/voidline.json
+Commit: a8265637b2922ab290a603a31599fc3f582f672b
+Zed extension: voidline-theme
+Licence: MIT (Copyright (c) 2025 Martelle)

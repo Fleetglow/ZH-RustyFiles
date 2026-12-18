@@ -1,0 +1,5 @@
+Repository: https://github.com/freshjuice-dev/zed-themes
+File: themes/tokyo-neo.json
+Commit: df166513802b4e787488cba8a09baa84880b5879
+Zed extension: freshjuice-themes
+Licence: MIT (Copyright (c) 2026 Alex Zappa @ FreshJuice)

@@ -1,0 +1,5 @@
+Repository: https://github.com/Zeraphim/zed-theme
+File: themes/zeraphim.json
+Commit: d3f79f5f31169bd3d1bd54713502551898ae6c49
+Zed extension: zeraphim-theme
+Licence: MIT (Copyright (c) 2026 Zeraphim)

@@ -1,0 +1,5 @@
+Repository: https://github.com/ColasssNotMe/vue-theme-zed
+File: themes/vue-theme.json
+Commit: 552f63c6e86a16db741cc075bbba068045365936
+Zed extension: vue-theme
+Licence: MIT (Copyright (c) 2018 Mário Antônio do Amaral Rodeghiero)

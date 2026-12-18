@@ -1,0 +1,5 @@
+Repository: https://github.com/HarryC919/MineralThemeForZed
+File: themes/mineral-theme.json
+Commit: 47ac149ad5cd8157119186fcd07aae9a98c4fb66
+Zed extension: mineral-theme
+Licence: MIT (Copyright (c) 2026 HarryC919)

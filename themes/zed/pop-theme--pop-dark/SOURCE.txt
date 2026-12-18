@@ -1,0 +1,5 @@
+Repository: https://github.com/atsyplenkov/zed-pop-theme
+File: themes/pop-theme.json
+Commit: 6e519f92681a9a9ef122c5b10f6b99d5c5d9a6aa
+Zed extension: pop-theme
+Licence: MIT (Copyright (c) 2025 Anatoly Tsyplenkov)

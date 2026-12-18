@@ -8,7 +8,7 @@
 //!
 //! THE RULE. A part runs when the dock switch is on AND the part's own value is not false ([`runs`]). The own values stay in the
 //! settings file under the names they always had (`shell_desktop_cover`, `shell_hide_taskbar`, `shell_win_key`, `shell_own_switcher`,
-//! `shell_tray_host`) as TROUBLESHOOTING OVERRIDES: the Dock page shows no switch for them. Their default is true.
+//! `shell_tray_host`, `shell_volume_keys`) as TROUBLESHOOTING OVERRIDES: the Dock page shows no switch for them. Their default is true.
 //!
 //! THE ONE EXCEPTION, since 2026-11-15: the desktop. Its own value has a switch on the Masaüstü page ("Windows'un kendi masaüstünü
 //! kullan"), because Windows' desktop under the dock is a thing people want on purpose (another program arranges their desktop,
@@ -44,11 +44,13 @@ pub enum Part {
     Switcher,
     /// The programs' tray icons, taken by our own tray host and shown in the dock (`shell/trayhost.rs`).
     TrayHost,
+    /// The media and volume keys while nobody owns the shell window (`shell/live.rs` takes them; issue 2761).
+    VolumeKeys,
 }
 
 impl Part {
     /// In the order the dock has always listed them (the order of `Keys::shell`).
-    pub const ALL: [Part; 5] = [Part::Desktop, Part::Taskbar, Part::WinKey, Part::Switcher, Part::TrayHost];
+    pub const ALL: [Part; 6] = [Part::Desktop, Part::Taskbar, Part::WinKey, Part::Switcher, Part::TrayHost, Part::VolumeKeys];
 
     /// The name of the part's own value in the settings file (the tests tie it to the struct).
     pub fn field(self) -> &'static str {
@@ -58,6 +60,7 @@ impl Part {
             Part::WinKey => "shell_win_key",
             Part::Switcher => "shell_own_switcher",
             Part::TrayHost => "shell_tray_host",
+            Part::VolumeKeys => "shell_volume_keys",
         }
     }
 
@@ -69,6 +72,7 @@ impl Part {
             Part::WinKey => "winkey",
             Part::Switcher => "switcher",
             Part::TrayHost => "tray",
+            Part::VolumeKeys => "volume-keys",
         }
     }
 
@@ -89,6 +93,7 @@ impl Part {
             Part::WinKey => s.shell_win_key,
             Part::Switcher => s.shell_own_switcher,
             Part::TrayHost => s.shell_tray_host,
+            Part::VolumeKeys => s.shell_volume_keys,
         }
     }
 
@@ -99,6 +104,7 @@ impl Part {
             Part::WinKey => s.shell_win_key = on,
             Part::Switcher => s.shell_own_switcher = on,
             Part::TrayHost => s.shell_tray_host = on,
+            Part::VolumeKeys => s.shell_volume_keys = on,
         }
     }
 
@@ -110,6 +116,7 @@ impl Part {
             Part::WinKey => t!("Windows tuşu"),
             Part::Switcher => t!("Alt+Tab"),
             Part::TrayHost => t!("tepsi simgeleri"),
+            Part::VolumeKeys => t!("ses ve medya tuşları"),
         }
     }
 }
@@ -136,7 +143,7 @@ pub fn runs(s: &Settings, part: Part) -> bool {
 }
 
 /// [`runs`] for every part, in [`Part::ALL`] order.
-pub fn run_flags(s: &Settings) -> [bool; 5] {
+pub fn run_flags(s: &Settings) -> [bool; 6] {
     Part::ALL.map(|p| runs(s, p))
 }
 
@@ -244,6 +251,7 @@ impl Why {
             (Why::NotStarted, Part::Taskbar) => t!("Görev çubuğunu gizleme başlatılamadı."),
             (Why::NotStarted, Part::WinKey | Part::Switcher) => t!("Windows tuşu ve Alt+Tab başlatılamadı."),
             (Why::NotStarted, Part::TrayHost) => t!("Tepsi simgeleri toplanamıyor: tepsi penceresi kurulamadı."),
+            (Why::NotStarted, Part::VolumeKeys) => t!("Ses ve medya tuşları başlatılamadı."),
         };
         format!("{what} {}", t!("Diğer parçalar çalışmaya devam ediyor."))
     }
@@ -297,8 +305,8 @@ mod tests {
             assert!(!runs(&d, p), "{p:?} must not run while the switch is off");
             assert!(runs(&on(), p), "{p:?} runs with the switch");
         }
-        assert_eq!(run_flags(&d), [false; 5]);
-        assert_eq!(run_flags(&on()), [true; 5]);
+        assert_eq!(run_flags(&d), [false; 6]);
+        assert_eq!(run_flags(&on()), [true; 6]);
     }
 
     #[test]
@@ -314,7 +322,7 @@ mod tests {
         }
         // the order of the flags is the order of the parts (the dock's Keys rely on it)
         let s = with(Part::WinKey, false);
-        assert_eq!(run_flags(&s), [true, true, false, true, true]);
+        assert_eq!(run_flags(&s), [true, true, false, true, true, true]);
     }
 
     #[test]
@@ -331,7 +339,7 @@ mod tests {
         let mut names: Vec<_> = Part::ALL.iter().map(|p| p.field()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
     }
 
     // ---- what an old settings file becomes
@@ -341,7 +349,7 @@ mod tests {
         let s = Settings::parse_lenient_pub("theme = \"dark\"\n").unwrap();
         assert!(!s.dock_enabled);
         assert!(held_off(&s).is_empty());
-        assert_eq!(run_flags(&s), [false; 5], "nothing runs without the switch");
+        assert_eq!(run_flags(&s), [false; 6], "nothing runs without the switch");
     }
 
     #[test]
@@ -349,38 +357,38 @@ mod tests {
         // the case a save-by-key produces: an old file, the dock turned on later, no part ever written. The update must not give it a hook.
         let s = Settings::parse_migrated("dock_enabled = true\n").unwrap();
         assert!(s.dock_enabled && s.dock_one_switch);
-        assert_eq!(run_flags(&s), [false; 5]);
+        assert_eq!(run_flags(&s), [false; 6]);
         assert_eq!(held_off(&s), Part::ALL.to_vec());
         while_turkish(|| assert!(held_off_line(&s).is_some()));
         // the button clears it
         let mut s = s;
         clear_overrides(&mut s);
-        assert_eq!(run_flags(&s), [true; 5]);
+        assert_eq!(run_flags(&s), [true; 6]);
     }
 
     #[test]
     fn only_the_parts_the_file_does_not_name_are_held_and_a_named_true_is_kept() {
         let s = Settings::parse_migrated("dock_enabled = true\nshell_win_key = true\nshell_tray_host = true\n").unwrap();
-        assert_eq!(run_flags(&s), [false, false, true, false, true]);
+        assert_eq!(run_flags(&s), [false, false, true, false, true, false]);
     }
 
     #[test]
     fn a_file_with_the_marker_gives_the_parts_it_does_not_name_with_the_dock() {
         // the marker says a build with the one switch has read this file: an absent part is the new default
         let s = Settings::parse_migrated("dock_enabled = true\ndock_one_switch = true\n").unwrap();
-        assert_eq!(run_flags(&s), [true; 5]);
+        assert_eq!(run_flags(&s), [true; 6]);
         assert!(held_off_line(&s).is_none());
     }
 
     #[test]
     fn a_file_with_the_dock_off_gives_the_parts_when_the_user_turns_the_one_switch_on() {
         let s = Settings::parse_migrated("theme = \"dark\"\n").unwrap();
-        assert_eq!(run_flags(&s), [false; 5]);
+        assert_eq!(run_flags(&s), [false; 6]);
         // (the user turning the switch on: the file then has the dock on AND the marker, since the first save wrote it)
         let on = Settings { dock_enabled: true, ..s };
-        assert_eq!(run_flags(&on), [true; 5]);
+        assert_eq!(run_flags(&on), [true; 6]);
         let saved = toml::to_string_pretty(&on).unwrap();
-        assert_eq!(run_flags(&Settings::parse_migrated(&saved).unwrap()), [true; 5]);
+        assert_eq!(run_flags(&Settings::parse_migrated(&saved).unwrap()), [true; 6]);
     }
 
     #[test]
@@ -390,8 +398,12 @@ mod tests {
         // the process holds after it
         let baseline = toml::Table::try_from(Settings::parse_lenient_pub(text).unwrap()).unwrap();
         let mine = toml::Table::try_from(Settings::parse_migrated(text).unwrap()).unwrap();
-        // (`adaptive_offered` is another migration's own change, not part of this story)
-        let mut changed: Vec<&str> = mine.iter().filter(|(k, v)| baseline.get(k.as_str()) != Some(*v) && k.as_str() != "adaptive_offered").map(|(k, _)| k.as_str()).collect();
+        // (`adaptive_offered`, `background_offered` and `seasonal_reset_done` are other migrations' own changes, not part of this story)
+        let mut changed: Vec<&str> = mine
+            .iter()
+            .filter(|(k, v)| baseline.get(k.as_str()) != Some(*v) && !["adaptive_offered", "background_offered", "seasonal_reset_done"].contains(&k.as_str()))
+            .map(|(k, _)| k.as_str())
+            .collect();
         changed.sort_unstable();
         let mut expect: Vec<&str> = Part::ALL.iter().map(|p| p.field()).chain(["dock_one_switch"]).collect();
         expect.sort_unstable();
@@ -402,7 +414,7 @@ mod tests {
             file.insert(k.to_string(), mine[k].clone());
         }
         let again = Settings::parse_migrated(&toml::to_string(&file).unwrap()).unwrap();
-        assert_eq!(run_flags(&again), [false; 5]);
+        assert_eq!(run_flags(&again), [false; 6]);
         assert_eq!(held_off(&again), Part::ALL.to_vec());
     }
 
@@ -413,15 +425,15 @@ mod tests {
         assert_eq!(Part::from_field("dock_enabled"), None);
         // the list of unnamed parts is never written to the file
         let s = Settings::parse_lenient_pub("dock_enabled = true\n").unwrap();
-        assert_eq!(s.parts_unnamed_in_old_file.len(), 5);
+        assert_eq!(s.parts_unnamed_in_old_file.len(), 6);
         assert!(!toml::to_string(&s).unwrap().contains("parts_unnamed"));
     }
 
     #[test]
     fn a_file_that_names_a_part_as_true_keeps_it_and_one_that_names_it_false_holds_it_off() {
-        let s = Settings::parse_migrated("dock_enabled = true\nshell_hide_taskbar = true\nshell_win_key = false\nshell_own_switcher = false\nshell_tray_host = false\nshell_desktop_cover = false\n").unwrap();
-        assert_eq!(run_flags(&s), [false, true, false, false, false]);
-        assert_eq!(held_off(&s), [Part::Desktop, Part::WinKey, Part::Switcher, Part::TrayHost]);
+        let s = Settings::parse_migrated("dock_enabled = true\nshell_hide_taskbar = true\nshell_win_key = false\nshell_own_switcher = false\nshell_tray_host = false\nshell_desktop_cover = false\nshell_volume_keys = false\n").unwrap();
+        assert_eq!(run_flags(&s), [false, true, false, false, false, false]);
+        assert_eq!(held_off(&s), [Part::Desktop, Part::WinKey, Part::Switcher, Part::TrayHost, Part::VolumeKeys]);
     }
 
     #[test]
@@ -430,7 +442,7 @@ mod tests {
         let text = "dock_enabled = true\nshell_desktop_cover = false\nshell_win_key = false\nshell_own_switcher = false\nshell_tray_host = false\nshell_hide_taskbar = false\n";
         let s = Settings::parse_migrated(text).unwrap();
         assert!(s.dock_enabled, "the dock stays on");
-        assert_eq!(run_flags(&s), [false; 5], "no hook, no hidden taskbar, no cover, no tray host for a file that says false");
+        assert_eq!(run_flags(&s), [false; 6], "no hook, no hidden taskbar, no cover, no tray host for a file that says false");
         assert_eq!(held_off(&s), Part::ALL.to_vec());
         while_turkish(|| {
             let line = held_off_line(&s).expect("the page says so");
@@ -446,7 +458,7 @@ mod tests {
     fn a_wrong_value_in_the_file_holds_only_that_part_off_and_the_page_lists_it() {
         // (a part's own value that cannot be read is a false: the default of these is true, and a typo must not install a keyboard hook)
         let s = Settings::parse_migrated("dock_enabled = true\ndock_one_switch = true\nshell_win_key = \"evet\"\nshell_hide_taskbar = false\nshell_own_switcher = 3\n").unwrap();
-        assert_eq!(run_flags(&s), [true, false, false, false, true]);
+        assert_eq!(run_flags(&s), [true, false, false, false, true, true]);
         assert_eq!(held_off(&s), [Part::Taskbar, Part::WinKey, Part::Switcher]);
         // a wrong value of a setting that is not a part's own is still the default
         assert!(!Settings::parse_lenient_pub("dock_one_switch = 3\n").unwrap().dock_one_switch);
@@ -458,7 +470,7 @@ mod tests {
     fn a_wrong_dock_value_means_the_dock_is_off_and_with_it_every_part() {
         let s = Settings::parse_lenient_pub("dock_enabled = \"evet\"\nshell_win_key = true\n").unwrap();
         assert!(!s.dock_enabled);
-        assert_eq!(run_flags(&s), [false; 5]);
+        assert_eq!(run_flags(&s), [false; 6]);
     }
 
     // ---- the page's line and its button
@@ -482,7 +494,7 @@ mod tests {
         let before = serde_json::to_value(&s).unwrap();
         clear_overrides(&mut s);
         assert!(held_off(&s).is_empty());
-        assert_eq!(run_flags(&s), [true; 5]);
+        assert_eq!(run_flags(&s), [true; 6]);
         let after = serde_json::to_value(&s).unwrap();
         let changed: Vec<_> = after.as_object().unwrap().iter().filter(|(k, v)| before.get(k.as_str()) != Some(*v)).map(|(k, _)| k.as_str().to_string()).collect();
         let mut expect = vec!["shell_win_key", "shell_hide_taskbar", "shell_tray_host"];

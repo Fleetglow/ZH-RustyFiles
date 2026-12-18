@@ -1,0 +1,5 @@
+Repository: https://github.com/JenuelDev/NeutralFlow
+File: zed/themes/neutralflow.json
+Commit: 319f5fccfe04d3748814116ecb1866b8fa24177c
+Zed extension: neutralflow-theme
+Licence: MIT (Copyright (c) 2022 Gleb Buzin)

@@ -1,0 +1,5 @@
+Repository: https://github.com/Yxmura/yamura-zed-theme
+File: themes/yamura.json
+Commit: 4a7ff00c30c2c8e9b111968455ff174b55f2dff1
+Zed extension: yamura
+Licence: MIT (Copyright (c) 2025 Yamura)

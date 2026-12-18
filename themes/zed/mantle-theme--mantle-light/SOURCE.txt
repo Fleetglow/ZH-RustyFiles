@@ -1,0 +1,5 @@
+Repository: https://github.com/madi-zh/mantle-theme
+File: themes/mantle.json
+Commit: 66e8e79c49c379e74fc6b42528a6d5b4673b3774
+Zed extension: mantle-theme
+Licence: MIT (Copyright (c) 2026 Madi Zhanbyrtayev)

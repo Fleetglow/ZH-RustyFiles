@@ -1,0 +1,5 @@
+Repository: https://github.com/foorack/zed-theme
+File: themes/foorack.json
+Commit: 6e5c8f145a50d16a1e3748dce20de9342861df0a
+Zed extension: zedrack-theme
+Licence: MIT (Copyright (c) 2024 Foorack / Max Faxälv)

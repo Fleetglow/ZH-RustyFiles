@@ -1,0 +1,5 @@
+Repository: https://github.com/leofernandesbh/astral-zed-theme
+File: themes/astral-clair.json
+Commit: d038448236f1ae49589524ee130b2b4f41ab38fd
+Zed extension: astral-theme
+Licence: MIT (Copyright (c) 2026 Léo Fernandes)

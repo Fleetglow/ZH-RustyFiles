@@ -1,0 +1,5 @@
+Repository: https://github.com/DP19/zed-theme-city-lights
+File: themes/city-lights.json
+Commit: 1a6eb4108781a504756ba11a67e1875758d88a26
+Zed extension: city-lights
+Licence: MIT (Copyright (c) 2024 David Pait.)

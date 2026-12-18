@@ -1,0 +1,5 @@
+Repository: https://github.com/vladstudio/tiniri-zed
+File: themes/tiniri.json
+Commit: c9ae988abb3d1964b6e07ebbfb7a69af53e9a4df
+Zed extension: tiniri
+Licence: MIT (Copyright (c) 2025 Vlad Gerasimov)

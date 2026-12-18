@@ -1,0 +1,5 @@
+Repository: https://github.com/codebabel-appbag/codebabel-ztheme-dark
+File: themes/codebabel-ztheme-dark.json
+Commit: a3b97778cc8a0748aee92824795e3de4b947da77
+Zed extension: codebabel-ztheme-dark
+Licence: MIT (Copyright (c) 2025 codebabel)

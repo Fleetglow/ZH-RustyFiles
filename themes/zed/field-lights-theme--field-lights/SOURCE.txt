@@ -1,0 +1,5 @@
+Repository: https://github.com/adamsharifc/zed-field-lights
+File: themes/field-lights.json
+Commit: 833fd4455a5fe77f12c7b11858823bdf666db764
+Zed extension: field-lights-theme
+Licence: MIT (Copyright (c) 2026 Adam Sharif)

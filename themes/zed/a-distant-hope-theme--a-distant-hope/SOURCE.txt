@@ -1,0 +1,5 @@
+Repository: https://github.com/chrislockard/a-distant-hope-theme
+File: themes/a-distant-hope.json
+Commit: 4931e6cf3d07bf1fb09690a3f2d668127f227a4b
+Zed extension: a-distant-hope-theme
+Licence: MIT (Copyright (c) 2026 Chris Lockard)

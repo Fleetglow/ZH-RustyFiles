@@ -1,0 +1,5 @@
+Repository: https://github.com/xplato/kokedera-light
+File: themes/kokedera-light.json
+Commit: 69659f92c3db38345095d6dd4e2ebeee16436442
+Zed extension: kokedera-light-theme
+Licence: MIT (Copyright (c) 2026 Tristan Brewster)

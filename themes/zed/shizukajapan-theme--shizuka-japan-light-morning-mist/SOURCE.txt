@@ -1,0 +1,5 @@
+Repository: https://github.com/BinaryLeo/Shizuka_japan
+File: themes/shizuka_japan.json
+Commit: 593f45cf56c259d63b1d0fdac2511c78e5232f51
+Zed extension: shizukajapan-theme
+Licence: MIT (Copyright (c) 2026 BinaryLeo)

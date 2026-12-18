@@ -1,0 +1,5 @@
+Repository: https://github.com/randoneering/popping-and-locking-zed-theme
+File: themes/popping-and-locking.json
+Commit: 05957cc235d746bc5ab6f1718f2e7162ec5d4017
+Zed extension: popping-and-locking
+Licence: MIT (Copyright (c) 2025 randoneering)

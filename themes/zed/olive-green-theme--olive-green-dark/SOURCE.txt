@@ -1,0 +1,5 @@
+Repository: https://github.com/dalpat/zed-olive-green
+File: themes/olive-green.json
+Commit: 15bf35c27e6c328954e5987de21894fc0d6ba38e
+Zed extension: olive-green-theme
+Licence: MIT (Copyright (c) 2026 Dalpat Singh)

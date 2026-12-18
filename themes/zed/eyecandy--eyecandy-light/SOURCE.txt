@@ -1,0 +1,5 @@
+Repository: https://github.com/MSH-01/eyecandy
+File: themes/eyecandy.json
+Commit: 39ac5b6514d44fcb76955d58b5d5b9609b089185
+Zed extension: eyecandy
+Licence: MIT (Copyright (c) 2025 msh)

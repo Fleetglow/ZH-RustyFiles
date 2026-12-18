@@ -1,0 +1,5 @@
+Repository: https://github.com/alanisme/vscode-themes-for-zed
+File: themes/abyss.json
+Commit: 795d4454a75fd87446e95a9b2d9bc844cbb29c9d
+Zed extension: vscode-classic-themes
+Licence: MIT (Copyright (c) 2026 alanisme)

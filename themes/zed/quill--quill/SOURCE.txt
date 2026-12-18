@@ -1,0 +1,5 @@
+Repository: https://github.com/CraftQuill/zed-theme-quill
+File: themes/quill.json
+Commit: 002ec85c14504c5145170b221eb2ce6b3caca9cb
+Zed extension: quill
+Licence: MIT (Copyright (c) 2024 Quill)

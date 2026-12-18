@@ -1,0 +1,5 @@
+Repository: https://github.com/edneyosf/pandora-zed
+File: themes/pandora.json
+Commit: fd4000d02738efbeff62cc87d1a3587b86bf5f30
+Zed extension: pandora
+Licence: MIT (Copyright (c) 2025 Edney Osf)

@@ -1,0 +1,5 @@
+Repository: https://github.com/yusefkarim/zed-monochrome-amber
+File: themes/monochrome-amber-dark.json
+Commit: 3f31467d9ad26a2afd4369f4d84967e92576e98c
+Zed extension: monochrome-amber-theme
+Licence: MIT (Copyright (c) 2026 Yusef Karim)

@@ -1,0 +1,5 @@
+Repository: https://github.com/ssaunderss/zed-nightfox
+File: themes/nightfox.json
+Commit: b0657a331cf22f95ca9edee05fc726e5bfe69eba
+Zed extension: nightfox
+Licence: MIT (Copyright (c) 2024 Austin Saunders)

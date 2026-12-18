@@ -52,9 +52,11 @@ impl Default for TagStore {
     }
 }
 
+/// The key an item is kept under: the path identity the rest of the app compares paths by
+/// (lower case, backslashes, no verbatim prefix, no trailing separator), so one file reached by
+/// two spellings is one item and a delete takes it off every tag it has (issue 2187).
 fn key(p: &Path) -> String {
-    let s = p.to_string_lossy().to_lowercase();
-    if s.len() > 3 { s.trim_end_matches(['\\', '/']).to_string() } else { s }
+    crate::navtree::norm(p)
 }
 
 impl TagStore {
@@ -135,6 +137,11 @@ impl TagStore {
         self.items.range(prefix.clone()..).take_while(move |(k, _)| k.starts_with(&prefix)).filter(move |(k, _)| !k[n..].contains('\\')).map(|(_, v)| v)
     }
 
+    /// Every tagged path.
+    pub fn all_paths(&self) -> Vec<PathBuf> {
+        self.items.values().map(|v| v.path.clone()).collect()
+    }
+
     pub fn paths_with(&self, id: u32) -> Vec<PathBuf> {
         self.items.values().filter(|v| v.tags.contains(&id)).map(|v| v.path.clone()).collect()
     }
@@ -166,6 +173,21 @@ impl TagStore {
         }
     }
 
+    /// Reads the items again under today's key (issue 2187): an item saved under another spelling of
+    /// its path was one no lookup reached, and one file could be in the store twice. Their tags are
+    /// joined, as a tag is one per file.
+    fn rekey(&mut self) {
+        let old = std::mem::take(&mut self.items);
+        for v in old.into_values() {
+            let e = self.items.entry(key(&v.path)).or_insert_with(|| Tagged { path: v.path.clone(), tags: Vec::new() });
+            for t in v.tags {
+                if !e.tags.contains(&t) {
+                    e.tags.push(t);
+                }
+            }
+        }
+    }
+
     /// Keep tags when a file is renamed/moved inside the app.
     pub fn moved(&mut self, from: &Path, to: &Path) {
         if let Some(mut v) = self.items.remove(&key(from)) {
@@ -178,13 +200,21 @@ impl TagStore {
         let text = match crate::read_config(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
-            Err(_) => {
+            // Not valid text (a damaged file, not a passing lock): keep it aside like a bad JSON.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
                 crate::backup_corrupt(path);
                 return Self::default();
             }
+            Err(e) => {
+                log::warn!("tags load {}: {e}", path.display());
+                return Self::default();
+            }
         };
-        match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
-            Ok(store) => store,
+        match serde_json::from_str::<TagStore>(text.trim_start_matches('\u{feff}')) {
+            Ok(mut store) => {
+                store.rekey();
+                store
+            }
             Err(_) => {
                 // Unreadable: keep it aside instead of letting the next save overwrite the
                 // user's tags with an empty store.
@@ -277,5 +307,55 @@ mod tests {
 
         s.toggle(&[folder.clone()], 3);
         assert_eq!(s.first_color(&folder), Some(0x0A84FF));
+    }
+
+    #[test]
+    fn one_file_under_two_spellings_is_one_item_that_a_delete_forgets() {
+        // The same path reaches the store spelled more than one way: a folder opened from the
+        // address bar with forward slashes, a long path with its verbatim prefix, a drive root with or
+        // without its separator. Each spelling was an item of its own, so Home counted the file
+        // twice and permanently deleting it took only one of them off its tag, the count staying
+        // up (issue 2187).
+        let p = |x: &str| PathBuf::from(x);
+        let mut s = TagStore::default();
+        s.toggle(&[p(r"C:\A\b.txt")], 1);
+        s.toggle(&[p("C:/A/b.txt")], 2);
+        assert_eq!(s.items.len(), 1, "one file, one item");
+        assert_eq!(s.tags_of(Path::new(r"c:\a\B.TXT")).to_vec(), [1, 2]);
+
+        s.toggle(&[p(r"\\?\C:\A\b.txt")], 3);
+        assert_eq!(s.items.len(), 1, "a long path names the same file");
+
+        s.forget(&[p("c:/A")]);
+        assert!(s.items.is_empty(), "the delete leaves nothing of it");
+        assert!(s.paths_with(1).is_empty() && s.paths_with(2).is_empty() && s.paths_with(3).is_empty());
+
+        // a drive root keeps its separator: "C:" and "C:\\" are one place
+        let mut s = TagStore::default();
+        s.toggle(&[p("C:")], 4);
+        s.forget(&[p(r"C:\")]);
+        assert!(s.items.is_empty());
+    }
+
+    #[test]
+    fn a_store_written_under_another_spelling_is_read_under_todays_key() {
+        // tags.json from an older version: one file kept under two spellings, a folder with its
+        // trailing separator. No lookup reached those items, so Home counted them and no delete
+        // took them away (issues 1722, 2187).
+        let dir = std::env::temp_dir().join(format!("rf-tags-2187-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tags.json");
+        std::fs::write(
+            &file,
+            r#"{"defs":[],"items":{"c:/a/b.txt":{"path":"C:/A/b.txt","tags":[1]},"c:\\a\\b.txt":{"path":"C:\\A\\b.txt","tags":[2]},"c:\\a\\":{"path":"C:\\A\\","tags":[3]}},"next_id":4}"#,
+        )
+        .unwrap();
+        let mut s = TagStore::load(&file);
+        assert_eq!(s.items.len(), 2, "the file once, the folder once");
+        assert_eq!(s.tags_of(Path::new(r"C:\A\b.txt")).to_vec(), [1, 2]);
+        assert_eq!(s.tags_of(Path::new(r"C:\A")).to_vec(), [3]);
+        s.forget(&[PathBuf::from(r"C:\A")]);
+        assert!(s.items.is_empty(), "a delete takes away what it found");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

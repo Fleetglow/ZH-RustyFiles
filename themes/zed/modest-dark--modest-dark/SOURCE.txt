@@ -1,0 +1,5 @@
+Repository: https://github.com/timcole/modest-dark
+File: themes/modest.json
+Commit: ffc5c221651685b0d9f54c067efea090fe9c5643
+Zed extension: modest-dark
+Licence: MIT (Copyright (c) 2026 Timothy Cole)

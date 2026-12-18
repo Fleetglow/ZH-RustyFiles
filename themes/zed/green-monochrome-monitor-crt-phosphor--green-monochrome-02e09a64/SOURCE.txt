@@ -1,0 +1,5 @@
+Repository: https://github.com/Takk8IS/green-monochrome-monitor-crt-phosphor-theme-for-zed
+File: themes/green-monochrome-monitor-crt-phosphor.json
+Commit: f5321c0f64447b68f9c7e8e77fb02a76ca6d3839
+Zed extension: green-monochrome-monitor-crt-phosphor
+Licence: MIT (Copyright (c) 2024 Takk8IS)

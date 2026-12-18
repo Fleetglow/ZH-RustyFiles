@@ -1,0 +1,5 @@
+Repository: https://github.com/mcdays94/zed-vaporware-oled-theme
+File: themes/mdias-oled.json
+Commit: 9de0ff61c5da57b37deebdf9afb6905349d564cd
+Zed extension: mdias-oled-theme
+Licence: MIT (Copyright (c) 2026 mcdays94)

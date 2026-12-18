@@ -6,8 +6,8 @@
 //! off the UI thread) and kept in [`Removables`]; this view draws them and ejects one the way the file manager does
 //! (`rf_win::volume::eject`: the shell's own verb, on the shell thread).
 //!
-//! NOT COVERED YET: a USB hard disk reports itself as a fixed drive and the other hot-plug devices Windows' own list has are not
-//! drives at all; only what `rf_win::volume::removable_drives` gives is here.
+//! NOT COVERED YET: the other hot-plug devices Windows' own list has (a webcam, say) are not drives at all; only what
+//! `rf_win::volume::removable_drives` gives is here (an external hard disk or SSD is, since issue 2737).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -198,6 +198,7 @@ impl EjectView {
             r.busy = Some(letter);
             r.failed = None;
         });
+        let label = drives(cx).into_iter().find(|(l, _)| *l == letter).map(|(_, n)| n).unwrap_or_default();
         cx.spawn(async move |_, cx| {
             let done = cx
                 .background_executor()
@@ -225,6 +226,10 @@ impl EjectView {
                 // (a drive that is still there after a removal that "worked" is in use after all)
                 let still = now.iter().any(|(l, _)| *l == letter);
                 let left = now.len();
+                // HyperIsland says the drive may be pulled out now
+                if !failed && !still {
+                    super::hyperisland::sources::push(rf_win::dock::hyperisland::Activity::SafeToRemove { letter, label: label.clone() }, cx);
+                }
                 cx.update_global::<Removables, _>(|r, _| {
                     r.busy = None;
                     r.failed = (failed || still).then(|| (letter, Instant::now()));

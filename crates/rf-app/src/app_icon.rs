@@ -175,5 +175,8 @@ fn write(icon: Option<String>) {
         if n > 0 {
             log::info!("app icon: {n} shortcut(s) changed");
         }
+        // the running windows too (#2386: a taskbar button that is not combined shows the window's own icon)
+        let w = rf_win::app_icon::apply_to_windows(icon.as_deref());
+        log::info!("app icon: {w} window(s) got it");
     });
 }

@@ -1,0 +1,5 @@
+Repository: https://github.com/jenslys/zed-catppuccin-blur
+File: themes/catppuccin-blur.json
+Commit: 4d933ab8efac1e7f515dab376f1b400332b868e4
+Zed extension: catppuccin-blur
+Licence: MIT (Copyright (c) 2024 Catppuccin)

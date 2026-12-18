@@ -1,0 +1,5 @@
+Repository: https://github.com/iamguba/zed-jemini-theme
+File: themes/jemini.json
+Commit: f10ce487049a2f9b95886bdb4e37f7d292b7b2d5
+Zed extension: jemini-theme
+Licence: MIT (Copyright (c) 2026 Oleksandr Gubenko)

@@ -1,0 +1,5 @@
+Repository: https://github.com/iamrajjoshi/aurora
+File: themes/aurora.json
+Commit: 83477d4b4abc4aeca9465d9b1b56409e2cd6da97
+Zed extension: aurora-theme
+Licence: MIT (Copyright (c) 2026 Raj Joshi)

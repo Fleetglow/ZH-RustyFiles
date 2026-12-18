@@ -256,9 +256,14 @@ impl Intent {
 pub struct Inputs {
     /// The setting "Pencere büyütüldüğünde dock'u incelt".
     pub enabled: bool,
+    /// Keep a maximised window's dock thin even when the pointer is over it.
+    pub keep_thin_on_hover: bool,
     /// A window the user can see stands on the band on the dock's monitor: a maximised one, or one docked to the band's edge under
     /// the dock ([`counts_as_maximized`]).
     pub maximized: bool,
+    /// A window the user can see is MAXIMISED on the dock's monitor (a window only docked to the band does not count): what the
+    /// backdrop's "hide when maximized" switch follows, so a snapped window does not hide the bar.
+    pub zoomed: bool,
     /// The pointer is in the [`Zone`] (or on the dock itself), or a mouse button is held near it.
     pub near: bool,
     /// A panel, a menu or a hover preview of the dock is open, or a press is on the dock.
@@ -302,8 +307,9 @@ impl Follower {
             return Verdict { thin: false, wake_at: None };
         }
         let seen = *self.seen_since.get_or_insert(now);
-        // near or something open: grown, and the wait starts again from the moment both are over
-        if i.near || i.open {
+        // near or something open: grown, and the wait starts again from the moment both are over. A user can keep the dock thin under
+        // the pointer while still using its own icon magnification.
+        if (i.near && !i.keep_thin_on_hover) || i.open {
             self.thin = false;
             self.away_since = None;
             return Verdict { thin: false, wake_at: None };
@@ -431,6 +437,7 @@ impl Model {
     /// whether `near` or `open` changed, which asks for a [`Model::look`].
     pub fn observe(&mut self, inside: Option<bool>, button: bool, open: bool) -> bool {
         let near = match inside {
+            _ if self.inputs.keep_thin_on_hover => false,
             _ if !self.inputs.maximized => false,
             // (a press that began on the dock and slipped out of the zone: still near)
             Some(inside) => inside || (button && self.inputs.near),
@@ -447,6 +454,10 @@ impl Model {
     /// `slack`: the zone's. Returns whether `near` or `open` changed, and whether a pointer is being waited on (the caller looks
     /// again soon then: a pointer that has stopped sends no more events).
     pub fn observe_pointer(&mut self, now: u64, at: Option<(i32, i32)>, inside: Option<bool>, button: bool, open: bool, slack: i32) -> (bool, bool) {
+        if self.inputs.keep_thin_on_hover {
+            self.intent.outside();
+            return (self.observe(Some(false), button, open), false);
+        }
         let mut waiting = false;
         let inside = match (inside, at) {
             (Some(true), Some((x, y))) if self.inputs.maximized && !self.inputs.near => {
@@ -532,7 +543,7 @@ mod tests {
     use super::super::layout::{self, Widths};
 
     fn on(maximized: bool, near: bool, open: bool) -> Inputs {
-        Inputs { enabled: true, maximized, near, open }
+        Inputs { enabled: true, maximized, near, open, ..Inputs::default() }
     }
 
     const W: Widths = Widths { left: 330.0, middle: 600.0, right: 280.0 };
@@ -543,8 +554,8 @@ mod tests {
     fn without_the_setting_or_a_maximised_window_the_dock_is_the_dock_of_today() {
         let mut f = Follower::new();
         for (now, i) in [
-            (0, Inputs { enabled: false, maximized: true, near: false, open: false }),
-            (10_000, Inputs { enabled: false, maximized: true, near: false, open: false }),
+            (0, Inputs { enabled: false, maximized: true, near: false, open: false, ..Inputs::default() }),
+            (10_000, Inputs { enabled: false, maximized: true, near: false, open: false, ..Inputs::default() }),
             (20_000, on(false, false, false)),
             (30_000, on(false, true, true)),
         ] {
@@ -690,7 +701,7 @@ mod tests {
             if let Some(next) = story.iter().find(|s| s.at == now) {
                 fact = next;
             }
-            m.inputs = Inputs { enabled: true, maximized: fact.maximized, near: fact.near, open: fact.open };
+            m.inputs = Inputs { enabled: true, maximized: fact.maximized, near: fact.near, open: fact.open, ..Inputs::default() };
             let l = m.look(now);
             if l.band.changed {
                 band_changes.push((now, l.band.thin));
@@ -718,7 +729,7 @@ mod tests {
     fn the_band_is_the_thin_one_while_the_setting_is_on_whatever_the_windows_do() {
         let mut m = Model::new();
         // setting off: the full band, a maximised window or not
-        m.inputs = Inputs { enabled: false, maximized: true, near: false, open: false };
+        m.inputs = Inputs { enabled: false, maximized: true, near: false, open: false, ..Inputs::default() };
         assert_eq!(m.look(0).band, Band { thin: false, changed: false });
         // switched on with no window at all: the thin band at once (it is in force before a window is ever maximised)
         m.inputs = on(false, false, false);

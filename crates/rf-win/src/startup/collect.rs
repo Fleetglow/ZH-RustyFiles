@@ -118,22 +118,30 @@ fn has_variable(s: &str) -> bool {
     rest.iter().take(rest.len().saturating_sub(1)).any(|name| !name.is_empty() && !name.contains(|c: char| c.is_whitespace() || c == '"'))
 }
 
+fn decode_approval_table(values: Vec<RegValue>) -> HashMap<String, Approval> {
+    values
+        .into_iter()
+        .map(|v| {
+            let a = match &v.data {
+                RegData::Binary(b) => approved::decode(b),
+                _ => Approval::Unknown,
+            };
+            (cut_nul(&v.name).to_lowercase(), a)
+        })
+        .collect()
+}
+
 /// The approval values of one key, by lower-case name (registry value names do not care about case).
+///
+/// For machine-wide sources (`HKLM`), per-user `HKCU` `StartupApproved` records overlay the `HKLM` table.
 fn approvals(m: &Machine, source: Source) -> Option<HashMap<String, Approval>> {
     let (hive, key) = source.approval_key()?;
-    let values = m.registry.values(hive, View::Native, &key).unwrap_or_default();
-    Some(
-        values
-            .into_iter()
-            .map(|v| {
-                let a = match &v.data {
-                    RegData::Binary(b) => approved::decode(b),
-                    _ => Approval::Unknown,
-                };
-                (cut_nul(&v.name).to_lowercase(), a)
-            })
-            .collect(),
-    )
+    let mut map = decode_approval_table(m.registry.values(hive, View::Native, &key).unwrap_or_default());
+    if hive == Hive::LocalMachine {
+        let user_values = m.registry.values(Hive::CurrentUser, View::Native, &key).unwrap_or_default();
+        map.extend(decode_approval_table(user_values));
+    }
+    Some(map)
 }
 
 fn approval_of(table: &Option<HashMap<String, Approval>>, name: &str) -> Approval {
@@ -547,20 +555,18 @@ mod tests {
     }
 
     #[test]
-    fn the_32_bit_run_key_uses_run32_and_hklm_uses_the_hklm_approval_key() {
+    fn the_32_bit_run_key_uses_run32_and_hklm_is_overlaid_by_hkcu() {
         let mut w = World::new(&[r"C:\a.exe", r"C:\b.exe"]);
         w.reg.put(Hive::LocalMachine, View::Wow32, RUN, vec![sz("W", r"C:\a.exe")]);
         w.reg.put(Hive::LocalMachine, View::Native, RUN, vec![sz("N", r"C:\b.exe")]);
         w.reg.put(Hive::LocalMachine, View::Native, &format!(r"{APPROVED}\Run32"), vec![bin("W", 3, 5)]);
         w.reg.put(Hive::LocalMachine, View::Native, &format!(r"{APPROVED}\Run"), vec![bin("N", 6, 0)]);
-        // The user's hive says the opposite for the same names: it is not consulted for HKLM entries. This PINS AN UNVERIFIED
-        // ASSUMPTION: on the development machine every record of a machine-wide entry is in HKLM (an administrator account), but where
-        // Windows writes the record when a standard user switches such an entry off is not known (docs/shell-startup.md, "To verify").
+        // HKCU overlays HKLM for matching subkey; HKCU\...\Run must not affect RunMachine32 (which uses Run32).
         w.reg.put(Hive::CurrentUser, View::Native, &format!(r"{APPROVED}\Run"), vec![bin("N", 3, 9), bin("W", 3, 9)]);
         let list = w.collect();
         let n = list.iter().find(|e| e.name == "N").unwrap();
         let wow = list.iter().find(|e| e.name == "W").unwrap();
-        assert_eq!(n.approval, Approval::Enabled { changed: None });
+        assert_eq!(n.approval, Approval::Disabled { since: Some(9) });
         assert_eq!(wow.approval, Approval::Disabled { since: Some(5) });
     }
 
@@ -600,13 +606,118 @@ mod tests {
     }
 
     #[test]
-    fn common_folder_entries_take_their_approval_from_hklm() {
+    fn common_folder_entries_let_hkcu_override_hklm_approval() {
         let mut w = World::new(&[]);
         w.folders.common = Some(vec![file("c.lnk")]);
         w.shortcuts.by_path.insert(r"C:\Startup\c.lnk".into(), ShortcutData { target: r"C:\x.exe".into(), args: String::new(), working_dir: String::new(), show: 1, run_as_admin: false });
         w.reg.put(Hive::LocalMachine, View::Native, &format!(r"{APPROVED}\StartupFolder"), vec![bin("c.lnk", 3, 4)]);
         w.reg.put(Hive::CurrentUser, View::Native, &format!(r"{APPROVED}\StartupFolder"), vec![bin("c.lnk", 2, 0)]);
-        assert_eq!(w.collect()[0].approval, Approval::Disabled { since: Some(4) });
+        assert_eq!(w.collect()[0].approval, Approval::Enabled { changed: None });
+    }
+
+    #[test]
+    fn hkcu_disabled_overrides_hklm_norecord_and_enabled_for_machine_sources() {
+        let mut w = World::new(&[r"C:\a.exe", r"C:\b.exe", r"C:\c.exe", r"C:\d.exe", r"C:\e.exe"]);
+        w.reg.put(
+            Hive::LocalMachine,
+            View::Native,
+            RUN,
+            vec![sz("NoHklmKey", r"C:\a.exe"), sz("HklmEnabled", r"C:\b.exe"), sz("UnknownOverride", r"C:\e.exe")],
+        );
+        w.reg.put(
+            Hive::LocalMachine,
+            View::Wow32,
+            RUN,
+            vec![sz("W32Enabled", r"C:\c.exe"), sz("W32NoRec", r"C:\d.exe")],
+        );
+        w.folders.common = Some(vec![file("common.lnk")]);
+        w.shortcuts.by_path.insert(
+            r"C:\Startup\common.lnk".into(),
+            ShortcutData { target: r"C:\a.exe".into(), args: String::new(), working_dir: String::new(), show: 1, run_as_admin: false },
+        );
+
+        // HKLM Run has HklmEnabled = Enabled(6, 0), UnknownOverride = Disabled(3, 1); NoHklmKey is absent (NoRecord).
+        w.reg.put(
+            Hive::LocalMachine,
+            View::Native,
+            &format!(r"{APPROVED}\Run"),
+            vec![bin("HklmEnabled", 6, 0), bin("UnknownOverride", 3, 1)],
+        );
+        // HKLM Run32 has W32Enabled = Enabled(2, 0); W32NoRec is absent (NoRecord).
+        w.reg.put(
+            Hive::LocalMachine,
+            View::Native,
+            &format!(r"{APPROVED}\Run32"),
+            vec![bin("W32Enabled", 2, 0)],
+        );
+        // HKLM StartupFolder key is completely absent (None).
+
+        // HKCU overlays Disabled on all of them, and Unknown (malformed/non-binary) overrides HKLM Disabled as Unknown.
+        w.reg.put(
+            Hive::CurrentUser,
+            View::Native,
+            &format!(r"{APPROVED}\Run"),
+            vec![
+                bin("NoHklmKey", 3, 10),
+                bin("HklmEnabled", 3, 20),
+                RegValue { name: "UnknownOverride".into(), data: RegData::Dword(2) },
+            ],
+        );
+        w.reg.put(
+            Hive::CurrentUser,
+            View::Native,
+            &format!(r"{APPROVED}\Run32"),
+            vec![bin("W32Enabled", 3, 30), bin("W32NoRec", 3, 31)],
+        );
+        w.reg.put(
+            Hive::CurrentUser,
+            View::Native,
+            &format!(r"{APPROVED}\StartupFolder"),
+            vec![bin("COMMON.LNK", 3, 40)],
+        );
+
+        let list = w.collect();
+        let find = |src: Source, name: &str| list.iter().find(|e| e.source == src && e.name == name).unwrap().approval;
+        assert_eq!(find(Source::RunMachine, "NoHklmKey"), Approval::Disabled { since: Some(10) });
+        assert_eq!(find(Source::RunMachine, "HklmEnabled"), Approval::Disabled { since: Some(20) });
+        assert_eq!(find(Source::RunMachine, "UnknownOverride"), Approval::Unknown);
+        assert_eq!(find(Source::RunMachine32, "W32Enabled"), Approval::Disabled { since: Some(30) });
+        assert_eq!(find(Source::RunMachine32, "W32NoRec"), Approval::Disabled { since: Some(31) });
+        assert_eq!(find(Source::StartupFolderCommon, "common.lnk"), Approval::Disabled { since: Some(40) });
+    }
+
+    #[test]
+    fn hklm_approval_applies_when_hkcu_has_no_record_or_key_is_absent() {
+        let mut w = World::new(&[r"C:\a.exe", r"C:\b.exe", r"C:\c.exe"]);
+        w.reg.put(Hive::LocalMachine, View::Native, RUN, vec![sz("M", r"C:\a.exe")]);
+        w.reg.put(Hive::LocalMachine, View::Wow32, RUN, vec![sz("W", r"C:\b.exe")]);
+        w.folders.common = Some(vec![file("c.lnk")]);
+        w.shortcuts.by_path.insert(
+            r"C:\Startup\c.lnk".into(),
+            ShortcutData { target: r"C:\c.exe".into(), args: String::new(), working_dir: String::new(), show: 1, run_as_admin: false },
+        );
+
+        // HKLM has Disabled records; HKCU Run key exists with an unrelated value, Run32 and StartupFolder keys are absent.
+        w.reg.put(Hive::LocalMachine, View::Native, &format!(r"{APPROVED}\Run"), vec![bin("M", 3, 11)]);
+        w.reg.put(Hive::LocalMachine, View::Native, &format!(r"{APPROVED}\Run32"), vec![bin("W", 3, 12)]);
+        w.reg.put(Hive::LocalMachine, View::Native, &format!(r"{APPROVED}\StartupFolder"), vec![bin("c.lnk", 3, 13)]);
+        w.reg.put(Hive::CurrentUser, View::Native, &format!(r"{APPROVED}\Run"), vec![bin("Other", 2, 0)]);
+
+        // Also ensure HKLM never leaks into RunUser or StartupFolderUser when HKCU has no record.
+        w.reg.put(Hive::CurrentUser, View::Native, RUN, vec![sz("M", r"C:\a.exe")]);
+        w.folders.user = Some(vec![file("c.lnk")]);
+        w.shortcuts.by_path.insert(
+            r"C:\Startup\c.lnk".into(),
+            ShortcutData { target: r"C:\c.exe".into(), args: String::new(), working_dir: String::new(), show: 1, run_as_admin: false },
+        );
+
+        let list = w.collect();
+        let find = |src: Source, name: &str| list.iter().find(|e| e.source == src && e.name == name).unwrap().approval;
+        assert_eq!(find(Source::RunMachine, "M"), Approval::Disabled { since: Some(11) });
+        assert_eq!(find(Source::RunMachine32, "W"), Approval::Disabled { since: Some(12) });
+        assert_eq!(find(Source::StartupFolderCommon, "c.lnk"), Approval::Disabled { since: Some(13) });
+        assert_eq!(find(Source::RunUser, "M"), Approval::NoRecord);
+        assert_eq!(find(Source::StartupFolderUser, "c.lnk"), Approval::NoRecord);
     }
 
     #[test]

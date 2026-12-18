@@ -141,6 +141,17 @@ pub fn middle_icon_boxes<'a>(
         .map(move |(ix, (_, &(x, w)))| IconBox { ix, icon: [x, bottom - w, w, w], mark: [x, bottom, w, mark_drop] })
 }
 
+/// The boxes of the task buttons of the One bar with window titles: each `w` wide and `TASK_BTN_H` high, centred in the glass.
+pub fn task_icon_boxes<'a>(slots: &'a [rf_win::dock::hover::Slot], pic: &'a plan::DockPicture) -> impl Iterator<Item = IconBox> + 'a {
+    let y = pic.glass[1] + (pic.glass[3] - plan::TASK_BTN_H) / 2.0;
+    slots
+        .iter()
+        .zip(&pic.items)
+        .enumerate()
+        .filter(|(_, (s, _))| **s == rf_win::dock::hover::Slot::Icon)
+        .map(move |(ix, (_, &(x, w)))| IconBox { ix, icon: [x, y, w, plan::TASK_BTN_H], mark: [x, y + plan::TASK_BTN_H, w, 0.0] })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

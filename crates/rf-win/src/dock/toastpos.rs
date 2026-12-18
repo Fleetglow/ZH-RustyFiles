@@ -24,8 +24,8 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GetClassNameW, GetMessageW, GetWindowRect, MSG, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-    SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT,
+    DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GWL_EXSTYLE, GWL_STYLE, GetClassNameW, GetMessageW, GetWindowLongW, GetWindowRect, MSG,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, TranslateMessage, WINEVENT_OUTOFCONTEXT, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
 };
 
 /// A banner is narrower and lower than this (physical px); the notification centre is not.
@@ -69,8 +69,24 @@ fn is_shell_experience(hwnd: HWND) -> bool {
     yes
 }
 
+/// Whether a `ShellExperienceHost` `CoreWindow` has the window styles of a floating toast notification banner rather than an
+/// interactive dialog such as Bluetooth / Add a device (`DevicesFlowUI`, issue 1911).
+///
+/// Toast banners are top-level (`!WS_CHILD`) non-activating topmost overlays (`WS_EX_NOACTIVATE | WS_EX_TOPMOST`), independent of
+/// Windows display language. Interactive modals like `DevicesFlowUI` (initially `WS_POPUP` with `WS_EX_NOREDIRECTIONBITMAP` only,
+/// then `WS_CHILD` inside `ApplicationFrameWindow`) lack those flags and must not be repositioned away from their modal frame.
+pub fn is_toast_styles(style: u32, ex_style: u32) -> bool {
+    let required_ex = WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0;
+    (style & WS_CHILD.0) == 0 && (ex_style & required_ex) == required_ex
+}
+
 fn place(hwnd: HWND) {
-    if !is_core_window(hwnd) || !is_shell_experience(hwnd) {
+    if !is_core_window(hwnd) {
+        return;
+    }
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
+    let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    if !is_toast_styles(style, ex_style) || !is_shell_experience(hwnd) {
         return;
     }
     let mut win = RECT::default();
@@ -150,5 +166,17 @@ mod tests {
         assert_eq!(lift_for(r(2164, 1300, 2560, 1420), 1392, 1440), -28, "hanging into the dock's band only");
         assert_eq!(lift_for(r(2164, 1400, 2560, 1500), 1392, 1440), 0, "wholly in the band and below: nothing Windows shows as a banner");
         assert_eq!(lift_for(r(2164, 1383, 2560, 1633), 1440, 1440), 0, "no reserved band: left alone, as before");
+    }
+
+    #[test]
+    fn only_non_activating_topmost_top_level_core_windows_are_treated_as_toasts() {
+        // Measured live on Windows 10 for ShellExperienceHost's DevicesFlowUI ("Add Bluetooth or other device", issue 1911):
+        // initially WS_POPUP with WS_EX_NOREDIRECTIONBITMAP only, then WS_CHILD inside ApplicationFrameWindow.
+        assert!(!is_toast_styles(0x9400_0000, 0x0020_0000), "unparented DevicesFlowUI modal must be ignored");
+        assert!(!is_toast_styles(0x5400_0000, 0x0028_0000), "parented DevicesFlowUI child CoreWindow must be ignored");
+        assert!(!is_toast_styles(0x9400_0000, WS_EX_TOPMOST.0), "activating topmost flyouts must be ignored");
+        assert!(!is_toast_styles(0x9400_0000 | WS_CHILD.0, WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0), "child windows must be ignored");
+        // Floating Windows toast banner: top-level WS_POPUP + WS_EX_NOACTIVATE | WS_EX_TOPMOST (plus WS_EX_TOOLWINDOW / NOREDIRECTIONBITMAP).
+        assert!(is_toast_styles(0x9400_0000, 0x0820_0088));
     }
 }

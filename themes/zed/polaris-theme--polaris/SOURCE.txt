@@ -1,0 +1,5 @@
+Repository: https://github.com/lukedunwoody/zed-polaris
+File: themes/polaris.json
+Commit: bc9989e9facfdbdc54ceb15da447550026a6689b
+Zed extension: polaris-theme
+Licence: MIT (Copyright (c) 2026 Luke Dunwoody)

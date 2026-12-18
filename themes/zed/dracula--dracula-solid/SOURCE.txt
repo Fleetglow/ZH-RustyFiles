@@ -1,0 +1,5 @@
+Repository: https://github.com/dracula/zed
+File: themes/dracula.json
+Commit: 92f46057151693648bd3acac1e0c138696f34433
+Zed extension: dracula
+Licence: MIT (Copyright (c) 2023 Dracula Theme)

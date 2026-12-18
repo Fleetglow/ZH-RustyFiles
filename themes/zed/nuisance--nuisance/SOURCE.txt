@@ -1,0 +1,5 @@
+Repository: https://github.com/xtrasmal/zed-theme-nuisance
+File: themes/nuisance.json
+Commit: 7d522e0e3f3c1925a128fa1883850027419cf7ae
+Zed extension: nuisance
+Licence: MIT (Copyright (c) 2024 xtrasmal)

@@ -1,0 +1,5 @@
+Repository: https://github.com/ArnoldWW/neon-pulse-theme
+File: themes/neon-pulse.json
+Commit: 4ccbab1368ede44e0a70e1f18b132bc2abd58b82
+Zed extension: neon-pulse-theme
+Licence: MIT (Copyright (c) 2025 Arnold Rodriguez)

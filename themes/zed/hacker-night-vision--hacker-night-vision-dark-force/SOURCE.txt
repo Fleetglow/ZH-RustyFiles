@@ -1,0 +1,5 @@
+Repository: https://github.com/Takk8IS/hacker-night-vision-theme-for-zed
+File: themes/hacker-night-vision.json
+Commit: 686a2f468f625099ddde4c5bf6d5df7adf5e81cf
+Zed extension: hacker-night-vision
+Licence: MIT (Copyright (c) 2024 Takk8IS)

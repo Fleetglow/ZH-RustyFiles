@@ -1,0 +1,5 @@
+Repository: https://github.com/bcomnes/zed-theme-tron-legacy
+File: themes/tron-legacy.json
+Commit: 718c34acf59b1edb0ba88cb05f0a1f2f4d343708
+Zed extension: tron-legacy
+Licence: MIT (Copyright (c) 2024 Bret Comnes)

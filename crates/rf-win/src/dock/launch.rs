@@ -116,16 +116,18 @@ fn open_with_shell(file: &std::ffi::OsStr, args: &str, dir: Option<&std::path::P
     let file = crate::wide::wide(file);
     let args = (!args.is_empty()).then(|| crate::wide::wide(args));
     let dir = dir.filter(|d| !d.as_os_str().is_empty()).map(crate::wide::wide);
+    let (mon_mask, monitor) = crate::shell::launch_monitor();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         // NOASYNC: the call returns when the shell is done. It runs on a thread that ends right after, and a verb the shell hands to
         // another thread (DDE, some extensions) would otherwise be lost with it.
-        fMask: SEE_MASK_NOASYNC,
+        fMask: mon_mask | SEE_MASK_NOASYNC,
         lpVerb: w!("open"),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: args.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
         lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
         nShow: SW_SHOWNORMAL.0,
+        Anonymous: monitor,
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info)? };
@@ -171,20 +173,61 @@ pub fn way(minimized: bool, restore_taken: bool) -> Way {
     if minimized && !restore_taken { Way::AltTab } else { Way::Front }
 }
 
+/// Turns DWM's minimize/restore animation off (`true`) or back on for one window. `false`: DWM refused (the window is gone).
+///
+/// Issue 2086: with no Explorer, a window restored from the dock stayed invisible until the next window change, although Windows
+/// already had it restored, in front and uncloaked; with "Animate windows when minimizing and maximizing" off it showed at once. The
+/// restore animation is what never got on the screen. Turned off for this one window, not system-wide (that is the user's setting).
+fn disable_transitions(h: HWND, disabled: bool) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    // (a four-byte BOOL)
+    let value = u32::from(disabled);
+    unsafe { DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &value as *const u32 as *const _, size_of::<u32>() as u32) }
+        .inspect_err(|e| log::debug!("dock: transitions disabled={disabled} for {h:?} refused: {e}"))
+        .is_ok()
+}
+
 /// Brings a task window to the front and gives it the keyboard; a minimised one is restored first. The restore is asked
 /// without waiting (a window that hangs must not hang the dock).
 pub fn activate(hwnd: isize) {
     let h = HWND(hwnd as *mut _);
-    let (minimized, taken) = unsafe {
+    let (minimized, taken, disabled) = unsafe {
         if !IsWindow(Some(h)).as_bool() {
             return;
         }
         let minimized = IsIconic(h).as_bool();
-        (minimized, minimized && ShowWindowAsync(h, SW_RESTORE).as_bool())
+        // Issue 2086: no animation for the restore, and only with no Explorer (beside it the animation works)
+        let disabled = minimized && crate::shellhost::mode::detect() == crate::shellhost::ShellMode::Shell && disable_transitions(h, true);
+        (minimized, minimized && ShowWindowAsync(h, SW_RESTORE).as_bool(), disabled)
     };
+    if taken {
+        // Issue 2086: the restore is carried out by the window's own thread, later. Asked for the foreground while it is still
+        // minimised, Windows gave it nothing, and the window came up behind the others until the next key or click. A short wait,
+        // given up on a window that does not answer.
+        wait_restored(h, std::time::Duration::from_millis(400));
+    }
+    // (the window's own animations again, once the restore is done or given up on; the attribute cannot be read, so this is "on")
+    if disabled {
+        disable_transitions(h, false);
+    }
+    // Issue 2086: after Show Desktop the desktop stands above the programs until one of them gets the foreground (and only a second
+    // after Win+D). When Windows refused the dock that foreground, the restored window stayed under the desktop. The user asked
+    // for this window: Show Desktop is over whatever the foreground call answers, as it is for Explorer's taskbar.
+    if crate::desktop::cover::is_raised() {
+        crate::desktop::cover::set_raised(false);
+        crate::desktop::cover::reinsert_all();
+    }
     match way(minimized, taken) {
         Way::AltTab => unsafe { windows::Win32::UI::WindowsAndMessaging::SwitchToThisWindow(h, true) },
         Way::Front => crate::window::bring_to_front(hwnd),
+    }
+}
+
+/// Waits until `h` is no longer minimised, at most `limit` (a window that hangs is left as it is).
+fn wait_restored(h: HWND, limit: std::time::Duration) {
+    let start = std::time::Instant::now();
+    while unsafe { IsIconic(h) }.as_bool() && unsafe { IsWindow(Some(h)) }.as_bool() && start.elapsed() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 

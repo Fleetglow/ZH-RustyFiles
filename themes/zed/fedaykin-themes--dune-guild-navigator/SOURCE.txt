@@ -1,0 +1,5 @@
+Repository: https://github.com/btriapitsyn/zed-fedaykin-themes
+File: themes/fedaykin-themes.json
+Commit: c80e856d23b48716456eebc6502d147ade904136
+Zed extension: fedaykin-themes
+Licence: MIT (Copyright (c) 2025 FedaykinDev)

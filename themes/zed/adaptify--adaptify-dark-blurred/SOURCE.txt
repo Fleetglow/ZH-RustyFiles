@@ -1,0 +1,5 @@
+Repository: https://github.com/lodev09/adaptify-zed
+File: themes/adaptify.json
+Commit: 7ccccf920490fe6b95fe68d770fde03e4fda9751
+Zed extension: adaptify
+Licence: MIT (Copyright (c) 2025 Jovanni Lo)

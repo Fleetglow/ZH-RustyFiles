@@ -322,7 +322,12 @@ pub struct WorkRestore {
 /// nothing to do with it (`SPI_SETWORKAREA` takes it for "the monitor that holds it"). So it is worked out again from the taskbar
 /// (the monitor less its strip), or left out when nothing can tell. With no monitor known at all nothing can be judged and the
 /// rectangles are put back as written.
-pub fn work_restore(originals: &[WorkAreaRec], monitors: &[MonitorGeom], bars: &[[i32; 4]]) -> WorkRestore {
+///
+/// `autohide`: whether Explorer's taskbar hides itself now (`None`: not known). A whole monitor written down stays the whole monitor
+/// for a taskbar that hides itself; for one known to keep its strip (`Some(false)`) it is worked out again from the taskbar. Written
+/// down at a moment the strip was not reserved, it was put back under a taskbar that is shown again, and maximised windows went
+/// under the taskbar with the Dock switched off (Discord, 2026-12-13).
+pub fn work_restore(originals: &[WorkAreaRec], monitors: &[MonitorGeom], bars: &[[i32; 4]], autohide: Option<bool>) -> WorkRestore {
     let mut out = WorkRestore::default();
     for o in originals {
         if monitors.is_empty() {
@@ -339,7 +344,7 @@ pub fn work_restore(originals: &[WorkAreaRec], monitors: &[MonitorGeom], bars: &
         };
         let fresh = bars.iter().find(|b| owner_of(monitors, b) == Some(i) && side_of(m.rect, **b).is_some()).map(|b| without_strip(m.rect, *b));
         match fresh {
-            Some(f) if same(o.rect, f) || same(o.rect, m.rect) => out.put.push(o.rect),
+            Some(f) if same(o.rect, f) || (same(o.rect, m.rect) && autohide != Some(false)) => out.put.push(o.rect),
             Some(f) => {
                 out.put.push(f);
                 out.refreshed += 1;
@@ -582,7 +587,7 @@ mod tests {
             let p = plan_edge(&[mon("A", rect, strip, true)], &[bar], None);
             assert!(!p.monitors[0].band_held);
             assert_eq!(p.changes()[0].to, rect);
-            let restored = work_restore(&[rec("A", strip)], &[mon("A", rect, rect, true)], &[bar]);
+            let restored = work_restore(&[rec("A", strip)], &[mon("A", rect, rect, true)], &[bar], None);
             assert_eq!(restored.put, vec![strip]);
         }
     }
@@ -605,6 +610,7 @@ mod tests {
             &[rec("A", [0, 0, 1872, 1080])],
             &[mon("A", rect, rect, true)],
             &[[0, 0, 48, 1080]],
+            None,
         );
         assert_eq!(restored.put, vec![[48, 0, 1920, 1080]]);
         assert_eq!(restored.refreshed, 1);
@@ -644,51 +650,61 @@ mod tests {
         let a = mon("A", A, [0, 0, 2560, 1362], true);
         let b = mon("B", [-1440, -200, 0, 2359], [-1440, -200, 0, 2359], false);
         let bars = [BAR, [-1440, 2311, 0, 2359]];
-        let r = work_restore(&[rec("A", [0, 0, 2560, 1392]), rec("B", [-1440, -200, 0, 2311])], &[a, b], &bars);
+        let r = work_restore(&[rec("A", [0, 0, 2560, 1392]), rec("B", [-1440, -200, 0, 2311])], &[a, b], &bars, None);
         assert_eq!(r, WorkRestore { put: vec![[0, 0, 2560, 1392], [-1440, -200, 0, 2311]], refreshed: 0, dropped: 0 });
     }
 
     #[test]
     fn a_whole_monitor_that_was_written_down_for_an_auto_hiding_taskbar_stays_the_whole_monitor() {
         let a = mon("A", A, [0, 0, 2560, 1362], true);
-        let r = work_restore(&[rec("A", A)], &[a], &[BAR]);
+        let r = work_restore(&[rec("A", A)], &[a], &[BAR], None);
         assert_eq!(r, WorkRestore { put: vec![A], refreshed: 0, dropped: 0 });
+    }
+
+    #[test]
+    fn a_whole_monitor_written_down_is_cut_by_a_taskbar_that_keeps_its_strip() {
+        let a = mon("A", A, A, true);
+        let r = work_restore(&[rec("A", A)], &[a], &[BAR], Some(false));
+        assert_eq!(r, WorkRestore { put: vec![[0, 0, 2560, 1392]], refreshed: 1, dropped: 0 });
+        // (a taskbar that hides itself, or one not known: the whole monitor as before)
+        let a = mon("A", A, A, true);
+        assert_eq!(work_restore(&[rec("A", A)], &[a], &[BAR], Some(true)).put, vec![A]);
     }
 
     #[test]
     fn a_monitor_that_changed_resolution_gets_a_work_area_worked_out_from_its_taskbar_not_the_old_rectangle() {
         // 2560x1440 became 1920x1080 while the hide was in force: the taskbar is 48 px at the new bottom
         let a = mon("A", [0, 0, 1920, 1080], [0, 0, 1920, 1080], true);
-        let r = work_restore(&[rec("A", [0, 0, 2560, 1392])], &[a], &[[0, 1032, 1920, 1080]]);
+        let r = work_restore(&[rec("A", [0, 0, 2560, 1392])], &[a], &[[0, 1032, 1920, 1080]], None);
         assert_eq!(r, WorkRestore { put: vec![[0, 0, 1920, 1032]], refreshed: 1, dropped: 0 });
         // and the other way: 1920x1080 became 2560x1440; the old rectangle still lies inside the monitor and is still wrong
         let a = mon("A", A, A, true);
-        let r = work_restore(&[rec("A", [0, 0, 1920, 1032])], &[a], &[BAR]);
+        let r = work_restore(&[rec("A", [0, 0, 1920, 1032])], &[a], &[BAR], None);
         assert_eq!(r, WorkRestore { put: vec![[0, 0, 2560, 1392]], refreshed: 1, dropped: 0 });
         // the scale changed: the taskbar is thicker
         let a = mon("A", A, A, true);
-        let r = work_restore(&[rec("A", [0, 0, 2560, 1392])], &[a], &[[0, 1368, 2560, 1440]]);
+        let r = work_restore(&[rec("A", [0, 0, 2560, 1392])], &[a], &[[0, 1368, 2560, 1440]], None);
         assert_eq!(r.put, vec![[0, 0, 2560, 1368]]);
     }
 
     #[test]
     fn a_monitor_that_is_gone_gets_nothing_and_nothing_is_set_on_another_monitor_in_its_place() {
         let a = mon("A", A, [0, 0, 2560, 1362], true);
-        let r = work_restore(&[rec("A", [0, 0, 2560, 1392]), rec("B", [-1440, -200, 0, 2311])], &[a], &[BAR]);
+        let r = work_restore(&[rec("A", [0, 0, 2560, 1392]), rec("B", [-1440, -200, 0, 2311])], &[a], &[BAR], None);
         assert_eq!(r, WorkRestore { put: vec![[0, 0, 2560, 1392]], refreshed: 0, dropped: 1 });
     }
 
     #[test]
     fn without_a_taskbar_to_measure_a_rectangle_is_kept_only_when_it_can_belong_to_its_monitor() {
         let a = mon("A", A, A, true);
-        assert_eq!(work_restore(&[rec("A", [0, 0, 2560, 1392])], std::slice::from_ref(&a), &[]).put, vec![[0, 0, 2560, 1392]]);
-        let r = work_restore(&[rec("A", [0, 0, 3840, 2100]), rec("A", [0, 10, 5, 10])], &[a], &[]);
+        assert_eq!(work_restore(&[rec("A", [0, 0, 2560, 1392])], std::slice::from_ref(&a), &[], None).put, vec![[0, 0, 2560, 1392]]);
+        let r = work_restore(&[rec("A", [0, 0, 3840, 2100]), rec("A", [0, 10, 5, 10])], &[a], &[], None);
         assert_eq!((r.put.len(), r.dropped), (0, 2), "bigger than the monitor, and an empty one");
     }
 
     #[test]
     fn with_no_monitor_known_the_written_down_rectangles_are_put_back_as_they_are() {
-        let r = work_restore(&[rec("A", [0, 0, 2560, 1392])], &[], &[BAR]);
+        let r = work_restore(&[rec("A", [0, 0, 2560, 1392])], &[], &[BAR], None);
         assert_eq!(r, WorkRestore { put: vec![[0, 0, 2560, 1392]], refreshed: 0, dropped: 0 });
     }
 

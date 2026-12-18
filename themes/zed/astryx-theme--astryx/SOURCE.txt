@@ -1,0 +1,5 @@
+Repository: https://github.com/BrankoSlavkov/astryx
+File: themes/astryx.json
+Commit: 26cdc7d256ccecea33164d4841ee3c4f56609b7a
+Zed extension: astryx-theme
+Licence: MIT (Copyright (c) 2026 Astryx contributors)

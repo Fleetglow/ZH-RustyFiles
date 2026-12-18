@@ -1,0 +1,5 @@
+Repository: https://github.com/AdventureX-RGE/zed-adventurex-theme
+File: themes/adventurex.json
+Commit: dc8a2bbb6a006e9f7e4787d49339c39009080967
+Zed extension: adventurex-theme
+Licence: MIT (Copyright (c) 2025 AdventureX)

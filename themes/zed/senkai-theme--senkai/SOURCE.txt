@@ -1,0 +1,5 @@
+Repository: https://github.com/platformer/zed-senkai
+File: themes/senkai.json
+Commit: 29ba2af6c9b3e10513c23b472eeda32565c319a3
+Zed extension: senkai-theme
+Licence: MIT (Copyright (c) 2026 Andrew Sen)

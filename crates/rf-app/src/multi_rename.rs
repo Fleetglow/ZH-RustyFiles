@@ -11,11 +11,11 @@
 //!
 //! The pure part (the edit, the tokens) is `rf_core::rename`; this file holds the state of one such rename and its wiring.
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
 use rf_core::rename::{self, RenameError};
 
-use crate::folder_view::FolderView;
+use crate::folder_view::{FolderView, RenameInput};
 use crate::t;
 
 /// One item of the rename.
@@ -101,19 +101,38 @@ impl FolderView {
         // different lengths
         let e = self.entry(lead);
         let at = if e.is_dir() || self.hidden_extension(lead, cx).is_some() { lead_text.len() } else { e.stem_len().min(lead_text.len()) };
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(lead_text.clone()));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => this.multi_sync(cx),
-            InputEvent::PressEnter { .. } => this.commit_multi_rename(window, cx),
-            // (the box's own menu takes the focus while it is open: that is no leaving)
-            InputEvent::Blur if !crate::fluent_menu::is_open(cx) => this.commit_multi_rename(window, cx),
-            _ => {}
-        });
-        input.update(cx, |s, cx| {
-            s.set_context_menu_enabled(false);
-            s.focus(window, cx);
-            s.set_selected_range(at..at, cx);
-        });
+        let (input, sub) = if self.uses_multiline_rename() {
+            let inp = cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, crate::folder_view::grid_rename_max_rows())
+                    .submit_on_enter(true)
+                    .default_value(lead_text.clone())
+            });
+            let sub = cx.subscribe_in(&inp, window, |this, state, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    crate::folder_view::sanitize_textarea_newlines(state, window, cx);
+                    this.multi_sync(cx);
+                }
+                InputEvent::PressEnter { .. } => this.commit_multi_rename(window, cx),
+                // (the box's own menu takes the focus while it is open: that is no leaving)
+                InputEvent::Blur if !crate::fluent_menu::is_open(cx) => this.commit_multi_rename(window, cx),
+                _ => {}
+            });
+            (RenameInput::Multi(inp), sub)
+        } else {
+            let inp = cx.new(|cx| InputState::new(window, cx).default_value(lead_text.clone()));
+            let sub = cx.subscribe_in(&inp, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => this.multi_sync(cx),
+                InputEvent::PressEnter { .. } => this.commit_multi_rename(window, cx),
+                // (the box's own menu takes the focus while it is open: that is no leaving)
+                InputEvent::Blur if !crate::fluent_menu::is_open(cx) => this.commit_multi_rename(window, cx),
+                _ => {}
+            });
+            (RenameInput::Single(inp), sub)
+        };
+        input.set_context_menu_enabled(false, cx);
+        input.focus(window, cx);
+        input.set_selected_range(at..at, cx);
         self.set_renaming(Some((lead, input)), Some(sub));
         self.multi = Some(Multi { lead, items, before: lead_text, tokens: false });
         cx.notify();
@@ -122,7 +141,7 @@ impl FolderView {
 
     /// The leading box changed: the same edit is made in the other names.
     fn multi_sync(&mut self, cx: &mut Context<Self>) {
-        let Some(now) = self.renaming.as_ref().map(|(_, i)| i.read(cx).value().to_string()) else { return };
+        let Some(now) = self.renaming.as_ref().map(|(_, i)| crate::folder_view::strip_rename_newlines(&i.value(cx))) else { return };
         let Some(m) = self.multi.as_mut() else { return };
         if now == m.before {
             return;
@@ -165,10 +184,8 @@ impl FolderView {
             Token::Created => "{created}".to_string(),
             Token::Modified => "{date}".to_string(),
         };
-        input.update(cx, |s, cx| {
-            s.focus(window, cx);
-            s.insert(text, window, cx);
-        });
+        input.focus(window, cx);
+        input.insert(text, window, cx);
         if let Some(m) = self.multi.as_mut() {
             m.tokens = true;
         }
